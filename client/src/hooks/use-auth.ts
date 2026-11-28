@@ -3,6 +3,7 @@ import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { clearPushToken, getPushToken, logoutBody, runWhileLoggingOut, setPushToken } from "@/lib/pushToken";
+import { toast } from "@/hooks/use-toast";
 import type { User } from "@shared/schema";
 
 // /api/auth/user returns req.user, which the server extends with the user's
@@ -66,6 +67,41 @@ async function nativeLogoutToken(): Promise<string | null> {
   }
 }
 
+// Q207: logoutThenRedirect leaves "logoutFailed" in sessionStorage when the
+// logout request failed (it still reloads). The next /api/auth/user answer
+// decides: a user means the session is still live (tell them once); a definite
+// null means it ended. A thrown fetch (offline) decides nothing, so the flag
+// stays for the next load that gets an answer.
+export const LOGOUT_FAILED_KEY = "logoutFailed";
+export const LOGOUT_FAILED_TEXT = "We couldn't sign you out. Check your connection and try again.";
+
+function readLogoutFailed(): boolean {
+  try {
+    return sessionStorage.getItem(LOGOUT_FAILED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function clearLogoutFailed() {
+  try {
+    sessionStorage.removeItem(LOGOUT_FAILED_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
+export async function withLogoutFailedCheck<T>(fetchUser: () => Promise<T | null>): Promise<T | null> {
+  const user = await fetchUser();
+  if (readLogoutFailed()) {
+    clearLogoutFailed();
+    if (user) {
+      toast({ title: "Still signed in", description: LOGOUT_FAILED_TEXT, variant: "destructive" });
+    }
+  }
+  return user;
+}
+
 async function unregisterNativePush() {
   if (!Capacitor.isNativePlatform()) return;
   try {
@@ -94,12 +130,14 @@ async function clearNativePushAfterLogout(token: string | null, loggedOut: boole
   clearPushToken();
 }
 
+const fetchAuthUser = getQueryFn<AuthUser | null>({ on401: "returnNull" });
+
 export function useAuth() {
   const queryClient = useQueryClient();
 
   const userQuery = useQuery<AuthUser | null>({
     queryKey: ["/api/auth/user"],
-    queryFn: getQueryFn({ on401: "returnNull" }),
+    queryFn: (ctx) => withLogoutFailedCheck(() => fetchAuthUser(ctx) as Promise<AuthUser | null>),
     retry: false,
     refetchOnWindowFocus: true,
     staleTime: 5 * 60 * 1000,
@@ -132,7 +170,8 @@ export function useAuth() {
         let loggedOut = false;
         try {
           token = await nativeLogoutToken();
-          const res = await apiRequest("/api/auth/logout", "POST", logoutBody(token));
+          // Q207: 10 s, not the 30 s default; the redirect waits on this.
+          const res = await apiRequest("/api/auth/logout", "POST", logoutBody(token), { timeoutMs: 10000 });
           loggedOut = true;
           return res;
         } finally {

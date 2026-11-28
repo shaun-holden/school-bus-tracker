@@ -272,7 +272,7 @@ export default function LiveTrackingCard() {
               {!bus ? (
                 <div className="text-center py-6 text-gray-500">
                   <Bus className="w-10 h-10 mx-auto mb-3 text-gray-300" />
-                  <p>No bus assigned</p>
+                  <p>The bus will show here once one is assigned to the route.</p>
                 </div>
               ) : isMaintenanceMode ? (
                 <div className="bg-orange-50 border border-orange-200 rounded-lg p-6 mb-4" data-testid="maintenance-notice">

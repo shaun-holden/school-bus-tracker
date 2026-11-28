@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
+import { logoutThenRedirect } from "@/lib/pushToken";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -52,7 +53,13 @@ const PLAN_PRICES: Record<string, number> = {
 };
 
 export default function MasterAdminDashboard() {
-  const { user, logout } = useAuth();
+  const { user, logoutAsync, isLoggingOut } = useAuth();
+  // Q207: the same Sign Out as Navigation: leave only after the logout request
+  // has finished or failed, then reload at '/'.
+  const signOut = () =>
+    logoutThenRedirect(logoutAsync, () => {
+      window.location.href = '/';
+    });
   const { toast } = useToast();
   const [selectedCompany, setSelectedCompany] = useState<Company | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
@@ -208,7 +215,7 @@ export default function MasterAdminDashboard() {
           </div>
           <div className="flex items-center gap-4">
             <span className="text-sm text-gray-600 bg-gray-100 px-3 py-1 rounded-full">{user?.email}</span>
-            <Button variant="outline" size="sm" onClick={() => logout()}>
+            <Button variant="outline" size="sm" onClick={signOut} disabled={isLoggingOut}>
               <LogOut className="w-4 h-4 mr-2" />
               Logout
             </Button>

@@ -80,6 +80,13 @@ export async function logoutThenRedirect(logout: () => Promise<unknown>, redirec
     await logout();
   } catch {
     // Still leave the page; the server session may already be gone.
+    // Q207: leave a note for the next load, which tells the user if they are
+    // still signed in (use-auth's /api/auth/user queryFn reads it).
+    try {
+      sessionStorage.setItem("logoutFailed", "1");
+    } catch {
+      // storage unavailable
+    }
   } finally {
     redirect();
   }

@@ -17,7 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import Navigation from "@/components/shared/Navigation";
 import { BusTrackingMap, BusTrackingLegend } from "@/components/shared/BusTrackingMap";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, API_TIMEOUT_MESSAGE } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/apiBase";
 import { formatStoredDate } from "@/lib/localDate";
 import { isUnauthorizedError } from "@/lib/authUtils";
@@ -1743,6 +1743,8 @@ export default function AdminDashboard() {
   // Q172: throwIfResNotOk makes server errors like `409: {"message":"..."}`.
   // Show the server's own message; anything that doesn't parse keeps `fallback`.
   const studentErrorText = (error: any, fallback: string): string => {
+    // Q205: a request that hit the time limit says so (no status prefix).
+    if (error?.message === API_TIMEOUT_MESSAGE) return API_TIMEOUT_MESSAGE;
     const match = /^\d{3}: ([\s\S]*)$/.exec(String(error?.message ?? ""));
     if (match) {
       try {
@@ -1830,6 +1832,8 @@ export default function AdminDashboard() {
         }, 500);
         return;
       }
+      // M2: the save may have landed before the failure; refetch the list.
+      queryClient.invalidateQueries({ queryKey: ["/api/students"] });
       // Check if it's a duplicate error
       if (error?.message?.includes("already exists in the system")) {
         toast({
@@ -1918,6 +1922,8 @@ export default function AdminDashboard() {
         }, 500);
         return;
       }
+      // M2: the save may have landed before the failure; refetch the list.
+      queryClient.invalidateQueries({ queryKey: ["/api/students"] });
       // Check if it's a duplicate error
       if (error?.message?.includes("already exists in the system")) {
         toast({
@@ -1967,6 +1973,8 @@ export default function AdminDashboard() {
         }, 500);
         return;
       }
+      // M2: the save may have landed before the failure; refetch the list.
+      queryClient.invalidateQueries({ queryKey: ["/api/students"] });
       toast({
         title: "Error",
         description: studentErrorText(error, "Failed to delete student"),
@@ -2000,6 +2008,8 @@ export default function AdminDashboard() {
         }, 500);
         return;
       }
+      // M2: the save may have landed before the failure; refetch the list.
+      queryClient.invalidateQueries({ queryKey: ["/api/students"] });
       toast({
         title: "Error",
         description: studentErrorText(error, "Failed to mark the student inactive."),

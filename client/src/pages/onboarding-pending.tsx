@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
+import { logoutThenRedirect } from "@/lib/pushToken";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +18,13 @@ interface BusinessStatus {
 
 export default function OnboardingPending() {
   const [, navigate] = useLocation();
-  const { user, logout } = useAuth();
+  const { user, logoutAsync, isLoggingOut } = useAuth();
+  // Q207: the same Sign Out as Navigation: leave only after the logout request
+  // has finished or failed, then reload at '/'.
+  const signOut = () =>
+    logoutThenRedirect(logoutAsync, () => {
+      window.location.href = '/';
+    });
 
   const { data: status, isLoading, refetch } = useQuery<BusinessStatus>({
     queryKey: ['/api/business/status'],
@@ -175,7 +182,8 @@ export default function OnboardingPending() {
               <Button 
                 variant="ghost" 
                 size="sm"
-                onClick={() => logout()}
+                onClick={signOut}
+                disabled={isLoggingOut}
                 data-testid="button-logout"
               >
                 Sign Out
