@@ -172,9 +172,14 @@ async function seedStripeProducts() {
 
     console.log('\nStripe products and prices are ready.');
   } catch (error) {
-    // Q213: type, code and message only; never the raw error.
+    // Q213: type, code and message only; never the raw error. For an auth or
+    // permission error, not even the message (it can hold a masked key).
     const e = error as any;
-    console.error('Error seeding Stripe products', { type: e?.type, code: e?.code, message: e?.message });
+    if (e?.type === 'StripeAuthenticationError' || e?.type === 'StripePermissionError') {
+      console.error('Error seeding Stripe products', { type: e?.type, code: e?.code });
+    } else {
+      console.error('Error seeding Stripe products', { type: e?.type, code: e?.code, message: e?.message });
+    }
     process.exit(1);
   }
 }
