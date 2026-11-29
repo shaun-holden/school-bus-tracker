@@ -64,6 +64,21 @@ export async function sendPasswordResetEmail(toEmail: string, resetToken: string
   }
 }
 
+// Q212: everything the signer typed is escaped before it goes into HTML.
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Q212: a subject is plain text on one line (no header injection).
+function oneLine(value: unknown): string {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ');
+}
+
 export async function sendNewBusinessSignupNotification(
   businessName: string,
   contactEmail: string,
@@ -91,7 +106,7 @@ export async function sendNewBusinessSignupNotification(
     const result = await client.emails.send({
       from: fromEmail,
       to: notifyEmail,
-      subject: `New Business Signup: ${businessName} - ${planNames[selectedPlan] || selectedPlan}`,
+      subject: oneLine(`New Business Signup: ${businessName} - ${planNames[selectedPlan] || selectedPlan}`),
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #3b82f6;">New Business Registration</h2>
@@ -102,25 +117,25 @@ export async function sendNewBusinessSignupNotification(
             <table style="width: 100%; border-collapse: collapse;">
               <tr>
                 <td style="padding: 8px 0; color: #6b7280; width: 140px;">Company Name:</td>
-                <td style="padding: 8px 0; color: #111827; font-weight: 600;">${businessName}</td>
+                <td style="padding: 8px 0; color: #111827; font-weight: 600;">${escapeHtml(businessName)}</td>
               </tr>
               <tr>
                 <td style="padding: 8px 0; color: #6b7280;">Contact Name:</td>
-                <td style="padding: 8px 0; color: #111827;">${contactName}</td>
+                <td style="padding: 8px 0; color: #111827;">${escapeHtml(contactName)}</td>
               </tr>
               <tr>
                 <td style="padding: 8px 0; color: #6b7280;">Email:</td>
-                <td style="padding: 8px 0; color: #111827;">${contactEmail}</td>
+                <td style="padding: 8px 0; color: #111827;">${escapeHtml(contactEmail)}</td>
               </tr>
               ${phone ? `
               <tr>
                 <td style="padding: 8px 0; color: #6b7280;">Phone:</td>
-                <td style="padding: 8px 0; color: #111827;">${phone}</td>
+                <td style="padding: 8px 0; color: #111827;">${escapeHtml(phone)}</td>
               </tr>
               ` : ''}
               <tr>
                 <td style="padding: 8px 0; color: #6b7280;">Selected Plan:</td>
-                <td style="padding: 8px 0; color: #3b82f6; font-weight: 600;">${planNames[selectedPlan] || selectedPlan}</td>
+                <td style="padding: 8px 0; color: #3b82f6; font-weight: 600;">${escapeHtml(planNames[selectedPlan] || selectedPlan)}</td>
               </tr>
             </table>
           </div>
@@ -135,16 +150,16 @@ export async function sendNewBusinessSignupNotification(
       `
     });
 
-    console.log('Notification email send result:', JSON.stringify(result));
-
+    // Q212: the id on success; only the error's name and message on failure.
     if (result.error) {
-      console.error('Resend API error:', result.error);
+      console.error('Resend API error', { name: (result.error as any)?.name, message: (result.error as any)?.message });
       return { success: false, error: result.error };
     }
+    console.log('Notification email sent', { id: result.data?.id });
 
     return { success: true, data: result };
   } catch (error) {
-    console.error('Failed to send new business notification email:', error);
+    console.error('Failed to send new business notification email', { name: (error as any)?.name, message: (error as any)?.message });
     return { success: false, error };
   }
 }
