@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CheckCircle, Clock, Loader2 } from "lucide-react";
+import { PAID_FLAG_KEY } from "@/lib/onboardingRoute";
 
 interface BusinessStatus {
   status: string;
@@ -14,6 +15,16 @@ interface BusinessStatus {
 
 export default function OnboardingSuccess() {
   const [, navigate] = useLocation();
+
+  // Q214: mark "just paid" so '/' shows the pending page, not the plans page,
+  // until Stripe's webhook makes the subscription live (PendingCompanyGate).
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(PAID_FLAG_KEY, String(Date.now()));
+    } catch {
+      // storage unavailable: the gate falls back to the billing status
+    }
+  }, []);
 
   const { data: status, isLoading } = useQuery<BusinessStatus>({
     queryKey: ['/api/business/status'],

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
+import { logoutThenRedirect } from "@/lib/pushToken";
+import { Link } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -22,8 +24,14 @@ interface SubscriptionPlan {
 }
 
 export default function OnboardingPlans() {
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, logoutAsync, isLoggingOut } = useAuth();
   const { toast } = useToast();
+  // Q214: a pending admin is sent here from '/', so give them a way out: the
+  // same Sign Out as Navigation and the pending page (Q207).
+  const signOut = () =>
+    logoutThenRedirect(logoutAsync, () => {
+      window.location.href = '/';
+    });
   const [selectedPlan, setSelectedPlan] = useState<string | null>(null);
 
   const { data: plans = [], isLoading } = useQuery<SubscriptionPlan[]>({
@@ -91,7 +99,7 @@ export default function OnboardingPlans() {
           </p>
           <div className="mt-4 inline-flex items-center gap-2 bg-green-100 text-green-800 px-4 py-2 rounded-full">
             <Check className="w-5 h-5" />
-            <span className="font-semibold">30-day free trial on all plans - No credit card required to start!</span>
+            <span className="font-semibold">30-day free trial on all plans. You won't be charged until the trial ends.</span>
           </div>
         </div>
 
@@ -180,6 +188,23 @@ export default function OnboardingPlans() {
             </a>
           </p>
         </div>
+
+        {isAuthenticated && (
+          <div className="mt-8 flex items-center justify-center gap-4 text-sm">
+            <Link href="/onboarding/pending" className="text-blue-600 hover:underline" data-testid="link-application-status">
+              View application status
+            </Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={signOut}
+              disabled={isLoggingOut}
+              data-testid="button-plans-logout"
+            >
+              Sign Out
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );

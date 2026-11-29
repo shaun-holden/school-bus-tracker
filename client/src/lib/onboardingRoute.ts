@@ -1,0 +1,42 @@
+// Q214 "Pay first": where a pending school's admin lands at '/'. Pure, no
+// imports, so the unit test can pin the rule without React.
+
+/** The same list as the server's isLiveSubscription (server/billingRules.ts). */
+export const LIVE_BILLING_STATUSES = ['trialing', 'active', 'past_due', 'unpaid'] as const;
+
+/** sessionStorage key set by the checkout success page (a Date.now() string). */
+export const PAID_FLAG_KEY = 'sbt.onboardingPaidAt';
+
+/** How long the paid flag covers the lag before Stripe's webhook lands. */
+export const PAID_FLAG_MAX_MS = 10 * 60 * 1000;
+
+export interface PendingStatus {
+  status?: string | null;
+  billingStatus?: string | null;
+  hasPayment?: boolean | null;
+}
+
+/** A stored subscription with a live billing status. */
+export function isLiveStatus(status: PendingStatus | null | undefined): boolean {
+  return !!status?.hasPayment
+    && (LIVE_BILLING_STATUSES as readonly string[]).includes(status.billingStatus ?? '');
+}
+
+/**
+ * 'plans' only for a pending school with no live subscription and no fresh
+ * paid flag; everything else (approved, rejected, inactive, paid) stays on
+ * the pending page as before.
+ */
+export function pendingAdminTarget(
+  status: PendingStatus | null | undefined,
+  paidAt: number | null | undefined,
+  now: number,
+): 'plans' | 'pending' {
+  if (status?.status !== 'pending_approval') return 'pending';
+  if (isLiveStatus(status)) return 'pending';
+  if (typeof paidAt === 'number' && Number.isFinite(paidAt)) {
+    const age = now - paidAt;
+    if (age >= 0 && age <= PAID_FLAG_MAX_MS) return 'pending';
+  }
+  return 'plans';
+}

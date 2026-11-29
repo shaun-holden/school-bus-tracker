@@ -415,6 +415,11 @@ export default function AuthPage() {
                   </Button>
                 </form>
               </Form>
+              <p className="text-center text-sm text-gray-600 mt-4">
+                <Link href="/business/signup" className="text-blue-600 hover:underline" data-testid="link-business-signup">
+                  Signing up a school? Start here
+                </Link>
+              </p>
             </TabsContent>
           </Tabs>
         </CardContent>

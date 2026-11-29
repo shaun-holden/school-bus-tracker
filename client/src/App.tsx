@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Switch, Route, useLocation } from "wouter";
+import { Switch, Route, Redirect, useLocation } from "wouter";
 import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import { queryClient, apiRequest } from "./lib/queryClient";
@@ -10,6 +10,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useWebPush } from "@/hooks/use-web-push";
 import { useNativePush } from "@/hooks/use-native-push";
 import { pushRoutes, backButtonAction } from "@/lib/pushRoutes";
+import { pendingAdminTarget, isLiveStatus, PAID_FLAG_KEY } from "@/lib/onboardingRoute";
 import { initPushTap, subscribePushTap, takePendingPushTap, hasPendingPushTap } from "@/lib/pushTap";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
@@ -36,12 +37,26 @@ import AccountPage from "@/pages/account";
 // Q92: attach the native push-tap listener before React mounts (native only).
 initPushTap();
 
+// Q214 "Pay first": a pending school with no live subscription goes to the
+// plans page instead (every visit, so the iOS cold start too). The success
+// page's paid flag covers the minute before Stripe's webhook lands.
+function readPaidFlag(): number | null {
+  try {
+    const raw = sessionStorage.getItem(PAID_FLAG_KEY);
+    if (raw === null) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
 // HF3: admins of a company that is not approved+active get 403s from every
 // admin API, so show the pending page instead of an empty dashboard. When the
 // pending page's status poll sees approval, refresh the cached user so the
 // router switches to the dashboard without waiting for the auth staleTime.
 function PendingCompanyGate() {
-  const { data: status } = useQuery<{ status: string; isActive: boolean }>({
+  const { data: status } = useQuery<{ status: string; isActive: boolean; billingStatus?: string; hasPayment?: boolean }>({
     queryKey: ['/api/business/status'],
     refetchInterval: 10000,
   });
@@ -50,6 +65,18 @@ function PendingCompanyGate() {
       queryClient.invalidateQueries({ queryKey: ['/api/auth/user'] });
     }
   }, [status]);
+  useEffect(() => {
+    if (isLiveStatus(status)) {
+      try {
+        sessionStorage.removeItem(PAID_FLAG_KEY);
+      } catch {
+        // storage unavailable: nothing to clear
+      }
+    }
+  }, [status]);
+  if (status && pendingAdminTarget(status, readPaidFlag(), Date.now()) === 'plans') {
+    return <Redirect to="/onboarding/plans" replace />;
+  }
   return <OnboardingPending />;
 }
 
