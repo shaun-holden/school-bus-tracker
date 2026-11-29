@@ -1,12 +1,23 @@
 /**
  * Seed script to create subscription products and prices in Stripe
- * 
+ *
  * Run with: npx tsx scripts/seed-stripe-products.ts
- * 
+ *
  * This creates the subscription plans for the multi-tenant SaaS platform.
+ *
+ * Q213:
+ * - TEST keys only: it refuses to run unless STRIPE_SECRET_KEY is a Stripe
+ *   test key (sk_test_ / rk_test_). It never prints the key.
+ * - Products carry metadata.plan_type, the key /api/subscription-plans reads.
+ *   Prices carry metadata.interval (monthly / yearly).
+ * - Safe to run again: it reuses an active product for each plan (and adds
+ *   plan_type to one that only has the old planType), and creates a price
+ *   only when the product has no active recurring price with that interval
+ *   and amount.
  */
 
 import { getUncachableStripeClient } from '../server/stripeClient';
+import { isStripeTestKey } from '../server/billingRules';
 
 interface PlanConfig {
   name: string;
@@ -77,65 +88,93 @@ const PLANS: PlanConfig[] = [
 ];
 
 async function seedStripeProducts() {
+  // Q213: the key guard comes before any Stripe client exists.
+  if (!isStripeTestKey(process.env.STRIPE_SECRET_KEY)) {
+    console.error('Refusing: this script runs only with a Stripe TEST key.');
+    process.exit(1);
+  }
+
   console.log('Starting Stripe product seeding...\n');
 
   try {
     const stripe = await getUncachableStripeClient();
 
-    for (const plan of PLANS) {
-      console.log(`Creating product: ${plan.name}`);
-
-      // Create the product with planType metadata
-      const product = await stripe.products.create({
-        name: plan.name,
-        description: plan.description,
-        metadata: {
-          planType: plan.planType,
-          features: plan.features.join(','),
-          staffLimit: plan.staffLimit?.toString() || 'unlimited',
-          parentLimit: plan.parentLimit === 0 ? 'none' : (plan.parentLimit?.toString() || 'unlimited'),
-        },
-      });
-
-      console.log(`  Product created: ${product.id}`);
-
-      // Create monthly price
-      const monthlyPrice = await stripe.prices.create({
-        product: product.id,
-        unit_amount: plan.monthlyPrice,
-        currency: 'usd',
-        recurring: {
-          interval: 'month',
-        },
-        metadata: {
-          planType: 'monthly',
-        },
-      });
-
-      console.log(`  Monthly price created: ${monthlyPrice.id} ($${plan.monthlyPrice / 100}/month)`);
-
-      // Create yearly price
-      const yearlyPrice = await stripe.prices.create({
-        product: product.id,
-        unit_amount: plan.yearlyPrice,
-        currency: 'usd',
-        recurring: {
-          interval: 'year',
-        },
-        metadata: {
-          planType: 'yearly',
-        },
-      });
-
-      console.log(`  Yearly price created: ${yearlyPrice.id} ($${plan.yearlyPrice / 100}/year)`);
-      console.log('');
+    // Every active product, with auto-paging.
+    const products: any[] = [];
+    for await (const product of stripe.products.list({ active: true, limit: 100 })) {
+      products.push(product);
     }
 
-    console.log('Stripe products and prices seeded successfully!');
-    console.log('\nYou can now use these prices in your checkout sessions.');
+    for (const plan of PLANS) {
+      let product = products.find((p) => p.metadata?.plan_type === plan.planType);
+      let action: 'created' | 'reused' | 'updated' = 'reused';
 
+      if (!product) {
+        const legacy = products.find((p) => !p.metadata?.plan_type && p.metadata?.planType === plan.planType);
+        if (legacy) {
+          // An old product with only the old planType key: add plan_type and reuse it.
+          product = await stripe.products.update(legacy.id, {
+            metadata: { plan_type: plan.planType },
+          });
+          action = 'updated';
+        }
+      }
+
+      if (!product) {
+        product = await stripe.products.create({
+          name: plan.name,
+          description: plan.description,
+          metadata: {
+            plan_type: plan.planType,
+            features: plan.features.join(','),
+            staffLimit: plan.staffLimit?.toString() || 'unlimited',
+            parentLimit: plan.parentLimit === 0 ? 'none' : (plan.parentLimit?.toString() || 'unlimited'),
+          },
+        });
+        products.push(product);
+        action = 'created';
+      }
+
+      // The product's active recurring prices, with auto-paging.
+      const prices: any[] = [];
+      for await (const price of stripe.prices.list({ product: product.id, active: true, type: 'recurring', limit: 100 })) {
+        prices.push(price);
+      }
+
+      const priceIds: string[] = [];
+      for (const wanted of [
+        { interval: 'month' as const, label: 'monthly', amount: plan.monthlyPrice },
+        { interval: 'year' as const, label: 'yearly', amount: plan.yearlyPrice },
+      ]) {
+        const existing = prices.find((p) => p.recurring?.interval === wanted.interval && p.unit_amount === wanted.amount);
+        if (existing) {
+          priceIds.push(existing.id);
+          continue;
+        }
+        const created = await stripe.prices.create({
+          product: product.id,
+          unit_amount: wanted.amount,
+          currency: 'usd',
+          recurring: {
+            interval: wanted.interval,
+          },
+          metadata: {
+            interval: wanted.label,
+          },
+        });
+        priceIds.push(created.id);
+        if (action === 'reused') action = 'updated';
+      }
+
+      // One line per plan: ids only.
+      console.log(`${plan.name}: ${action} product ${product.id}, prices ${priceIds.join(', ')}`);
+    }
+
+    console.log('\nStripe products and prices are ready.');
   } catch (error) {
-    console.error('Error seeding Stripe products:', error);
+    // Q213: type, code and message only; never the raw error.
+    const e = error as any;
+    console.error('Error seeding Stripe products', { type: e?.type, code: e?.code, message: e?.message });
     process.exit(1);
   }
 }

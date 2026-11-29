@@ -117,3 +117,11 @@ export function safeErrorFields(err: unknown): { name?: string; type?: string; c
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
   return { name: str(e.name), type: str(e.type), code: str(e.code), message: str(e.message) };
 }
+
+/**
+ * Q213: true only for a Stripe TEST secret or restricted key. The products
+ * script refuses anything else, so it can never write to the live account.
+ */
+export function isStripeTestKey(key: unknown): boolean {
+  return typeof key === 'string' && (key.startsWith('sk_test_') || key.startsWith('rk_test_'));
+}
