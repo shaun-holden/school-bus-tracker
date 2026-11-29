@@ -6285,23 +6285,46 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Company name, slug, email, and password are required" });
       }
 
+      if (typeof email !== 'string' || typeof password !== 'string' || typeof companySlug !== 'string') {
+        return res.status(400).json({ message: "Company name, slug, email, and password are required" });
+      }
+
+      const bcrypt = await import('bcryptjs');
+      // A fixed bcrypt hash (cost 10) of a value nobody uses as a password.
+      const BUSINESS_REGISTER_DUMMY_HASH = '$2b$10$BfyyDzn0VKQiFnNpaagITuws57sfNw9GMfja1Nkjzgs4DGPlr9u0u';
+
+      // Q208: the email is checked before the slug, so a retry of a signup
+      // that went through reaches the email branch, not "slug in use".
+      const existingUser = await storage.getUserByEmail(email);
+      if (existingUser) {
+        // The password compare ALWAYS runs first (against a fixed dummy hash
+        // when the user has no credentials), so the answer time doesn't say
+        // which of the conditions below held.
+        const credentials = await storage.getPasswordCredentials(existingUser.id);
+        const passwordMatches = await bcrypt.compare(password, credentials?.passwordHash ?? BUSINESS_REGISTER_DUMMY_HASH);
+        if (passwordMatches && credentials && existingUser.role === 'admin' && existingUser.companyId) {
+          const ownCompany = await storage.getCompanyBySlug(companySlug);
+          if (ownCompany && ownCompany.id === existingUser.companyId && ownCompany.status === 'pending_approval') {
+            return res.status(409).json({ code: 'ALREADY_REGISTERED', message: "You're already registered. Sign in to choose your plan." });
+          }
+        }
+        // Without the password a stranger learns nothing new: today's answer.
+        return res.status(400).json({ message: "Email already registered" });
+      }
+
       // Check if company slug already exists
       const existingCompany = await storage.getCompanyBySlug(companySlug);
       if (existingCompany) {
         return res.status(400).json({ message: "Company slug already in use" });
       }
 
-      // Check if email already exists
-      const existingUser = await storage.getUserByEmail(email);
-      if (existingUser) {
-        return res.status(400).json({ message: "Email already registered" });
-      }
+      // Hash before the transaction, so the transaction stays short.
+      const passwordHash = await bcrypt.hash(password, 10);
 
-      // Create company with pending status (plan will be selected later)
-      const bcrypt = await import('bcryptjs');
-      const companyId = crypto.randomUUID();
-      const company = await storage.createCompany({
-        id: companyId,
+      // Company (pending; the plan is selected later), admin user and
+      // credentials in one transaction (Q208): no half-made school.
+      const { company, user } = await storage.createCompanyWithAdmin({
+        id: crypto.randomUUID(),
         name: companyName,
         slug: companySlug,
         contactEmail: email,
@@ -6309,23 +6332,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         status: 'pending_approval',
         billingStatus: 'none',
         isActive: false,
-      });
-
-      // Create admin user for this company
-      const passwordHash = await bcrypt.hash(password, 10);
-      const user = await storage.createUserWithPassword({
+      }, {
         email,
         firstName: firstName || null,
         lastName: lastName || null,
         role: 'admin',
-        companyId: company.id,
       }, passwordHash);
 
-      // Send email notification to master admin
+      // Send email notification to master admin (only after the commit).
       const { sendNewBusinessSignupNotification } = await import('./emailService');
       const contactName = `${firstName || ''} ${lastName || ''}`.trim() || 'Not provided';
       sendNewBusinessSignupNotification(companyName, email, contactName, 'pending_selection', phone).catch(err => {
-        console.error('Failed to send signup notification email:', err);
+        console.error('Failed to send signup notification email:', err?.message);
       });
 
       res.status(201).json({
@@ -6334,7 +6352,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         user: { id: user.id, email: user.email, role: user.role },
       });
     } catch (error) {
-      console.error("Error registering business:", error);
+      // Q208: code and constraint only. A DrizzleQueryError's message carries
+      // the bound params (the email, the password hash).
+      const pg = pgError(error);
+      console.error("Error registering business", { code: pg?.code, constraint: pg?.constraint });
+      if (pg?.code === '23505') {
+        // A concurrent signup won the race on a unique index.
+        if (pg.constraint === 'users_email_unique') {
+          return res.status(400).json({ message: "Email already registered" });
+        }
+        if (pg.constraint === 'companies_slug_unique') {
+          return res.status(400).json({ message: "Company slug already in use" });
+        }
+      }
       res.status(500).json({ message: "Failed to register business" });
     }
   });
@@ -6362,50 +6392,72 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Company not found" });
       }
 
-      const { priceId, successUrl, cancelUrl } = req.body;
-      if (!priceId) {
+      const billing = await import('./billingRules');
+
+      // Q208: one subscription per school. Refused before any Stripe call.
+      if (billing.isLiveSubscription(company)) {
+        return res.status(409).json({
+          code: 'ALREADY_SUBSCRIBED',
+          message: "This school already has a subscription. Contact support to change your plan.",
+        });
+      }
+
+      // Only priceId comes from the body (Q208): the success and cancel URLs
+      // are always server-built, and a retry must send identical params.
+      const priceId = req.body?.priceId;
+      if (!priceId || typeof priceId !== 'string') {
         return res.status(400).json({ message: "Price ID is required" });
       }
 
       const { getUncachableStripeClient } = await import('./stripeClient');
       const stripe = await getUncachableStripeClient();
 
-      // Create or get Stripe customer
+      // Create or get Stripe customer. Params come from the company row only,
+      // so two admins racing send the same params under the same key.
       let customerId = company.stripeCustomerId;
       if (!customerId) {
-        const customer = await stripe.customers.create({
-          email: company.contactEmail || user.email || undefined,
+        const customer = await billing.withIdempotencyRetry(() => stripe.customers.create({
+          email: company.contactEmail ?? undefined,
           name: company.name,
           metadata: {
             companyId: company.id,
           },
-        });
-        customerId = customer.id;
+        }, { idempotencyKey: billing.customerIdempotencyKey(company.id) }));
 
-        // Save customer ID to company
-        await storage.updateCompany(company.id, { stripeCustomerId: customerId });
+        // Save it only if no other request saved one first; else use theirs.
+        const saved = await storage.setCompanyStripeCustomerIfEmpty(company.id, customer.id);
+        if (saved) {
+          customerId = saved.stripeCustomerId ?? customer.id;
+        } else {
+          const fresh = await storage.getCompanyById(company.id);
+          customerId = fresh?.stripeCustomerId ?? customer.id;
+        }
       }
 
-      // Create checkout session with 30-day free trial
+      // Create checkout session with 30-day free trial. A retry in the same
+      // 10-minute window gets the same session back (Q208).
       const baseUrl = process.env.APP_URL || `https://${process.env.RAILWAY_PUBLIC_DOMAIN || 'localhost:5000'}`;
-      const session = await stripe.checkout.sessions.create({
+      const timeWindow = billing.checkoutWindow(Date.now());
+      const session = await billing.withIdempotencyRetry(() => stripe.checkout.sessions.create({
         customer: customerId,
         mode: 'subscription',
         payment_method_types: ['card'],
         line_items: [{ price: priceId, quantity: 1 }],
-        success_url: successUrl || `${baseUrl}/onboarding/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: cancelUrl || `${baseUrl}/onboarding/plans`,
+        success_url: `${baseUrl}/onboarding/success?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${baseUrl}/onboarding/plans`,
+        expires_at: billing.checkoutExpiresAt(timeWindow),
         subscription_data: {
           trial_period_days: 30,
         },
         metadata: {
           companyId: company.id,
         },
-      });
+      }, { idempotencyKey: billing.checkoutIdempotencyKey(company.id, priceId, timeWindow) }));
 
       res.json({ url: session.url, sessionId: session.id });
     } catch (error) {
-      console.error("Error creating checkout session:", error);
+      // Q208: type and code only; never the raw error (a Stripe error carries the request).
+      console.error("Error creating checkout session", { type: (error as any)?.type, code: (error as any)?.code ?? pgError(error)?.code });
       res.status(500).json({ message: "Failed to create checkout session" });
     }
   });

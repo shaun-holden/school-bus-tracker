@@ -277,7 +277,11 @@ export interface IStorage {
   getCompanyByStripeCustomerId(customerId: string): Promise<Company | undefined>;
   getCompanyByStripeSubscriptionId(subscriptionId: string): Promise<Company | undefined>;
   createCompany(company: InsertCompany): Promise<Company>;
+  /** Q208: the company, its admin user and the admin's password credentials, in one transaction. */
+  createCompanyWithAdmin(company: InsertCompany, adminUser: Partial<UpsertUser>, passwordHash: string): Promise<{ company: Company; user: User }>;
   updateCompany(id: string, updates: Partial<InsertCompany>): Promise<Company | undefined>;
+  /** Q208: set stripeCustomerId only while it is still empty; undefined when another request set it first. */
+  setCompanyStripeCustomerIfEmpty(companyId: string, customerId: string): Promise<Company | undefined>;
   getAllCompanies(): Promise<Company[]>;
   getCompaniesByStatus(status: string): Promise<Company[]>;
   approveCompany(id: string, approvedBy: string): Promise<Company | undefined>;
@@ -2120,6 +2124,39 @@ export class DatabaseStorage implements IStorage {
   async createCompany(company: InsertCompany): Promise<Company> {
     const [newCompany] = await db.insert(companies).values(company).returning();
     return newCompany;
+  }
+
+  // Q208: a failed user or credentials insert (e.g. an email race on the
+  // unique index) rolls the company back too, so no half-made school keeps
+  // the slug. The caller hashes the password before calling this.
+  async createCompanyWithAdmin(company: InsertCompany, adminUser: Partial<UpsertUser>, passwordHash: string): Promise<{ company: Company; user: User }> {
+    return await db.transaction(async (tx) => {
+      const [newCompany] = await tx.insert(companies).values(company).returning();
+      const [newUser] = await tx
+        .insert(users)
+        .values({
+          id: crypto.randomUUID(),
+          email: adminUser.email || null,
+          firstName: adminUser.firstName || null,
+          lastName: adminUser.lastName || null,
+          role: adminUser.role || 'admin',
+          companyId: newCompany.id,
+        })
+        .returning();
+      await tx.insert(passwordCredentials).values({ userId: newUser.id, passwordHash });
+      return { company: newCompany, user: newUser };
+    });
+  }
+
+  // Q208: two checkout clicks at once must agree on one Stripe customer. The
+  // first write wins; the loser gets undefined and re-reads the stored id.
+  async setCompanyStripeCustomerIfEmpty(companyId: string, customerId: string): Promise<Company | undefined> {
+    const [updated] = await db
+      .update(companies)
+      .set({ stripeCustomerId: customerId, updatedAt: new Date() })
+      .where(and(eq(companies.id, companyId), isNull(companies.stripeCustomerId)))
+      .returning();
+    return updated;
   }
 
   async updateCompany(id: string, updates: Partial<InsertCompany>): Promise<Company | undefined> {

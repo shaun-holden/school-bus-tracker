@@ -3,6 +3,7 @@ import { storage } from './storage';
 import { db } from './db';
 import { companies, PLAN_CONFIGS, PlanType } from '@shared/schema';
 import { eq } from 'drizzle-orm';
+import { isLiveSubscription, invoiceSubscriptionId, mapSubscriptionStatus } from './billingRules';
 
 // Map Stripe product metadata to plan types
 function getPlanTypeFromMetadata(metadata: any): PlanType {
@@ -41,7 +42,9 @@ export class WebhookHandlers {
     await WebhookHandlers.handleCustomLogic(event);
   }
 
-  private static async handleCustomLogic(event: any) {
+  // Q208: public (not private) so tests can feed it fake events against the
+  // real DB without signing them. processWebhook still verifies every real one.
+  static async handleCustomLogic(event: any) {
     switch (event.type) {
       case 'checkout.session.completed':
         await WebhookHandlers.handleCheckoutCompleted(event.data.object);
@@ -68,6 +71,29 @@ export class WebhookHandlers {
 
     if (!companyId) {
       console.log('No companyId in checkout session metadata');
+      return;
+    }
+
+    // Q208: read the company first.
+    const company = await storage.getCompanyById(companyId);
+    if (!company) {
+      console.log('[billing] checkout completed for an unknown company', { companyId });
+      return;
+    }
+    // A Stripe re-send of a checkout we already recorded: the first delivery
+    // wrote it, and a late re-send must not bring a cancelled school back to active.
+    if (subscriptionId && company.stripeSubscriptionId === subscriptionId) {
+      return;
+    }
+    // A second live subscription (two tabs, or a retry past the window): log
+    // only, keep the stored one, and never call Stripe here (DeShaun cancels
+    // the extra in the Stripe dashboard).
+    if (company.stripeSubscriptionId && isLiveSubscription(company)) {
+      console.warn('[billing] duplicate subscription', {
+        companyId,
+        storedSubscriptionId: company.stripeSubscriptionId,
+        newSubscriptionId: subscriptionId ?? null,
+      });
       return;
     }
 
@@ -110,23 +136,16 @@ export class WebhookHandlers {
     const company = await storage.getCompanyByStripeSubscriptionId(subscription.id);
     if (!company) return;
 
-    let billingStatus: 'none' | 'trialing' | 'active' | 'past_due' | 'canceled' | 'unpaid' = 'active';
-    switch (subscription.status) {
-      case 'trialing':
-        billingStatus = 'trialing';
-        break;
-      case 'active':
-        billingStatus = 'active';
-        break;
-      case 'past_due':
-        billingStatus = 'past_due';
-        break;
-      case 'canceled':
-        billingStatus = 'canceled';
-        break;
-      case 'unpaid':
-        billingStatus = 'unpaid';
-        break;
+    // Q208: an unknown status (incomplete, paused, ...) leaves the billing
+    // status unchanged; it never falls back to 'active', which would lock a
+    // school out of subscribing again. incomplete_expired maps to canceled.
+    const billingStatus = mapSubscriptionStatus(subscription.status);
+    if (billingStatus === null) {
+      console.log('[billing] unknown subscription status, billing status unchanged', {
+        companyId: company.id,
+        subscriptionId: subscription.id,
+        status: subscription.status,
+      });
     }
 
     // Get plan type from subscription product metadata
@@ -147,7 +166,7 @@ export class WebhookHandlers {
     const planConfig = getPlanConfigForType(planType);
 
     await db.update(companies).set({
-      billingStatus,
+      ...(billingStatus !== null ? { billingStatus } : {}),
       planType,
       staffUserLimit: planConfig.staffUserLimit,
       parentUserLimit: planConfig.parentUserLimit,
@@ -171,10 +190,27 @@ export class WebhookHandlers {
     }).where(eq(companies.id, company.id));
   }
 
+  private static isStoredSubscriptionInvoice(company: { id: string; stripeSubscriptionId: string | null }, invoice: any): boolean {
+    const invoiceSubscription = invoiceSubscriptionId(invoice);
+    if (!invoiceSubscription || invoiceSubscription !== company.stripeSubscriptionId) {
+      console.log('[billing] invoice not for the stored subscription, ignored', {
+        companyId: company.id,
+        invoiceId: invoice?.id ?? null,
+        invoiceSubscriptionId: invoiceSubscription,
+        storedSubscriptionId: company.stripeSubscriptionId,
+      });
+      return false;
+    }
+    return true;
+  }
+
   private static async handlePaymentFailed(invoice: any) {
     const customerId = invoice.customer;
     const company = await storage.getCompanyByStripeCustomerId(customerId);
     if (!company) return;
+    // Q208: only the school's stored subscription changes its billing status;
+    // an extra subscription on the same customer, or none, changes nothing.
+    if (!WebhookHandlers.isStoredSubscriptionInvoice(company, invoice)) return;
 
     await db.update(companies).set({
       billingStatus: 'past_due',
@@ -186,6 +222,9 @@ export class WebhookHandlers {
     const customerId = invoice.customer;
     const company = await storage.getCompanyByStripeCustomerId(customerId);
     if (!company) return;
+    // Q208: only the school's stored subscription changes its billing status;
+    // an extra subscription on the same customer, or none, changes nothing.
+    if (!WebhookHandlers.isStoredSubscriptionInvoice(company, invoice)) return;
 
     await db.update(companies).set({
       billingStatus: 'active',

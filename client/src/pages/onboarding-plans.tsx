@@ -39,7 +39,19 @@ export default function OnboardingPlans() {
       }
     },
     onError: (error: Error) => {
-      toast({ title: error.message || "Failed to start checkout", variant: "destructive" });
+      // Q208: a "<status>: <json>" error shows its message (e.g. the 409
+      // "This school already has a subscription..."); anything else as before.
+      let title = error.message || "Failed to start checkout";
+      const match = /^\d{3}: ([\s\S]*)$/.exec(String(error?.message ?? ""));
+      if (match) {
+        try {
+          const body = JSON.parse(match[1]);
+          if (typeof body?.message === "string" && body.message) title = body.message;
+        } catch {
+          // not JSON: keep the existing text
+        }
+      }
+      toast({ title, variant: "destructive" });
     },
   });
 

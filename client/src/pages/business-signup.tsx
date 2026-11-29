@@ -43,7 +43,26 @@ export default function BusinessSignup() {
       navigate('/auth?redirect=/onboarding/plans');
     },
     onError: (error: Error) => {
-      toast({ title: error.message || "Failed to create account", variant: "destructive" });
+      // Q208: a "<status>: <json>" error shows its message; a repeat of a
+      // signup that went through goes to sign-in. Anything else as before.
+      let title = error.message || "Failed to create account";
+      let code: unknown;
+      const match = /^\d{3}: ([\s\S]*)$/.exec(String(error?.message ?? ""));
+      if (match) {
+        try {
+          const body = JSON.parse(match[1]);
+          if (typeof body?.message === "string" && body.message) title = body.message;
+          code = body?.code;
+        } catch {
+          // not JSON: keep the existing text
+        }
+      }
+      if (code === 'ALREADY_REGISTERED') {
+        toast({ title });
+        navigate('/auth?redirect=/onboarding/plans');
+        return;
+      }
+      toast({ title, variant: "destructive" });
     },
   });
 
