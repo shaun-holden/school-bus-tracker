@@ -282,6 +282,8 @@ export interface IStorage {
   updateCompany(id: string, updates: Partial<InsertCompany>): Promise<Company | undefined>;
   /** Q208: set stripeCustomerId only while it is still empty; undefined when another request set it first. */
   setCompanyStripeCustomerIfEmpty(companyId: string, customerId: string): Promise<Company | undefined>;
+  /** Q212: write the subscription fields only while the stored subscription id is still the one read; undefined when it changed. */
+  setCompanySubscriptionIfUnchanged(companyId: string, expectedSubscriptionId: string | null, updates: Partial<InsertCompany>): Promise<Company | undefined>;
   getAllCompanies(): Promise<Company[]>;
   getCompaniesByStatus(status: string): Promise<Company[]>;
   approveCompany(id: string, approvedBy: string): Promise<Company | undefined>;
@@ -2150,6 +2152,23 @@ export class DatabaseStorage implements IStorage {
 
   // Q208: two checkout clicks at once must agree on one Stripe customer. The
   // first write wins; the loser gets undefined and re-reads the stored id.
+  // Q212: two different completed checkouts at once must not both write.
+  // Compare-and-swap on the subscription id the webhook read: the first
+  // write wins; the loser gets undefined.
+  async setCompanySubscriptionIfUnchanged(companyId: string, expectedSubscriptionId: string | null, updates: Partial<InsertCompany>): Promise<Company | undefined> {
+    const [updated] = await db
+      .update(companies)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(and(
+        eq(companies.id, companyId),
+        expectedSubscriptionId === null
+          ? isNull(companies.stripeSubscriptionId)
+          : eq(companies.stripeSubscriptionId, expectedSubscriptionId),
+      ))
+      .returning();
+    return updated;
+  }
+
   async setCompanyStripeCustomerIfEmpty(companyId: string, customerId: string): Promise<Company | undefined> {
     const [updated] = await db
       .update(companies)

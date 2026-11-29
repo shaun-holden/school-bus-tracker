@@ -15,9 +15,16 @@ import { useIntegrationHarness, type Agent } from './harness';
 const fake = vi.hoisted(() => {
   const customersCreate = vi.fn(async () => ({ id: 'cus_fake_q7b' }));
   const sessionsCreate = vi.fn(async () => ({ id: 'cs_fake_q7b', url: 'https://checkout.stripe.test/cs_fake_q7b' }));
+  // Q212: checkout looks the price up, and names a new customer after saving it.
   const stripe = {
-    customers: { create: customersCreate },
+    customers: { create: customersCreate, update: vi.fn(async () => ({ id: 'cus_fake_q7b' })) },
     checkout: { sessions: { create: sessionsCreate } },
+    prices: {
+      retrieve: vi.fn(async () => ({
+        id: 'price_fake_q7b', active: true, type: 'recurring',
+        product: { id: 'prod_fake_q7b', active: true, metadata: { plan_type: 'starter' } },
+      })),
+    },
   };
   return { stripe, customersCreate, sessionsCreate };
 });

@@ -3,7 +3,7 @@ import { storage } from './storage';
 import { db } from './db';
 import { companies, PLAN_CONFIGS, PlanType } from '@shared/schema';
 import { eq } from 'drizzle-orm';
-import { isLiveSubscription, invoiceSubscriptionId, mapSubscriptionStatus } from './billingRules';
+import { isLiveSubscription, invoiceSubscriptionId, mapSubscriptionStatus, subscriptionPeriodEnd, safeErrorFields } from './billingRules';
 
 // Map Stripe product metadata to plan types
 function getPlanTypeFromMetadata(metadata: any): PlanType {
@@ -97,38 +97,64 @@ export class WebhookHandlers {
       return;
     }
 
-    // Get plan type from subscription/product metadata
+    // Get the plan, status and dates from the subscription itself.
+    // Q212: if the retrieve fails, write nothing and rethrow: the webhook
+    // answers 400 and Stripe retries the event. A guess would give a paying
+    // school the default starter limits.
     let planType: PlanType = 'starter';
-    try {
-      const stripe = await getUncachableStripeClient();
-      if (subscriptionId) {
-        const subscription = await stripe.subscriptions.retrieve(subscriptionId, {
+    let subscription: any = null;
+    if (subscriptionId) {
+      try {
+        const stripe = await getUncachableStripeClient();
+        subscription = await stripe.subscriptions.retrieve(subscriptionId, {
           expand: ['items.data.price.product'],
         });
-        const product = subscription.items.data[0]?.price?.product as any;
-        if (product?.metadata) {
-          planType = getPlanTypeFromMetadata(product.metadata);
-        }
+      } catch (err) {
+        const { type, code } = safeErrorFields(err);
+        console.error('[billing] subscription retrieve failed', { type, code, subscriptionId });
+        throw err;
       }
-    } catch (err) {
-      console.error('Error fetching subscription for plan type:', err);
+      const product = subscription?.items?.data?.[0]?.price?.product as any;
+      if (product?.metadata) {
+        planType = getPlanTypeFromMetadata(product.metadata);
+      }
     }
 
     const planConfig = getPlanConfigForType(planType);
+    // Q212: a trial is stored as trialing, a canceled subscription as
+    // canceled. Only an unknown or missing status falls back to 'active'.
+    const billingStatus = mapSubscriptionStatus(subscription?.status) ?? 'active';
+    const periodEnd = subscriptionPeriodEnd(subscription);
 
     const updates: any = {
       stripeCustomerId: customerId,
       stripeSubscriptionId: subscriptionId,
-      billingStatus: 'active',
+      billingStatus,
       planType,
       staffUserLimit: planConfig.staffUserLimit,
       parentUserLimit: planConfig.parentUserLimit,
       parentPortalEnabled: planConfig.parentPortalEnabled,
       gpsEnabled: planConfig.gpsEnabled,
-      updatedAt: new Date(),
+      trialEndsAt: subscription?.trial_end ? new Date(subscription.trial_end * 1000) : null,
+      currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
     };
 
-    await db.update(companies).set(updates).where(eq(companies.id, companyId));
+    // Q212: compare-and-swap on the subscription id read above, so two
+    // different checkouts completing at once can't both write. The customer
+    // id is inside the same guarded update.
+    const written = await storage.setCompanySubscriptionIfUnchanged(companyId, company.stripeSubscriptionId ?? null, updates);
+    if (!written) {
+      const fresh = await storage.getCompanyById(companyId);
+      // A re-send of this same event that raced itself: already written.
+      if (subscriptionId && fresh?.stripeSubscriptionId === subscriptionId) return;
+      console.warn('[billing] duplicate subscription', {
+        companyId,
+        storedSubscriptionId: fresh?.stripeSubscriptionId ?? null,
+        newSubscriptionId: subscriptionId ?? null,
+        reason: 'changed during checkout',
+      });
+      return;
+    }
     console.log(`Updated company ${companyId} with Stripe subscription and plan: ${planType}`);
   }
 
@@ -136,32 +162,41 @@ export class WebhookHandlers {
     const company = await storage.getCompanyByStripeSubscriptionId(subscription.id);
     if (!company) return;
 
+    // Q212: write from Stripe's current copy, not the event's, so a late or
+    // out-of-order notice can't put back an old status. If the retrieve
+    // fails, write nothing and rethrow: the webhook answers 400 and Stripe
+    // retries (a 200 would lose the change for good).
+    let fullSubscription: any;
+    try {
+      const stripe = await getUncachableStripeClient();
+      fullSubscription = await stripe.subscriptions.retrieve(subscription.id, {
+        expand: ['items.data.price.product'],
+      });
+    } catch (err) {
+      const { type, code } = safeErrorFields(err);
+      console.error('[billing] subscription retrieve failed', { type, code, subscriptionId: subscription.id });
+      throw err;
+    }
+
     // Q208: an unknown status (incomplete, paused, ...) leaves the billing
     // status unchanged; it never falls back to 'active', which would lock a
     // school out of subscribing again. incomplete_expired maps to canceled.
-    const billingStatus = mapSubscriptionStatus(subscription.status);
+    const billingStatus = mapSubscriptionStatus(fullSubscription?.status);
     if (billingStatus === null) {
       console.log('[billing] unknown subscription status, billing status unchanged', {
         companyId: company.id,
         subscriptionId: subscription.id,
-        status: subscription.status,
+        status: fullSubscription?.status,
       });
     }
 
     // Get plan type from subscription product metadata
     let planType: PlanType = company.planType as PlanType || 'starter';
-    try {
-      const stripe = await getUncachableStripeClient();
-      const fullSubscription = await stripe.subscriptions.retrieve(subscription.id, {
-        expand: ['items.data.price.product'],
-      });
-      const product = fullSubscription.items.data[0]?.price?.product as any;
-      if (product?.metadata) {
-        planType = getPlanTypeFromMetadata(product.metadata);
-      }
-    } catch (err) {
-      console.error('Error fetching subscription for plan type:', err);
+    const product = fullSubscription?.items?.data?.[0]?.price?.product as any;
+    if (product?.metadata) {
+      planType = getPlanTypeFromMetadata(product.metadata);
     }
+    const periodEnd = subscriptionPeriodEnd(fullSubscription);
 
     const planConfig = getPlanConfigForType(planType);
 
@@ -172,8 +207,8 @@ export class WebhookHandlers {
       parentUserLimit: planConfig.parentUserLimit,
       parentPortalEnabled: planConfig.parentPortalEnabled,
       gpsEnabled: planConfig.gpsEnabled,
-      currentPeriodEnd: subscription.current_period_end ? new Date(subscription.current_period_end * 1000) : null,
-      trialEndsAt: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
+      currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
+      trialEndsAt: fullSubscription?.trial_end ? new Date(fullSubscription.trial_end * 1000) : null,
       updatedAt: new Date(),
     }).where(eq(companies.id, company.id));
     
@@ -225,6 +260,18 @@ export class WebhookHandlers {
     // Q208: only the school's stored subscription changes its billing status;
     // an extra subscription on the same customer, or none, changes nothing.
     if (!WebhookHandlers.isStoredSubscriptionInvoice(company, invoice)) return;
+    // Q212: a paid invoice only brings a past-due or unpaid school back. A
+    // trialing school stays trialing on its $0 trial invoice (trial end comes
+    // from "subscription updated"), and a canceled one stays canceled.
+    if (company.billingStatus !== 'past_due' && company.billingStatus !== 'unpaid') {
+      console.log('[billing] invoice paid, billing status unchanged', {
+        companyId: company.id,
+        invoiceId: invoice?.id ?? null,
+        subscriptionId: company.stripeSubscriptionId,
+        storedStatus: company.billingStatus,
+      });
+      return;
+    }
 
     await db.update(companies).set({
       billingStatus: 'active',

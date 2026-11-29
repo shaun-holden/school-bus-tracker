@@ -83,3 +83,37 @@ export function mapSubscriptionStatus(status: unknown): 'trialing' | 'active' | 
       return null;
   }
 }
+
+/** The 3 plans a checkout may buy. */
+export const PLAN_TYPES = ['starter', 'professional', 'enterprise'] as const;
+export type PlanTypeName = typeof PLAN_TYPES[number];
+
+/**
+ * Q212: the plan an expanded Stripe product sells, read from
+ * `product.metadata.plan_type` (the same key /api/subscription-plans
+ * lists). Null when the product isn't an expanded, active object or names no
+ * plan. Never the price's metadata: a price's `planType` means monthly/yearly.
+ */
+export function planTypeOfProduct(product: unknown): PlanTypeName | null {
+  if (!product || typeof product !== 'object') return null;
+  const p = product as { active?: unknown; metadata?: Record<string, unknown> | null };
+  if (p.active !== true) return null;
+  const planType = p.metadata?.plan_type;
+  return (PLAN_TYPES as readonly unknown[]).includes(planType) ? (planType as PlanTypeName) : null;
+}
+
+/**
+ * Q212: a subscription's period end in seconds. On current API versions it
+ * lives on the subscription item; older ones carried it at the top level.
+ */
+export function subscriptionPeriodEnd(subscription: any): number | null {
+  const end = subscription?.items?.data?.[0]?.current_period_end ?? subscription?.current_period_end;
+  return typeof end === 'number' ? end : null;
+}
+
+/** Q212: the only error fields a billing log may carry (never the raw object, whose `raw` holds the request). */
+export function safeErrorFields(err: unknown): { name?: string; type?: string; code?: string; message?: string } {
+  const e = (err && typeof err === 'object' ? err : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+  return { name: str(e.name), type: str(e.type), code: str(e.code), message: str(e.message) };
+}

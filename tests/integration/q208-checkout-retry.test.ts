@@ -9,7 +9,7 @@
 // Each title names the clause whose removal turns it red; seeds are asserted first.
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { companies } from '@shared/schema';
+import { companies, users } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
 
 const fake = vi.hoisted(() => {
@@ -18,12 +18,19 @@ const fake = vi.hoisted(() => {
   const subscriptionsRetrieve = vi.fn(async (..._args: any[]) => ({
     items: { data: [{ price: { product: { metadata: { planType: 'professional' } } } }] },
   }));
+  // Q212: checkout looks the price up; an active recurring starter price.
+  const pricesRetrieve = vi.fn(async (..._args: any[]) => ({
+    id: 'price_fake_q208', active: true, type: 'recurring',
+    product: { id: 'prod_fake_q208', active: true, metadata: { plan_type: 'starter' } },
+  }));
+  const customersUpdate = vi.fn(async (..._args: any[]) => ({ id: 'cus_fake_q208' }));
   const stripe = {
-    customers: { create: customersCreate },
+    customers: { create: customersCreate, update: customersUpdate },
     checkout: { sessions: { create: sessionsCreate } },
     subscriptions: { retrieve: subscriptionsRetrieve },
+    prices: { retrieve: pricesRetrieve },
   };
-  return { stripe, customersCreate, sessionsCreate, subscriptionsRetrieve };
+  return { stripe, customersCreate, customersUpdate, sessionsCreate, subscriptionsRetrieve, pricesRetrieve };
 });
 
 vi.mock('../../server/stripeClient', () => ({
@@ -67,6 +74,8 @@ beforeEach(() => {
   fake.customersCreate.mockClear();
   fake.sessionsCreate.mockClear();
   fake.subscriptionsRetrieve.mockClear();
+  fake.pricesRetrieve.mockClear();
+  fake.customersUpdate.mockClear();
 });
 
 afterEach(async () => {
@@ -97,6 +106,8 @@ describe('Q208 POST /api/business/create-checkout-session', () => {
       message: 'This school already has a subscription. Contact support to change your plan.',
     });
     expect(stripeCalls()).toEqual({ client: 0, customers: 0, sessions: 0 });
+    // Q212: the price lookup comes after the 409 too.
+    expect(fake.pricesRetrieve).not.toHaveBeenCalled();
   });
 
   it('positive control: a canceled school (sub_X, canceled) → 200, it may subscribe again', async () => {
@@ -146,7 +157,7 @@ describe('Q208 POST /api/business/create-checkout-session', () => {
     expect(JSON.stringify(params)).not.toContain('evil.example');
   });
 
-  it('customers.create gets { idempotencyKey: "customer:<companyId>" } and params from the company row only (red if the customer key is removed)', async () => {
+  it('customers.create gets { idempotencyKey: "customer:<companyId>" } and only stable params; customers.update names it from the company row, never the user\'s email (red if the customer key is removed, or email/name go back into create)', async () => {
     await setA({ stripeCustomerId: null, stripeSubscriptionId: null, billingStatus: 'none' });
     const before = await getA();
     expect(before.stripeCustomerId).toBeNull();
@@ -156,11 +167,17 @@ describe('Q208 POST /api/business/create-checkout-session', () => {
     expect(fake.customersCreate).toHaveBeenCalledTimes(1);
     const [params, options] = fake.customersCreate.mock.calls[0] as unknown as [any, any];
     expect(options).toEqual({ idempotencyKey: `customer:${h.ids.companyA}` });
-    expect(params).toEqual({
+    expect(params).toEqual({ metadata: { companyId: h.ids.companyA } });
+    // Q212: the name and email are set after the save won, from the company row.
+    expect(fake.customersUpdate).toHaveBeenCalledTimes(1);
+    expect(fake.customersUpdate.mock.calls[0]).toEqual(['cus_fake_q208', {
       email: before.contactEmail ?? undefined,
       name: before.name,
-      metadata: { companyId: h.ids.companyA },
-    });
+    }]);
+    const [adminRow] = await h.db.select().from(users).where(eq(users.id, h.ids.adminA));
+    if (adminRow.email && adminRow.email !== before.contactEmail) {
+      expect(JSON.stringify(fake.customersUpdate.mock.calls)).not.toContain(adminRow.email);
+    }
     expect((await getA()).stripeCustomerId).toBe('cus_fake_q208');
   });
 
@@ -176,6 +193,8 @@ describe('Q208 POST /api/business/create-checkout-session', () => {
     expect(res.status).toBe(200);
     expect((await getA()).stripeCustomerId).toBe('cus_OTHER');
     expect(sessionCall()[0].customer).toBe('cus_OTHER');
+    // Q212: this request's save lost, so it doesn't rename the other customer.
+    expect(fake.customersUpdate).not.toHaveBeenCalled();
   });
 
   it('Stripe answers idempotency_key_in_use once (a real double-click) → retried once with the same key, then 200 (red if the idempotency_key_in_use retry is dropped)', async () => {
@@ -233,12 +252,14 @@ describe('Q208 Stripe webhook keeps the stored subscription (log only)', () => {
 
   it('customer.subscription.updated: incomplete_expired → canceled; paused → billing status unchanged (red if unknown statuses map to active again)', async () => {
     await setA({ stripeCustomerId: 'cus_A', stripeSubscriptionId: 'sub_X', billingStatus: 'active' });
+    fake.subscriptionsRetrieve.mockResolvedValueOnce({ status: 'incomplete_expired', items: { data: [] } });
     await WebhookHandlers.handleCustomLogic({ type: 'customer.subscription.updated', data: { object: { id: 'sub_X', status: 'incomplete_expired' } } });
     expect((await getA()).billingStatus).toBe('canceled');
 
     await setA({ billingStatus: 'trialing' });
     expect((await getA()).billingStatus).toBe('trialing');
     const log = spy(vi.spyOn(console, 'log').mockImplementation(() => {}));
+    fake.subscriptionsRetrieve.mockResolvedValueOnce({ status: 'paused', items: { data: [] } });
     await WebhookHandlers.handleCustomLogic({ type: 'customer.subscription.updated', data: { object: { id: 'sub_X', status: 'paused' } } });
     expect((await getA()).billingStatus).toBe('trialing');
     expect(log).toHaveBeenCalledWith('[billing] unknown subscription status, billing status unchanged', {

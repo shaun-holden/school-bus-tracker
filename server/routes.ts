@@ -6343,7 +6343,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { sendNewBusinessSignupNotification } = await import('./emailService');
       const contactName = `${firstName || ''} ${lastName || ''}`.trim() || 'Not provided';
       sendNewBusinessSignupNotification(companyName, email, contactName, 'pending_selection', phone).catch(err => {
-        console.error('Failed to send signup notification email:', err?.message);
+        console.error('Failed to send signup notification email', { name: err?.name, message: err?.message });
       });
 
       res.status(201).json({
@@ -6404,21 +6404,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Only priceId comes from the body (Q208): the success and cancel URLs
       // are always server-built, and a retry must send identical params.
-      const priceId = req.body?.priceId;
-      if (!priceId || typeof priceId !== 'string') {
+      const checkoutBody = z.object({ priceId: z.string().min(1) }).safeParse(req.body ?? {});
+      if (!checkoutBody.success) {
         return res.status(400).json({ message: "Price ID is required" });
       }
+      const priceId = checkoutBody.data.priceId;
 
       const { getUncachableStripeClient } = await import('./stripeClient');
       const stripe = await getUncachableStripeClient();
 
-      // Create or get Stripe customer. Params come from the company row only,
-      // so two admins racing send the same params under the same key.
+      // Q212: only an active recurring price of one of the 3 plans (the same
+      // rule as /api/subscription-plans). Anything else is 400, never a 500
+      // and never a session. Only the lookup itself is in this try.
+      const unknownPlan = () => res.status(400).json({ code: 'UNKNOWN_PLAN', message: 'Unknown plan' });
+      let price: any;
+      try {
+        price = await stripe.prices.retrieve(priceId, { expand: ['product'] });
+      } catch (priceError: any) {
+        if (priceError?.code === 'resource_missing') return unknownPlan();
+        throw priceError;
+      }
+      if (!price?.active || price.type !== 'recurring' || billing.planTypeOfProduct(price.product) === null) {
+        return unknownPlan();
+      }
+
+      // Create or get Stripe customer. Q212: created with stable params only
+      // (the key's params never change, so a retry after a failed save never
+      // hits a Stripe idempotency error); the name and email are set after.
       let customerId = company.stripeCustomerId;
       if (!customerId) {
         const customer = await billing.withIdempotencyRetry(() => stripe.customers.create({
-          email: company.contactEmail ?? undefined,
-          name: company.name,
           metadata: {
             companyId: company.id,
           },
@@ -6428,6 +6443,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const saved = await storage.setCompanyStripeCustomerIfEmpty(company.id, customer.id);
         if (saved) {
           customerId = saved.stripeCustomerId ?? customer.id;
+          // This request's save won: name the customer from the company row.
+          try {
+            await stripe.customers.update(customerId, {
+              email: company.contactEmail ?? undefined,
+              name: company.name,
+            });
+          } catch (updateError) {
+            const { type, code } = billing.safeErrorFields(updateError);
+            console.error("Error updating Stripe customer", { type, code });
+          }
         } else {
           const fresh = await storage.getCompanyById(company.id);
           customerId = fresh?.stripeCustomerId ?? customer.id;
@@ -6469,7 +6494,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const publishableKey = await getStripePublishableKey();
       res.json({ publishableKey });
     } catch (error) {
-      console.error("Error getting Stripe publishable key:", error);
+      // Q212: name, type, code and message only; never the raw error.
+      const e = error as any;
+      console.error("Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code, message: e?.message });
       res.status(500).json({ message: "Failed to get Stripe publishable key" });
     }
   });
@@ -6502,7 +6529,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(plans);
     } catch (error) {
-      console.error("Error fetching subscription plans:", error);
+      // Q212: name, type, code and message only; never the raw error.
+      const e = error as any;
+      console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code, message: e?.message });
       res.status(500).json({ message: "Failed to fetch subscription plans" });
     }
   });
