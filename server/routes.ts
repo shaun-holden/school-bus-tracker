@@ -4797,9 +4797,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: LINK_CODE_RANGE_MESSAGE });
       }
       const { maxUses, expiresInDays } = limits.data;
-      const { studentId } = req.body ?? {};
+      const studentId: unknown = req.body?.studentId;
 
-      if (!studentId) {
+      // Q228: a non-empty string only (a number, object or array is refused
+      // before any lookup). Kept apart from linkCodeLimitsSchema so a bad
+      // range still answers with the range message first.
+      if (typeof studentId !== 'string' || studentId.length === 0) {
         return res.status(400).json({ message: "Student ID is required" });
       }
 
@@ -4814,12 +4817,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Student not found" });
       }
 
+      // Q228: the code carries the STUDENT's school. For a school admin or an
+      // impersonating master the tenant guard above proved it equals
+      // user.companyId; a non-impersonating master (no school) used to write
+      // none. Redeem (/api/link-child) already fell back to the student's
+      // school for a code with no companyId, so redeeming is unchanged.
       const linkCode = await storage.generateLinkCode(
         studentId,
         userId,
         maxUses,
         expiresInDays,
-        user.companyId || undefined
+        student.companyId || undefined
       );
 
       res.json(linkCode);
