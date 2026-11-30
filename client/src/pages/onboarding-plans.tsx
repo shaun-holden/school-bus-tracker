@@ -49,8 +49,12 @@ export default function OnboardingPlans() {
     onError: (error: Error) => {
       // Q208: a "<status>: <json>" error shows its message (e.g. the 409
       // "This school already has a subscription..."); anything else as before.
+      // Q225: a 409 (school already subscribed) is an expected state, so it
+      // shows as a normal toast; decided by the status code, not the words.
       let title = error.message || "Failed to start checkout";
-      const match = /^\d{3}: ([\s\S]*)$/.exec(String(error?.message ?? ""));
+      const raw = String(error?.message ?? "");
+      const match = /^\d{3}: ([\s\S]*)$/.exec(raw);
+      const isAlreadySubscribed = /^409: /.test(raw);
       if (match) {
         try {
           const body = JSON.parse(match[1]);
@@ -59,7 +63,11 @@ export default function OnboardingPlans() {
           // not JSON: keep the existing text
         }
       }
-      toast({ title, variant: "destructive" });
+      if (isAlreadySubscribed) {
+        toast({ title });
+      } else {
+        toast({ title, variant: "destructive" });
+      }
     },
   });
 
@@ -102,6 +110,23 @@ export default function OnboardingPlans() {
             <span className="font-semibold">30-day free trial on all plans. You won't be charged until the trial ends.</span>
           </div>
         </div>
+
+        {isAuthenticated && (
+          <div className="mb-8 flex items-center justify-center gap-4 text-sm">
+            <Link href="/onboarding/pending" className="text-blue-600 hover:underline" data-testid="link-application-status">
+              View application status
+            </Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={signOut}
+              disabled={isLoggingOut}
+              data-testid="button-plans-logout"
+            >
+              Sign Out
+            </Button>
+          </div>
+        )}
 
         {plans.length === 0 ? (
           <Card className="max-w-md mx-auto">
@@ -188,23 +213,6 @@ export default function OnboardingPlans() {
             </a>
           </p>
         </div>
-
-        {isAuthenticated && (
-          <div className="mt-8 flex items-center justify-center gap-4 text-sm">
-            <Link href="/onboarding/pending" className="text-blue-600 hover:underline" data-testid="link-application-status">
-              View application status
-            </Link>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={signOut}
-              disabled={isLoggingOut}
-              data-testid="button-plans-logout"
-            >
-              Sign Out
-            </Button>
-          </div>
-        )}
       </div>
     </div>
   );
