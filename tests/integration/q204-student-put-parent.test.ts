@@ -68,14 +68,15 @@ describe('Q204 PUT /api/students/:id ignores a body parentId', () => {
 });
 
 describe('Q204 POST /api/students never trusts a body companyId', () => {
-  // Q206: no schoolId (or other FK id), so a dropped force would reach the
+  // Q206: no route, school or stop id, so a dropped force would reach the
   // insert with company B and fail on the stored company, not on a 404.
+  // Q209: the body parentId is the caller's own id; POST ignores it (Q196).
   it('company B exists (seed)', async () => {
     const [b] = await h.db.select().from(companies).where(eq(companies.id, h.ids.companyB));
     expect(b).toBeDefined();
   });
 
-  it('adminA POST with a body companyId of company B (no FK ids) → 201, stored in company A (red if the POST company force is dropped)', async () => {
+  it('adminA POST with a body companyId of company B and a body parentId of adminA (no route, school or stop id) → 201, stored in company A (red if the POST company force is dropped)', async () => {
     const res = await adminA.post('/api/students').send({
       firstName: 'Q204-ForeignCo', lastName: 'Seed', parentId: h.ids.adminA, companyId: h.ids.companyB,
     });
@@ -84,7 +85,7 @@ describe('Q204 POST /api/students never trusts a body companyId', () => {
     expect(await studentRow(res.body.id)).toMatchObject({ companyId: h.ids.companyA, firstName: 'Q204-ForeignCo' });
   });
 
-  it('a master impersonating company A POSTs with a body companyId of company B (no FK ids) → 201, stored in company A (red if the POST company force is dropped)', async () => {
+  it('a master impersonating company A POSTs with a body companyId of company B and a body parentId of the master (no route, school or stop id) → 201, stored in company A (red if the POST company force is dropped)', async () => {
     const imp = await master.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({});
     expect(imp.status).toBe(200);
     try {

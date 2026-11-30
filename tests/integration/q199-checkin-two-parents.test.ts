@@ -7,8 +7,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { and, eq } from 'drizzle-orm';
-import { parentChildLinks, routes, studentCheckIns, students } from '@shared/schema';
+import { and, eq, inArray } from 'drizzle-orm';
+import { parentChildLinks, routes, studentCheckIns, students, users } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
 import { insertUser, SEED_PASSWORD } from './seed';
 
@@ -64,6 +64,8 @@ afterAll(async () => {
   await h.db.delete(studentCheckIns).where(eq(studentCheckIns.studentId, h.ids.studentA));
   await h.db.delete(parentChildLinks).where(eq(parentChildLinks.parentId, secondParentId));
   await h.db.delete(routes).where(eq(routes.id, otherRouteId));
+  // Q209: the file's own users only.
+  await h.db.delete(users).where(inArray(users.id, [secondParentId, unlinkedParentId].filter(Boolean)));
 });
 
 describe('Q199 one shared check-in row per child per day', () => {
@@ -190,33 +192,44 @@ describe('Q199 one shared check-in row per child per day', () => {
 // source.
 describe('Q202 enableStudentCheckIn race guard (source scan)', () => {
   const src = readFileSync(resolve(__dirname, '../../server/storage.ts'), 'utf8');
-  const start = src.indexOf('async enableStudentCheckIn(');
-  const end = src.indexOf('\n  async ', start + 1);
-  const method = src.slice(start, end);
+  // Q209: every slice asserts both ends were found before slicing, so a moved
+  // anchor fails loudly instead of scanning an empty or whole-file slice.
+  const sliceBetween = (text: string, from: number, endAt: number, what: string) => {
+    expect(from, `${what}: start not found`).toBeGreaterThan(-1);
+    expect(endAt, `${what}: end not found`).toBeGreaterThan(from);
+    return text.slice(from, endAt);
+  };
+  const methodSrc = () => {
+    const start = src.indexOf('async enableStudentCheckIn(');
+    const end = src.indexOf('\n  async ', start + 1);
+    return sliceBetween(src, start, end, 'enableStudentCheckIn');
+  };
 
   it('the method is found', () => {
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
+    expect(methodSrc().length).toBeGreaterThan(0);
   });
 
   it('the update only matches a row that is still waiting (red if eq(studentCheckIns.status, \'waiting\') is dropped from the update .where)', () => {
+    const method = methodSrc();
     const upd = method.indexOf('.update(studentCheckIns)');
     expect(upd).toBeGreaterThan(-1);
     const whereAt = method.indexOf('.where(', upd);
     const whereEnd = method.indexOf('.returning()', whereAt);
     expect(whereAt).toBeGreaterThan(upd);
-    expect(method.slice(whereAt, whereEnd)).toContain("eq(studentCheckIns.status, 'waiting')");
+    expect(sliceBetween(method, whereAt, whereEnd, 'update .where')).toContain("eq(studentCheckIns.status, 'waiting')");
   });
 
   it('a lost race re-reads the row (red if the getCheckInById(current.id) fallback is dropped)', () => {
+    const method = methodSrc();
     const upd = method.indexOf('.update(studentCheckIns)');
     expect(method.indexOf('this.getCheckInById(current.id)', upd)).toBeGreaterThan(upd);
   });
 
   it('the fallback returns the re-read row only when it is not dropped_off (red if the fallback returns a dropped_off row instead of inserting)', () => {
+    const method = methodSrc();
     const fb = method.indexOf('this.getCheckInById(current.id)');
     expect(fb).toBeGreaterThan(-1);
-    const ret = method.slice(fb, method.indexOf('\n    }', fb));
+    const ret = sliceBetween(method, fb, method.indexOf('\n    }', fb), 'fallback block');
     expect(ret).toMatch(/if \(fresh && fresh\.status !== 'dropped_off'\) return fresh;/);
     // ...and the insert is still reached after it.
     expect(method.indexOf('.insert(studentCheckIns)', fb)).toBeGreaterThan(fb);

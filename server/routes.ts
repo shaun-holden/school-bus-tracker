@@ -3118,7 +3118,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Q196: parentId is always the caller's own id; a body parentId is ignored.
       // So checkStudentForeignKeys' parentId branch can no longer fire on POST
-      // (PUT still uses it).
+      // (nor on PUT, which strips parentId, Q204/Q209).
       const validatedData = insertStudentSchema.parse({ ...req.body, parentId: userId });
 
       // Force tenant scope from session; never trust client-supplied companyId.
@@ -3194,12 +3194,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       validatedData.companyId = existingStudent.companyId;
 
       // FK ids must belong to the student's company. parentId is no longer
-      // writable on PUT or POST, so its check here can't fire.
+      // writable on PUT or POST, so no allowed-parent list is passed here
+      // (Q209: the old [existingStudent.parentId] could never fire).
       // Q172: an unchanged routeId / stopId skips the archived-route 409.
       const fkError = await checkStudentForeignKeys(
         existingStudent.companyId,
         validatedData,
-        [existingStudent.parentId],
+        [],
         { routeId: existingStudent.routeId, stopId: existingStudent.stopId },
       );
       if (fkError) {
@@ -4757,6 +4758,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // PARENT-CHILD LINKING SYSTEM ROUTES
   // ============================================
 
+  // Q174: the same limits the admin screen enforces (parseBoxedInt 1-5 / 1-30).
+  // Whole numbers only; missing keeps the old defaults (2 uses, 7 days).
+  const LINK_CODE_RANGE_MESSAGE = "Max uses must be 1 to 5 and days 1 to 30.";
+  const linkCodeLimitsSchema = z.object({
+    maxUses: z.number().int().min(1).max(5).default(2),
+    expiresInDays: z.number().int().min(1).max(30).default(7),
+  });
+
   // Admin: Generate a link code for a student
   app.post('/api/link-codes', isAuthenticated, async (req: any, res) => {
     try {
@@ -4778,7 +4787,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      const { studentId, maxUses = 2, expiresInDays = 7 } = req.body;
+      // Q174: range check after the role and portal checks, before the student
+      // lookup. The 400 carries the fixed message only (nothing from the body).
+      const limits = linkCodeLimitsSchema.safeParse({
+        maxUses: req.body?.maxUses,
+        expiresInDays: req.body?.expiresInDays,
+      });
+      if (!limits.success) {
+        return res.status(400).json({ message: LINK_CODE_RANGE_MESSAGE });
+      }
+      const { maxUses, expiresInDays } = limits.data;
+      const { studentId } = req.body ?? {};
 
       if (!studentId) {
         return res.status(400).json({ message: "Student ID is required" });
