@@ -174,11 +174,16 @@ describe('M2 a failed student save refetches the list', () => {
     '%s onError invalidates ["/api/students"] after the unauthorized return (red if the invalidate is dropped)',
     (name) => {
       const block = declBlock(name);
-      const onError = block.slice(block.indexOf('onError:'));
-      expect(block.indexOf('onError:'), `${name}: no onError`).toBeGreaterThan(-1);
+      // Q210: each anchor must be found before it is sliced or compared, so a
+      // moved anchor fails loudly instead of scanning the wrong text.
+      const onErrorAt = block.indexOf('onError:');
+      expect(onErrorAt, `${name}: no onError`).toBeGreaterThan(-1);
+      const onError = block.slice(onErrorAt);
+      const unauthAt = onError.indexOf('if (isUnauthorizedError(error))');
+      expect(unauthAt, `${name}: no unauthorized return in onError`).toBeGreaterThan(-1);
       const inv = onError.indexOf('queryClient.invalidateQueries({ queryKey: ["/api/students"] })');
       expect(inv, `${name}: no invalidate in onError`).toBeGreaterThan(-1);
-      expect(inv).toBeGreaterThan(onError.indexOf('if (isUnauthorizedError(error))'));
+      expect(inv).toBeGreaterThan(unauthAt);
     },
   );
 });

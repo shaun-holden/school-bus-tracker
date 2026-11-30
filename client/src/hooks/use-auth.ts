@@ -3,6 +3,7 @@ import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { clearPushToken, getPushToken, logoutBody, runWhileLoggingOut, setPushToken } from "@/lib/pushToken";
+import { LOGOUT_FAILED_KEY } from "@/lib/logoutFlag";
 import { toast } from "@/hooks/use-toast";
 import type { User } from "@shared/schema";
 
@@ -67,12 +68,12 @@ async function nativeLogoutToken(): Promise<string | null> {
   }
 }
 
-// Q207: logoutThenRedirect leaves "logoutFailed" in sessionStorage when the
-// logout request failed (it still reloads). The next /api/auth/user answer
-// decides: a user means the session is still live (tell them once); a definite
-// null means it ended. A thrown fetch (offline) decides nothing, so the flag
+// Q207: logoutThenRedirect leaves the LOGOUT_FAILED_KEY note (the key lives in
+// lib/logoutFlag.ts, Q210) in sessionStorage when the logout request failed
+// (it still reloads). The next /api/auth/user answer decides: a user means the
+// session is still live (tell them once); a definite null means it ended. A thrown fetch (offline) decides nothing, so the flag
 // stays for the next load that gets an answer.
-export const LOGOUT_FAILED_KEY = "logoutFailed";
+export { LOGOUT_FAILED_KEY };
 export const LOGOUT_FAILED_TEXT = "We couldn't sign you out. Check your connection and try again.";
 
 function readLogoutFailed(): boolean {
@@ -148,6 +149,8 @@ export function useAuth() {
       return await apiRequest("/api/auth/login", "POST", credentials);
     },
     onSuccess: () => {
+      // Q210: a successful sign-in ends any old "sign-out didn't finish" note, before the user refetch, so the next user never sees it.
+      clearLogoutFailed();
       queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
     },
   });
