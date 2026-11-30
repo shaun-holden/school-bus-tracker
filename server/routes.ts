@@ -19,6 +19,7 @@ import {
 } from "@shared/schema";
 import { z } from "zod";
 import crypto from "crypto";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload } from "./pushEvents";
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging } from "./tenant";
@@ -276,6 +277,26 @@ async function enrichStudentsWithSchoolAndRoute(students: any[]): Promise<any[]>
     route: student.routeId ? routesById.get(student.routeId) ?? null : null,
   }));
 }
+
+// Link-code input caps (Q229 / Q230b). Student ids are UUIDs (36 chars);
+// codes look like TNT-483921.
+const LINK_CODE_MAX_LENGTH = 32;
+const STUDENT_ID_MAX_LENGTH = 64;
+
+// Q230 (S-9, generate side): one shared limiter for POST /api/link-codes and
+// POST /api/students/:studentId/regenerate-code. 30 requests per 15 minutes
+// per signed-in user, every request counted. It runs after isAuthenticated,
+// so it is keyed by user id: admins of one school don't block each other.
+// Module-level and exported only so tests can call resetKey (no test skip).
+export const linkCodeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 30, // 30 generations per user per window
+  keyGenerator: (req: any) =>
+    req.user?.id ? `user:${req.user.id}` : ipKeyGenerator(req.ip ?? ""),
+  message: { message: "Too many link codes, please try again in 15 minutes" },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup custom email/password authentication
@@ -4767,7 +4788,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Admin: Generate a link code for a student
-  app.post('/api/link-codes', isAuthenticated, async (req: any, res) => {
+  // linkCodeLimiter (Q230) is defined above registerRoutes.
+  app.post('/api/link-codes', isAuthenticated, linkCodeLimiter, async (req: any, res) => {
     try {
       const userId = req.user?.id;
       if (!userId) {
@@ -4802,7 +4824,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q228: a non-empty string only (a number, object or array is refused
       // before any lookup). Kept apart from linkCodeLimitsSchema so a bad
       // range still answers with the range message first.
-      if (typeof studentId !== 'string' || studentId.length === 0) {
+      // Q230: and at most 64 characters (ids are 36-character UUIDs).
+      if (typeof studentId !== 'string' || studentId.length === 0 || studentId.length > STUDENT_ID_MAX_LENGTH) {
         return res.status(400).json({ message: "Student ID is required" });
       }
 
@@ -4903,7 +4926,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Admin: Regenerate link code for a student (revokes old and creates new)
-  app.post('/api/students/:studentId/regenerate-code', isAuthenticated, async (req: any, res) => {
+  app.post('/api/students/:studentId/regenerate-code', isAuthenticated, linkCodeLimiter, async (req: any, res) => {
     try {
       const userId = req.user?.id;
       if (!userId) {
@@ -5015,13 +5038,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - parent role required" });
       }
 
-      const { code } = req.body;
-      if (!code) {
+      // Q229: a non-empty string of at most 32 characters (after trim), else
+      // the same 400 before any lookup or write (a number, object or array
+      // used to throw on toUpperCase and answer 500).
+      const rawCode: unknown = req.body?.code;
+      const code = typeof rawCode === 'string' ? rawCode.toUpperCase().trim() : '';
+      if (code.length === 0 || code.length > LINK_CODE_MAX_LENGTH) {
         return res.status(400).json({ message: "Link code is required" });
       }
 
       // Look up the link code first to get company info
-      const linkCodeRecord = await storage.getLinkCodeByCode(code.toUpperCase().trim());
+      const linkCodeRecord = await storage.getLinkCodeByCode(code);
       if (!linkCodeRecord) {
         return res.status(400).json({ message: "Invalid code - not found" });
       }
@@ -5046,7 +5073,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Parent portal is not available on this company's plan." });
       }
 
-      const result = await storage.useLinkCode(code.toUpperCase().trim(), userId);
+      const result = await storage.useLinkCode(code, userId);
 
       if (!result.success) {
         return res.status(400).json({ message: result.error });

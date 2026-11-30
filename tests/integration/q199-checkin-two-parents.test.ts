@@ -61,11 +61,16 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
+  // Q230 (READER M-2): rows that point at the file's own users go first,
+  // then the users (Q209: the file's own users only).
+  const ownUsers = [secondParentId, unlinkedParentId].filter(Boolean);
   await h.db.delete(studentCheckIns).where(eq(studentCheckIns.studentId, h.ids.studentA));
-  await h.db.delete(parentChildLinks).where(eq(parentChildLinks.parentId, secondParentId));
+  if (ownUsers.length) {
+    await h.db.delete(studentCheckIns).where(inArray(studentCheckIns.parentId, ownUsers));
+    await h.db.delete(parentChildLinks).where(inArray(parentChildLinks.parentId, ownUsers));
+  }
   await h.db.delete(routes).where(eq(routes.id, otherRouteId));
-  // Q209: the file's own users only.
-  await h.db.delete(users).where(inArray(users.id, [secondParentId, unlinkedParentId].filter(Boolean)));
+  if (ownUsers.length) await h.db.delete(users).where(inArray(users.id, ownUsers));
 });
 
 describe('Q199 one shared check-in row per child per day', () => {

@@ -17,7 +17,10 @@ let master: Agent;
 const created: string[] = [];
 
 const codesFor = (studentId: string) => h.db.select().from(linkCodes).where(eq(linkCodes.studentId, studentId));
-const allCodeCount = async () => (await h.db.select({ id: linkCodes.id }).from(linkCodes)).length;
+// Q230: counts are scoped to the creator (or the student), never the whole
+// table, so another test's rows can't change them.
+const codesBy = async (creatorId: string) =>
+  (await h.db.select({ id: linkCodes.id }).from(linkCodes).where(eq(linkCodes.createdById, creatorId))).length;
 
 beforeAll(async () => {
   // 2 logins (MAX_LOGINS_PER_FILE is 8).
@@ -64,23 +67,23 @@ describe('Q228 studentId must be a non-empty string', () => {
   ];
   for (const [label, studentId] of bad) {
     it(`studentId ${label} → 400 "Student ID is required", no row (red if the typeof studentId !== 'string' check goes back to truthy only)`, async () => {
-      const before = await allCodeCount();
+      const before = await codesBy(h.ids.adminA);
       const res = await adminA.post('/api/link-codes').send({ studentId, maxUses: 2, expiresInDays: 7 });
       track(res);
       expect(res.status).toBe(400);
       expect(res.body).toEqual({ message: 'Student ID is required' });
-      expect(await allCodeCount()).toBe(before);
+      expect(await codesBy(h.ids.adminA)).toBe(before);
     });
   }
 });
 
 describe('Q228 signed out (X-4)', () => {
   it('no session → 401, no row (red if isAuthenticated is dropped from POST /api/link-codes)', async () => {
-    const before = await allCodeCount();
+    const before = (await codesFor(h.ids.studentA)).length;
     const res = await h.anon().post('/api/link-codes').send({ studentId: h.ids.studentA, maxUses: 2, expiresInDays: 7 });
     track(res);
     expect(res.status).toBe(401);
-    expect(await allCodeCount()).toBe(before);
+    expect(await codesFor(h.ids.studentA)).toHaveLength(before);
   });
 });
 
