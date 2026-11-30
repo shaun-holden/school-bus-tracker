@@ -101,7 +101,15 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { isDbQueryError, pgError } from "./dbErrors";
-import { eq, ne, not, and, desc, asc, sql, or, inArray, isNull, isNotNull, exists, notExists, getTableColumns, type SQL, type SQLWrapper, type AnyColumn } from "drizzle-orm";
+
+/** `db` or a transaction handle from `db.transaction` (Q237). */
+export type DbExecutor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// Q237: real constraint names (checked in the test database; drizzle's
+// default names). Retries and the "already linked" mapping match by name.
+export const LINK_CODE_UNIQUE_CONSTRAINT = 'link_codes_code_unique';
+export const PARENT_CHILD_UNIQUE_CONSTRAINT = 'parent_child_links_parent_id_student_id_unique';
+import { eq, ne, not, and, desc, asc, gt, sql, or, inArray, isNull, isNotNull, exists, notExists, getTableColumns, type SQL, type SQLWrapper, type AnyColumn } from "drizzle-orm";
 
 // Tenant calendar-day predicate. Day columns are `timestamp without time zone`
 // holding UTC wall time (drizzle writes toISOString()). The inner
@@ -302,7 +310,7 @@ export interface IStorage {
   clearPasswordResetToken(userId: string): Promise<void>;
 
   // Link code operations (Parent-Child linking system)
-  generateLinkCode(studentId: string, createdById: string, maxUses?: number, expiresInDays?: number, companyId?: string): Promise<LinkCode>;
+  generateLinkCode(studentId: string, createdById: string, maxUses?: number, expiresInDays?: number, companyId?: string, executor?: DbExecutor): Promise<LinkCode>;
   getLinkCodeByCode(code: string): Promise<LinkCode | undefined>;
   getLinkCodeById(id: string): Promise<LinkCode | undefined>;
   getLinkCodesByStudentId(studentId: string): Promise<LinkCode[]>;
@@ -2325,30 +2333,36 @@ export class DatabaseStorage implements IStorage {
     createdById: string, 
     maxUses: number = 2, 
     expiresInDays: number = 7,
-    companyId?: string
+    companyId?: string,
+    executor: DbExecutor = db,
   ): Promise<LinkCode> {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + expiresInDays);
 
-    // Q233: a clash on the unique code is retried up to 3 times with a fresh
-    // code; any other error, or a 4th clash, throws as before.
+    // Q233/Q237: a clash on the code's unique constraint (matched by name) is
+    // retried up to 3 times with a fresh code; any other error, or a 4th
+    // clash, throws at once. Each try runs in its own transaction (a
+    // savepoint when the executor is already a transaction), so a clash
+    // doesn't abort the caller's transaction.
     const MAX_RETRIES = 3;
     for (let attempt = 0; ; attempt++) {
       const code = this.generateUniqueCode();
       try {
-        const [linkCode] = await db.insert(linkCodes).values({
-          code,
-          studentId,
-          createdById,
-          maxUses,
-          expiresAt,
-          companyId: companyId || null,
-          status: 'active',
-        }).returning();
-        return linkCode;
+        return await executor.transaction(async (sp) => {
+          const [linkCode] = await sp.insert(linkCodes).values({
+            code,
+            studentId,
+            createdById,
+            maxUses,
+            expiresAt,
+            companyId: companyId || null,
+            status: 'active',
+          }).returning();
+          return linkCode;
+        });
       } catch (error) {
         const pg = pgError(error);
-        const codeClash = pg?.code === '23505' && pg.constraint !== 'link_codes_pkey';
+        const codeClash = pg?.code === '23505' && pg.constraint === LINK_CODE_UNIQUE_CONSTRAINT;
         if (!codeClash || attempt >= MAX_RETRIES) throw error;
       }
     }
@@ -2399,25 +2413,49 @@ export class DatabaseStorage implements IStorage {
       return { success: false, error: 'This code has reached its maximum uses' };
     }
 
+    const alreadyLinked = { success: false, error: 'You are already linked to this child', alreadyLinked: true };
     const existingLink = await this.getParentChildLink(parentId, linkCode.studentId);
     if (existingLink) {
-      return { success: false, error: 'You are already linked to this child', alreadyLinked: true };
+      return alreadyLinked;
     }
 
-    const [link] = await db.insert(parentChildLinks).values({
-      parentId,
-      studentId: linkCode.studentId,
-      linkCodeId: linkCode.id,
-    }).returning();
+    // Q237: the use is one transaction. The conditional update claims a use
+    // only while the code is still usable (row lock: a parallel redeem waits,
+    // then re-checks the WHERE on the updated row), so maxUses holds. Then the
+    // link is inserted; a clash on (parent, student) rolls both back.
+    try {
+      return await db.transaction(async (tx) => {
+        const usesNow = sql`COALESCE(${linkCodes.usesCount}, 0)`;
+        const [claimed] = await tx.update(linkCodes)
+          .set({
+            usesCount: sql`${usesNow} + 1`,
+            status: sql`CASE WHEN ${linkCodes.maxUses} IS NOT NULL AND ${usesNow} + 1 >= ${linkCodes.maxUses} THEN 'used' ELSE 'active' END::link_code_status`,
+          })
+          .where(and(
+            eq(linkCodes.id, linkCode.id),
+            eq(linkCodes.status, 'active'),
+            gt(linkCodes.expiresAt, new Date()),
+            or(isNull(linkCodes.maxUses), sql`${usesNow} < ${linkCodes.maxUses}`),
+          ))
+          .returning({ id: linkCodes.id });
+        if (!claimed) {
+          return { success: false, error: 'This code can no longer be used' };
+        }
 
-    const newUsesCount = (linkCode.usesCount || 0) + 1;
-    const newStatus = linkCode.maxUses !== null && newUsesCount >= linkCode.maxUses ? 'used' : 'active';
-
-    await db.update(linkCodes)
-      .set({ usesCount: newUsesCount, status: newStatus as any })
-      .where(eq(linkCodes.id, linkCode.id));
-
-    return { success: true, link };
+        const [link] = await tx.insert(parentChildLinks).values({
+          parentId,
+          studentId: linkCode.studentId,
+          linkCodeId: linkCode.id,
+        }).returning();
+        return { success: true, link };
+      });
+    } catch (error) {
+      const pg = pgError(error);
+      if (pg?.code === '23505' && pg.constraint === PARENT_CHILD_UNIQUE_CONSTRAINT) {
+        return alreadyLinked;
+      }
+      throw error;
+    }
   }
 
   async revokeLinkCode(codeId: string): Promise<LinkCode | undefined> {
@@ -2428,15 +2466,19 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
+  // Q237: revoke and insert in one transaction, so a failed insert leaves
+  // the old code active.
   async regenerateLinkCode(studentId: string, createdById: string, companyId: string | null): Promise<LinkCode> {
-    await db.update(linkCodes)
-      .set({ status: 'revoked' })
-      .where(and(
-        eq(linkCodes.studentId, studentId),
-        eq(linkCodes.status, 'active')
-      ));
+    return await db.transaction(async (tx) => {
+      await tx.update(linkCodes)
+        .set({ status: 'revoked' })
+        .where(and(
+          eq(linkCodes.studentId, studentId),
+          eq(linkCodes.status, 'active')
+        ));
 
-    return await this.generateLinkCode(studentId, createdById, undefined, undefined, companyId || undefined);
+      return await this.generateLinkCode(studentId, createdById, undefined, undefined, companyId || undefined, tx);
+    });
   }
 
   // Parent-Child link operations

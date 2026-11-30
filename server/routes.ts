@@ -5105,7 +5105,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json(INVALID_CODE);
       }
 
-      // Portal gate on the code's company
+      // Q237: a code that can't be used (not active, past its expiry, or used
+      // up) answers like an unknown code BEFORE the portal gate, so the 403
+      // never tells a guesser that a dead code exists. No write here.
+      const usesSoFar = linkCodeRecord.usesCount ?? 0;
+      if (
+        linkCodeRecord.status !== 'active' ||
+        linkCodeRecord.expiresAt <= new Date() ||
+        (linkCodeRecord.maxUses !== null && usesSoFar >= linkCodeRecord.maxUses)
+      ) {
+        return res.status(400).json(INVALID_CODE);
+      }
+
+      // Portal gate on the code's company (only a usable code gets here)
       const company = await storage.getCompanyById(codeCompanyId);
       if (!company?.parentPortalEnabled) {
         return res.status(403).json({ message: "Parent portal is not available on this company's plan." });
