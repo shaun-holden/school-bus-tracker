@@ -14,6 +14,7 @@ import {
   LINK_CODE_ALREADY_LINKED,
   LINK_CODE_NO_PORTAL,
   LINK_CODE_INVALID,
+  LINK_CODE_TRY_AGAIN,
 } from '../client/src/lib/linkCodeErrors';
 
 const ROOT = resolve(__dirname, '..');
@@ -64,15 +65,15 @@ describe('Q236 linkCodeErrorText on the apiRequest message shape', () => {
     expect(linkCodeErrorText('403: {"message":"parent PORTAL is not available"}')).toBe(LINK_CODE_NO_PORTAL);
   });
 
-  it('an unknown message, an empty one, a network error and a 500 → the invalid text', () => {
-    expect(linkCodeErrorText('something odd')).toBe(LINK_CODE_INVALID);
-    expect(linkCodeErrorText('')).toBe(LINK_CODE_INVALID);
-    expect(linkCodeErrorText('Failed to fetch')).toBe(LINK_CODE_INVALID);
-    expect(linkCodeErrorText(apiError(500, 'Failed to link child'))).toBe(LINK_CODE_INVALID);
+  it('(Q239) an unknown message, an empty one, a network error and a 500 → the try-again text, not the invalid text', () => {
+    expect(linkCodeErrorText('something odd')).toBe(LINK_CODE_TRY_AGAIN);
+    expect(linkCodeErrorText('')).toBe(LINK_CODE_TRY_AGAIN);
+    expect(linkCodeErrorText('Failed to fetch')).toBe(LINK_CODE_TRY_AGAIN);
+    expect(linkCodeErrorText(apiError(500, 'Failed to link child'))).toBe(LINK_CODE_TRY_AGAIN);
   });
 
   it('only fixed texts come back, never the server words', () => {
-    const all = [LINK_CODE_TOO_MANY_TRIES, LINK_CODE_ALREADY_LINKED, LINK_CODE_NO_PORTAL, LINK_CODE_INVALID];
+    const all = [LINK_CODE_TOO_MANY_TRIES, LINK_CODE_ALREADY_LINKED, LINK_CODE_NO_PORTAL, LINK_CODE_INVALID, LINK_CODE_TRY_AGAIN];
     for (const m of ['400: {"message":"<b>x</b>"}', apiError(400, 'Invalid or expired code'), 'random']) {
       expect(all).toContain(linkCodeErrorText(m));
     }
