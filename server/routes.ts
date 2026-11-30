@@ -279,7 +279,7 @@ async function enrichStudentsWithSchoolAndRoute(students: any[]): Promise<any[]>
 }
 
 // Link-code input caps (Q229 / Q230b). Student ids are UUIDs (36 chars);
-// codes look like TNT-483921.
+// codes look like TNT- plus 8 characters.
 const LINK_CODE_MAX_LENGTH = 32;
 const STUDENT_ID_MAX_LENGTH = 64;
 
@@ -5123,15 +5123,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Parent portal is not available on this company's plan." });
       }
 
-      const result = await storage.useLinkCode(code, userId);
+      const result = await storage.useLinkCode(code, userId, codeCompanyId);
 
       if (!result.success) {
         return res.status(400).json(result.alreadyLinked ? { message: result.error } : INVALID_CODE);
-      }
-
-      // If parent doesn't have a company, assign them to the link code's company
-      if (!user.companyId && codeCompanyId) {
-        await storage.updateUserCompany(userId, codeCompanyId);
       }
 
       const student = await storage.getStudentById(result.link!.studentId);

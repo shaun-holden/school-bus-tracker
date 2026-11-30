@@ -181,7 +181,7 @@ describe('Q237 (b) redeem is one transaction', () => {
     // The early read sees the row as it was before another redeem committed.
     const stale = { ...(await codeRow(id)), usesCount: 0 };
     vi.spyOn(storage, 'getLinkCodeByCode').mockResolvedValueOnce(stale);
-    const result = await storage.useLinkCode('Q237-FULL-ACTIVE', p1.id);
+    const result = await storage.useLinkCode('Q237-FULL-ACTIVE', p1.id, h.ids.companyA);
     expect(result).toMatchObject({ success: false });
     expect(result.alreadyLinked).toBeUndefined();
     expect(await linksForStudent(kid)).toHaveLength(0);
@@ -194,7 +194,7 @@ describe('Q237 (b) redeem is one transaction', () => {
     // Make the early existing-link check miss once, so the insert hits the constraint.
     await h.db.insert(parentChildLinks).values({ parentId: p2.id, studentId: kid });
     vi.spyOn(storage, 'getParentChildLink').mockResolvedValueOnce(undefined);
-    const result = await storage.useLinkCode('Q237-ROLLBACK', p2.id);
+    const result = await storage.useLinkCode('Q237-ROLLBACK', p2.id, h.ids.companyA);
     expect(result).toMatchObject({ success: false, alreadyLinked: true, error: ALREADY });
     expect(await codeRow(id)).toMatchObject({ usesCount: 0, status: 'active' });
     expect(await linksForStudent(kid)).toHaveLength(1);

@@ -121,6 +121,11 @@ export function onLocalDay(column: SQLWrapper | AnyColumn, timezone: string, dat
   return sql`((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timezone})::date = ${dateString}::date`;
 }
 
+// Q240: thrown inside the useLinkCode transaction when the parent already
+// belongs to another company, so the whole redeem (claimed use included)
+// rolls back. Private to this module; mapped to a plain failure reply.
+class LinkCodeCompanyMismatch extends Error {}
+
 // Trimmed parent row for admin-facing linked-parent lists (SEC-12).
 export type LinkedParentSummary = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'>;
 
@@ -129,7 +134,6 @@ export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
   updateUserRole(id: string, role: string): Promise<User | undefined>;
-  updateUserCompany(id: string, companyId: string): Promise<User | undefined>;
   getUsersByCompanyId(companyId: string): Promise<User[]>;
   updateDriverProfile(id: string, updates: Partial<User>): Promise<User | undefined>;
   getAllDrivers(companyId: string): Promise<User[]>;
@@ -314,7 +318,7 @@ export interface IStorage {
   getLinkCodeByCode(code: string): Promise<LinkCode | undefined>;
   getLinkCodeById(id: string): Promise<LinkCode | undefined>;
   getLinkCodesByStudentId(studentId: string): Promise<LinkCode[]>;
-  useLinkCode(code: string, parentId: string): Promise<{ success: boolean; error?: string; alreadyLinked?: boolean; link?: ParentChildLink }>;
+  useLinkCode(code: string, parentId: string, codeCompanyId: string): Promise<{ success: boolean; error?: string; alreadyLinked?: boolean; link?: ParentChildLink }>;
   revokeLinkCode(codeId: string): Promise<LinkCode | undefined>;
   regenerateLinkCode(studentId: string, createdById: string, companyId: string | null): Promise<LinkCode>;
   
@@ -435,15 +439,6 @@ export class DatabaseStorage implements IStorage {
     const [updatedUser] = await db
       .update(users)
       .set({ role: role as any, updatedAt: new Date() })
-      .where(eq(users.id, id))
-      .returning();
-    return updatedUser;
-  }
-
-  async updateUserCompany(id: string, companyId: string): Promise<User | undefined> {
-    const [updatedUser] = await db
-      .update(users)
-      .set({ companyId, updatedAt: new Date() })
       .where(eq(users.id, id))
       .returning();
     return updatedUser;
@@ -2386,7 +2381,7 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(linkCodes.createdAt));
   }
 
-  async useLinkCode(code: string, parentId: string): Promise<{ success: boolean; error?: string; alreadyLinked?: boolean; link?: ParentChildLink }> {
+  async useLinkCode(code: string, parentId: string, codeCompanyId: string): Promise<{ success: boolean; error?: string; alreadyLinked?: boolean; link?: ParentChildLink }> {
     const linkCode = await this.getLinkCodeByCode(code);
 
     if (!linkCode) {
@@ -2442,6 +2437,24 @@ export class DatabaseStorage implements IStorage {
           return { success: false, error: 'This code can no longer be used' };
         }
 
+        // Q240: the parent's company is set once, in the same transaction as
+        // the link (no unconditional write after it). A parent already in
+        // another company gets no row back, so the whole redeem rolls back,
+        // the claimed use included. Two redeems by one parent serialize on
+        // this users row lock (they claim different code rows, so there is no
+        // lock-order deadlock); the second re-checks the WHERE after the
+        // first commits. Done before the link insert on purpose.
+        const [parentRow] = await tx.update(users)
+          .set({ companyId: codeCompanyId, updatedAt: new Date() })
+          .where(and(
+            eq(users.id, parentId),
+            or(isNull(users.companyId), eq(users.companyId, codeCompanyId)),
+          ))
+          .returning({ id: users.id });
+        if (!parentRow) {
+          throw new LinkCodeCompanyMismatch();
+        }
+
         const [link] = await tx.insert(parentChildLinks).values({
           parentId,
           studentId: linkCode.studentId,
@@ -2450,6 +2463,9 @@ export class DatabaseStorage implements IStorage {
         return { success: true, link };
       });
     } catch (error) {
+      if (error instanceof LinkCodeCompanyMismatch) {
+        return { success: false, error: 'This code can no longer be used' };
+      }
       const pg = pgError(error);
       if (pg?.code === '23505' && pg.constraint === PARENT_CHILD_UNIQUE_CONSTRAINT) {
         return alreadyLinked;
