@@ -210,7 +210,7 @@ describe('Q226 (b) source pins', () => {
   it('App.tsx and landing.tsx use the helpers; the App effect keeps its guard, PATCH and reload (Q231: decides via pendingRoleToApply, clears the marker too)', () => {
     const app = read('client/src/App.tsx');
     expect(app).toContain('import { pendingRoleToApply, clearPendingRole, clearJustSignedUp } from "@/lib/pendingRole";');
-    const at = app.indexOf('const pendingRole = pendingRoleToApply(user?.role);');
+    const at = app.indexOf('const pendingRole = pendingRoleToApply(user?.role, String(user.id));');
     expect(at).toBeGreaterThan(-1);
     const effectStart = app.lastIndexOf('useEffect(() => {', at);
     expect(effectStart).toBeGreaterThan(-1);
@@ -227,12 +227,12 @@ describe('Q226 (b) source pins', () => {
     expect(landing).toContain('setPendingRole(selectedRole);');
   });
 
-  it('use-auth: register clears the note before the refetch; sign-out clears the role in its finally', () => {
+  it('use-auth: register clears the note before the refetch (Q235: onSuccess takes the register answer); sign-out clears the role in its finally', () => {
     const src = read('client/src/hooks/use-auth.ts');
     const regAt = src.indexOf('const registerMutation = useMutation({');
     expect(regAt).toBeGreaterThan(-1);
     const reg = src.slice(regAt, src.indexOf('\n  });\n', regAt));
-    expect(reg).toMatch(/onSuccess: \(\) => \{[\s\S]*?clearLogoutFailed\(\);\s*queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
+    expect(reg).toMatch(/onSuccess: \([^)]*\) => \{[\s\S]*?clearLogoutFailed\(\);\s*queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
     const outAt = src.indexOf('const logoutMutation = useMutation({');
     expect(outAt).toBeGreaterThan(-1);
     const out = src.slice(outAt, src.indexOf('\n  });\n', outAt));

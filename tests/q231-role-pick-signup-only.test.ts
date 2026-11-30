@@ -83,7 +83,7 @@ async function runMutation(which: Which, result: 'ok' | 'fail', variables: unkno
   useAuth();
   const opts = mutationOptions.find((o) => String(o.mutationFn).includes(which));
   expect(opts, `the ${which} mutation options`).toBeDefined();
-  if (result === 'ok') apiRequestMock.mockResolvedValueOnce({ ok: true });
+  if (result === 'ok') apiRequestMock.mockResolvedValueOnce({ id: 'u-new', ok: true }); // Q235: register answers with the new id
   else apiRequestMock.mockRejectedValueOnce(new Error('401: {"message":"nope"}'));
   const observer = new MutationObserver(client, opts as never);
   await observer.mutate(variables as never).catch(() => {});
@@ -103,22 +103,22 @@ describe('Q231 sign-up sets the one-time marker (behaviour)', () => {
     const store = useMemoryStorage();
     setPendingRole('driver');
     const { invalidate } = await runMutation('/api/auth/register', 'ok', NEW_PARENT);
-    expect(readJustSignedUp()).toBe(true);
-    expect(store.setItem).toHaveBeenCalledWith(JUST_SIGNED_UP_KEY, '1');
+    expect(readJustSignedUp('u-new')).toBe(true);
+    expect(store.setItem).toHaveBeenCalledWith(JUST_SIGNED_UP_KEY, 'u-new'); // Q235: the new user's id
     // The marker is written before the /api/auth/user refetch starts.
     const markIdx = store.setItem.mock.calls.findIndex((c) => c[0] === JUST_SIGNED_UP_KEY);
     const setAt = store.setItem.mock.invocationCallOrder[markIdx];
     expect(setAt).toBeLessThan(invalidate.mock.invocationCallOrder[0]);
     // The new user is a parent; the App effect is told to send the pick.
-    expect(pendingRoleToApply('parent')).toBe('driver');
+    expect(pendingRoleToApply('parent', 'u-new')).toBe('driver');
   });
 
   it('a failed sign-up sets no marker, so the pick is dropped and nothing is sent', async () => {
     useMemoryStorage();
     setPendingRole('driver');
     await runMutation('/api/auth/register', 'fail', NEW_PARENT);
-    expect(readJustSignedUp()).toBe(false);
-    expect(pendingRoleToApply('parent')).toBeNull();
+    expect(readJustSignedUp('u-new')).toBe(false);
+    expect(pendingRoleToApply('parent', 'u-new')).toBeNull();
     expect(readPendingRole()).toBeNull();
   });
 });
@@ -127,10 +127,10 @@ describe('Q231 sign-in to an existing account drops the pick (behaviour)', () =>
   it('pick + sign-in OK → the pick and the marker are gone after sign-in, so no PATCH is sent (red if clearPendingRole is dropped from sign-in)', async () => {
     const store = useMemoryStorage();
     setPendingRole('driver');
-    markJustSignedUp(); // a stale marker from an earlier sign-up in this tab
+    markJustSignedUp('u-new'); // a stale marker from an earlier sign-up in this tab
     const { invalidate } = await runMutation('/api/auth/login', 'ok', EXISTING);
     expect(readPendingRole()).toBeNull();
-    expect(readJustSignedUp()).toBe(false);
+    expect(readJustSignedUp('u-new')).toBe(false);
     // Both are gone before the /api/auth/user refetch starts.
     const removes = store.removeItem.mock.calls
       .map((c, i) => ({ key: c[0], at: store.removeItem.mock.invocationCallOrder[i] }));
@@ -138,7 +138,7 @@ describe('Q231 sign-in to an existing account drops the pick (behaviour)', () =>
     expect(removes.find((r) => r.key === PENDING_ROLE_KEY)!.at).toBeLessThan(first);
     expect(removes.find((r) => r.key === JUST_SIGNED_UP_KEY)!.at).toBeLessThan(first);
     // What the App effect then sees for admin-1: nothing to send.
-    expect(pendingRoleToApply('admin')).toBeNull();
+    expect(pendingRoleToApply('admin', 'u-new')).toBeNull();
   });
 
   it('a pick alone (no sign-up marker): sign-in OK drops it too', async () => {
@@ -159,64 +159,64 @@ describe('Q231 pendingRoleToApply: the App effect decision (behaviour)', () => {
   it('pick with no marker (an already signed-in session reloads) → null and the pick is cleared (red if the marker check is dropped)', () => {
     useMemoryStorage();
     setPendingRole('parent');
-    expect(pendingRoleToApply('admin')).toBeNull();
+    expect(pendingRoleToApply('admin', 'u-new')).toBeNull();
     expect(readPendingRole()).toBeNull();
   });
 
   it('pick + marker + a different role → the pick, and both stay until the PATCH answers', () => {
     useMemoryStorage();
     setPendingRole('driver');
-    markJustSignedUp();
-    expect(pendingRoleToApply('parent')).toBe('driver');
+    markJustSignedUp('u-new');
+    expect(pendingRoleToApply('parent', 'u-new')).toBe('driver');
     expect(readPendingRole()).toBe('driver');
-    expect(readJustSignedUp()).toBe(true);
+    expect(readJustSignedUp('u-new')).toBe(true);
   });
 
   it('pick + marker + the same role → null, both cleared', () => {
     useMemoryStorage();
     setPendingRole('parent');
-    markJustSignedUp();
-    expect(pendingRoleToApply('parent')).toBeNull();
+    markJustSignedUp('u-new');
+    expect(pendingRoleToApply('parent', 'u-new')).toBeNull();
     expect(readPendingRole()).toBeNull();
-    expect(readJustSignedUp()).toBe(false);
+    expect(readJustSignedUp('u-new')).toBe(false);
   });
 
   it('a marker with no pick → null, the marker cleared', () => {
     useMemoryStorage();
-    markJustSignedUp();
-    expect(pendingRoleToApply('parent')).toBeNull();
-    expect(readJustSignedUp()).toBe(false);
+    markJustSignedUp('u-new');
+    expect(pendingRoleToApply('parent', 'u-new')).toBeNull();
+    expect(readJustSignedUp('u-new')).toBe(false);
   });
 
   it('storage that throws → null, and nothing throws', () => {
     vi.stubGlobal('sessionStorage', throwingStorage());
-    expect(pendingRoleToApply('parent')).toBeNull();
-    expect(() => markJustSignedUp()).not.toThrow();
+    expect(pendingRoleToApply('parent', 'u-new')).toBeNull();
+    expect(() => markJustSignedUp('u-new')).not.toThrow();
     expect(() => clearJustSignedUp()).not.toThrow();
-    expect(readJustSignedUp()).toBe(false);
+    expect(readJustSignedUp('u-new')).toBe(false);
   });
 });
 
 describe('Q231 sign-out and account delete clear the marker (behaviour)', () => {
   it.each(['ok', 'fail'] as const)('marker set, sign-out request %s → the marker is gone', async (result) => {
     useMemoryStorage();
-    markJustSignedUp();
+    markJustSignedUp('u-new');
     await runMutation('/api/auth/logout', result, undefined);
-    expect(readJustSignedUp()).toBe(false);
+    expect(readJustSignedUp('u-new')).toBe(false);
   });
 
   it('marker set, account delete OK → the marker is gone', async () => {
     useMemoryStorage();
-    markJustSignedUp();
+    markJustSignedUp('u-new');
     await runMutation('/api/auth/delete-account', 'ok', 'pw-123456');
-    expect(readJustSignedUp()).toBe(false);
+    expect(readJustSignedUp('u-new')).toBe(false);
   });
 
   it('a FAILED account delete leaves the marker in place', async () => {
     useMemoryStorage();
-    markJustSignedUp();
+    markJustSignedUp('u-new');
     await runMutation('/api/auth/delete-account', 'fail', 'wrong');
-    expect(readJustSignedUp()).toBe(true);
+    expect(readJustSignedUp('u-new')).toBe(true);
   });
 });
 
@@ -249,7 +249,7 @@ describe('Q231 source pins', () => {
   // The App effect, from its decision call to its dependency list.
   function appEffect(): string {
     const app = read('client/src/App.tsx');
-    const at = app.indexOf('const pendingRole = pendingRoleToApply(user?.role);');
+    const at = app.indexOf('const pendingRole = pendingRoleToApply(user?.role, String(user.id));');
     expect(at, 'the decision call in the App effect').toBeGreaterThan(-1);
     const start = app.lastIndexOf('useEffect(() => {', at);
     const end = app.indexOf('}, [isAuthenticated, user]);', at);
@@ -285,7 +285,7 @@ describe('Q231 source pins', () => {
       return src.slice(at, src.indexOf('\n  });\n', at));
     };
     expect(block('const registerMutation = useMutation({'))
-      .toMatch(/onSuccess: \(\) => \{[\s\S]*?markJustSignedUp\(\);[\s\S]*?queryClient\.invalidateQueries/);
+      .toMatch(/onSuccess: \([^)]*\) => \{[\s\S]*?markJustSignedUp\(data\.id\);[\s\S]*?queryClient\.invalidateQueries/);
     expect(block('const loginMutation = useMutation({'))
       .toMatch(/onSuccess: \(\) => \{[\s\S]*?clearPendingRole\(\);\s*clearJustSignedUp\(\);[\s\S]*?queryClient\.invalidateQueries/);
     expect(block('const logoutMutation = useMutation({'))
@@ -293,6 +293,6 @@ describe('Q231 source pins', () => {
     expect(block('const deleteAccountMutation = useMutation({'))
       .toMatch(/clearPendingRole\(\);\s*clearJustSignedUp\(\);\s*return res;/);
     // Only sign-up sets the marker.
-    expect(src.match(/markJustSignedUp\(\)/g)).toHaveLength(1);
+    expect(src.match(/markJustSignedUp\(/g)).toHaveLength(1); // Q235: called with the new id
   });
 });

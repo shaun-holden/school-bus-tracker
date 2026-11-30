@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiRequest, getQueryFn } from "@/lib/queryClient";
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
@@ -134,6 +134,17 @@ async function clearNativePushAfterLogout(token: string | null, loggedOut: boole
 
 const fetchAuthUser = getQueryFn<AuthUser | null>({ on401: "returnNull" });
 
+// Q235: on a successful sign-in or sign-up, drop every cached query except the
+// signed-in user, so a previous user's data (a session that expired without a
+// sign-out) never shows to the next one. Not queryClient.clear(): that also
+// removes the mounted /api/auth/user query, and the invalidate that follows
+// would then have nothing to refetch.
+function removeOtherUsersData(client: QueryClient) {
+  client.removeQueries({
+    predicate: (q) => !(q.queryKey.length === 1 && q.queryKey[0] === "/api/auth/user"),
+  });
+}
+
 export function useAuth() {
   const queryClient = useQueryClient();
 
@@ -154,6 +165,8 @@ export function useAuth() {
       // so it is never applied to that account.
       clearPendingRole();
       clearJustSignedUp();
+      // Q235: drop the previous user's cached data before the user refetch.
+      removeOtherUsersData(queryClient);
       // Q210: a successful sign-in ends any old "sign-out didn't finish" note, before the user refetch, so the next user never sees it.
       clearLogoutFailed();
       queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
@@ -164,9 +177,11 @@ export function useAuth() {
     mutationFn: async (credentials: RegisterCredentials) => {
       return await apiRequest("/api/auth/register", "POST", credentials);
     },
-    onSuccess: () => {
-      // Q231: only a successful sign-up lets App.tsx apply the landing-page pick, once.
-      markJustSignedUp();
+    onSuccess: (data: { id?: unknown } | null | undefined) => {
+      // Q231/Q235: only a successful sign-up lets App.tsx apply the landing-page
+      // pick, once, and only to the account it just created (its id).
+      if (typeof data?.id === "string" && data.id) markJustSignedUp(data.id);
+      removeOtherUsersData(queryClient);
       // Q226: a successful sign-up ends any old "sign-out didn't finish" note
       // too (as Q210 does for sign-in), before the user refetch.
       clearLogoutFailed();
