@@ -9,11 +9,17 @@ export const LINK_CODE_NO_PORTAL =
   "Your school's plan doesn't include the parent portal. Please contact your school.";
 export const LINK_CODE_INVALID =
   "This code isn't valid or has expired. Check it for typos, or ask your school for a new one.";
+// Q239: the server didn't answer about the code (a 5xx, a 401 because the
+// session ended, a timeout, no connection), so the code itself may be fine.
+export const LINK_CODE_TRY_AGAIN =
+  "We couldn't link the code right now. Check your connection and try again.";
 
 export function linkCodeErrorText(message: string): string {
   const text = String(message ?? "").toLowerCase();
   if (/^429: /.test(text) || text.includes("too many tries")) return LINK_CODE_TOO_MANY_TRIES;
   if (text.includes("already linked")) return LINK_CODE_ALREADY_LINKED;
   if (text.includes("parent portal")) return LINK_CODE_NO_PORTAL;
-  return LINK_CODE_INVALID;
+  if (/^5\d\d: /.test(text) || /^401: /.test(text)) return LINK_CODE_TRY_AGAIN;
+  if (/^4\d\d: /.test(text)) return LINK_CODE_INVALID;
+  return LINK_CODE_TRY_AGAIN;
 }

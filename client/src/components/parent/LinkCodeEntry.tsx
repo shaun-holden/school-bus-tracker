@@ -113,7 +113,7 @@ export function LinkCodeEntry() {
                 data-testid="input-link-code"
               />
               <p className="text-xs text-muted-foreground">
-                The code format is usually like: ABC-123456
+                Codes look like TNT- followed by 8 letters and numbers.
               </p>
             </div>
             
