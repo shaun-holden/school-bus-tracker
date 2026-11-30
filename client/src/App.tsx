@@ -11,6 +11,7 @@ import { useWebPush } from "@/hooks/use-web-push";
 import { useNativePush } from "@/hooks/use-native-push";
 import { pushRoutes, backButtonAction } from "@/lib/pushRoutes";
 import { pendingAdminTarget, isLiveStatus, PAID_FLAG_KEY } from "@/lib/onboardingRoute";
+import { readPendingRole, clearPendingRole } from "@/lib/pendingRole";
 import { initPushTap, subscribePushTap, takePendingPushTap, hasPendingPushTap } from "@/lib/pushTap";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
@@ -129,20 +130,20 @@ function Router() {
     if (isAuthenticated && user?.id) {
       // Skip role updates for master_admin users and impersonated sessions
       if (user?.role === 'master_admin' || (user as any)?._masterAdminImpersonating) {
-        sessionStorage.removeItem('pendingRole');
+        clearPendingRole();
         return;
       }
-      const pendingRole = sessionStorage.getItem('pendingRole');
+      const pendingRole = readPendingRole();
       if (pendingRole && (!user?.role || user?.role !== pendingRole)) {
         // Guard against the effect re-running (auth state churn, fast re-renders)
-        // before the PATCH resolves and clears sessionStorage. Once set, never
+        // before the PATCH resolves and clears the pending role. Once set, never
         // reset — the page reloads on success, and on failure we leave pendingRole
         // intact so the user can retry by reloading manually.
         if (pendingRolePatchSentRef.current) return;
         pendingRolePatchSentRef.current = true;
         apiRequest(`/api/users/${user.id}/role`, 'PATCH', { role: pendingRole })
           .then(() => {
-            sessionStorage.removeItem('pendingRole');
+            clearPendingRole();
             window.location.reload();
           })
           .catch((err) => {
