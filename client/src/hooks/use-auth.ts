@@ -4,7 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { clearPushToken, getPushToken, logoutBody, runWhileLoggingOut, setPushToken } from "@/lib/pushToken";
 import { LOGOUT_FAILED_KEY } from "@/lib/logoutFlag";
-import { clearPendingRole } from "@/lib/pendingRole";
+import { clearPendingRole, clearJustSignedUp, markJustSignedUp } from "@/lib/pendingRole";
 import { toast } from "@/hooks/use-toast";
 import type { User } from "@shared/schema";
 
@@ -150,6 +150,10 @@ export function useAuth() {
       return await apiRequest("/api/auth/login", "POST", credentials);
     },
     onSuccess: () => {
+      // Q231: signing in to an existing account drops any landing-page pick,
+      // so it is never applied to that account.
+      clearPendingRole();
+      clearJustSignedUp();
       // Q210: a successful sign-in ends any old "sign-out didn't finish" note, before the user refetch, so the next user never sees it.
       clearLogoutFailed();
       queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
@@ -161,6 +165,8 @@ export function useAuth() {
       return await apiRequest("/api/auth/register", "POST", credentials);
     },
     onSuccess: () => {
+      // Q231: only a successful sign-up lets App.tsx apply the landing-page pick, once.
+      markJustSignedUp();
       // Q226: a successful sign-up ends any old "sign-out didn't finish" note
       // too (as Q210 does for sign-in), before the user refetch.
       clearLogoutFailed();
@@ -183,9 +189,10 @@ export function useAuth() {
           return res;
         } finally {
           await clearNativePushAfterLogout(token, loggedOut);
-          // Q226: a role picked on this device never carries over to the next
-          // person, whether or not the logout request worked.
+          // Q226/Q231: the role pick and the sign-up marker on this device never
+          // carry over to the next person, whether or not the logout request worked.
           clearPendingRole();
+          clearJustSignedUp();
         }
       }),
     onSuccess: () => {
@@ -204,7 +211,8 @@ export function useAuth() {
         // Only after the 200. On a throw (wrong password, on duty, ...) nothing changes.
         // The server already turned this phone's token off; unregister so the OS
         // stops delivering, then clear the tray, the in-memory token,
-        // the Bluetooth check-in id and the pending role (Q226).
+        // the Bluetooth check-in id, the pending role (Q226)
+        // and the sign-up marker (Q231).
         await unregisterNativePush();
         if (Capacitor.isNativePlatform()) {
           try {
@@ -220,6 +228,7 @@ export function useAuth() {
           // storage unavailable
         }
         clearPendingRole();
+        clearJustSignedUp();
         return res;
       }),
     // The variables are the password: with gcTime 0, the reset() after a failed
