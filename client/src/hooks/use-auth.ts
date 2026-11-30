@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { clearPushToken, getPushToken, logoutBody, runWhileLoggingOut, setPushToken } from "@/lib/pushToken";
 import { LOGOUT_FAILED_KEY } from "@/lib/logoutFlag";
+import { clearPendingRole } from "@/lib/pendingRole";
 import { toast } from "@/hooks/use-toast";
 import type { User } from "@shared/schema";
 
@@ -160,6 +161,9 @@ export function useAuth() {
       return await apiRequest("/api/auth/register", "POST", credentials);
     },
     onSuccess: () => {
+      // Q226: a successful sign-up ends any old "sign-out didn't finish" note
+      // too (as Q210 does for sign-in), before the user refetch.
+      clearLogoutFailed();
       queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
     },
   });
@@ -179,6 +183,9 @@ export function useAuth() {
           return res;
         } finally {
           await clearNativePushAfterLogout(token, loggedOut);
+          // Q226: a role picked on this device never carries over to the next
+          // person, whether or not the logout request worked.
+          clearPendingRole();
         }
       }),
     onSuccess: () => {
@@ -196,8 +203,8 @@ export function useAuth() {
         const res = await apiRequest("/api/auth/delete-account", "POST", { password });
         // Only after the 200. On a throw (wrong password, on duty, ...) nothing changes.
         // The server already turned this phone's token off; unregister so the OS
-        // stops delivering, then clear the tray, the in-memory token and the
-        // Bluetooth check-in id.
+        // stops delivering, then clear the tray, the in-memory token,
+        // the Bluetooth check-in id and the pending role (Q226).
         await unregisterNativePush();
         if (Capacitor.isNativePlatform()) {
           try {
@@ -212,6 +219,7 @@ export function useAuth() {
         } catch {
           // storage unavailable
         }
+        clearPendingRole();
         return res;
       }),
     // The variables are the password: with gcTime 0, the reset() after a failed

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Users, Car, Shield, MapPin, ClipboardCheck } from "lucide-react";
+import { setPendingRole } from "@/lib/pendingRole";
 
 const roles = [
   {
@@ -37,7 +38,7 @@ export default function Landing() {
 
   const handleRoleLogin = () => {
     if (selectedRole) {
-      sessionStorage.setItem('pendingRole', selectedRole);
+      setPendingRole(selectedRole);
       window.location.href = '/auth';
     }
   };
