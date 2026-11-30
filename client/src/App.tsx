@@ -134,9 +134,10 @@ function Router() {
         clearJustSignedUp();
         return;
       }
-      // Q231: a landing-page pick applies only right after a new sign-up (the
-      // marker), never to an existing account; otherwise it is dropped here.
-      const pendingRole = pendingRoleToApply(user?.role);
+      // Q231/Q235: a landing-page pick applies only right after a new sign-up, to
+      // the account just created (the marker holds its id), never to an existing
+      // account; otherwise it is dropped here.
+      const pendingRole = pendingRoleToApply(user?.role, String(user.id));
       if (pendingRole) {
         // Guard against the effect re-running (auth state churn, fast re-renders)
         // before the PATCH answers. Once set, never reset.
