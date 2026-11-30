@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { linkCodeErrorText } from "@/lib/linkCodeErrors";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,23 +31,11 @@ export function LinkCodeEntry() {
       });
     },
     onError: (error: any) => {
-      const message = error.message || "Failed to use link code";
-      let description = "Please check the code and try again.";
-      
-      if (message.includes("expired")) {
-        description = "This code has expired. Please request a new one from your administrator.";
-      } else if (message.includes("used") || message.includes("max")) {
-        description = "This code has already been used the maximum number of times.";
-      } else if (message.includes("not found") || message.includes("invalid")) {
-        description = "This code was not found. Please check for typos.";
-      } else if (message.includes("already linked")) {
-        description = "You are already linked to this child's account.";
-      }
-      
-      toast({ 
-        title: "Link failed", 
-        description,
-        variant: "destructive" 
+      // Q236: one fixed text per case (see lib/linkCodeErrors.ts).
+      toast({
+        title: "Link failed",
+        description: linkCodeErrorText(String(error?.message ?? "")),
+        variant: "destructive",
       });
     },
   });
@@ -117,7 +106,7 @@ export function LinkCodeEntry() {
                 id="link-code"
                 value={code}
                 onChange={(e) => setCode(e.target.value.toUpperCase())}
-                placeholder="e.g., TNT-483921"
+                placeholder="e.g., TNT-7K4QX9MB"
                 className="text-center font-mono text-lg tracking-wider"
                 maxLength={15}
                 disabled={linkMutation.isPending}

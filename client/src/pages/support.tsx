@@ -56,7 +56,7 @@ export default function Support() {
           <h2 className="text-xl font-semibold text-slate-900">Common questions</h2>
 
           <Faq q="I'm a parent — how do I see my child's bus?">
-            Your school or camp administrator gives you a link code (for example, TNT-483921). Create
+            Your school or camp administrator gives you a link code (for example, TNT-7K4QX9MB). Create
             an account or sign in, then redeem the code to connect to your child. Once linked, you'll
             see their route and get notified when the bus is approaching.
           </Faq>
