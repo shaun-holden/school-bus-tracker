@@ -197,29 +197,30 @@ describe('Q226 (b) source pins', () => {
     expect(hits).toEqual(['client/src/lib/pendingRole.ts']);
   });
 
-  it('pendingRole.ts has no imports, and each of its 3 sessionStorage calls sits in try/catch', () => {
+  it('pendingRole.ts has no imports, and each of its 3 pick sessionStorage calls sits in try/catch (Q231: 6 in all, with the marker)', () => {
     const src = read('client/src/lib/pendingRole.ts');
     expect(src).not.toMatch(/^\s*import\b/m);
-    expect(src.match(/sessionStorage\./g)?.length).toBe(3);
+    expect(src.match(/sessionStorage\./g)?.length).toBe(6);
+    expect(src.match(/sessionStorage\.\w+\(PENDING_ROLE_KEY/g)?.length).toBe(3);
     const wrapped = src.match(/try \{\s*(return )?sessionStorage\.(getItem|setItem|removeItem)\(PENDING_ROLE_KEY[^;]*;\s*\} catch \{/g);
     expect(wrapped?.length).toBe(3);
     expect(src).toMatch(/export function readPendingRole\(\): string \| null \{\s*try \{\s*return sessionStorage\.getItem\(PENDING_ROLE_KEY\);\s*\} catch \{\s*return null;/);
   });
 
-  it('App.tsx and landing.tsx use the helpers; the App effect keeps its guard, PATCH and reload', () => {
+  it('App.tsx and landing.tsx use the helpers; the App effect keeps its guard, PATCH and reload (Q231: decides via pendingRoleToApply, clears the marker too)', () => {
     const app = read('client/src/App.tsx');
-    expect(app).toContain('import { readPendingRole, clearPendingRole } from "@/lib/pendingRole";');
-    const at = app.indexOf('const pendingRole = readPendingRole();');
+    expect(app).toContain('import { pendingRoleToApply, clearPendingRole, clearJustSignedUp } from "@/lib/pendingRole";');
+    const at = app.indexOf('const pendingRole = pendingRoleToApply(user?.role);');
     expect(at).toBeGreaterThan(-1);
     const effectStart = app.lastIndexOf('useEffect(() => {', at);
     expect(effectStart).toBeGreaterThan(-1);
     const effectEnd = app.indexOf('}, [isAuthenticated, user]);', at);
     expect(effectEnd).toBeGreaterThan(at);
     const effect = app.slice(effectStart, effectEnd);
-    expect(effect).toMatch(/_masterAdminImpersonating\) \{\s*clearPendingRole\(\);\s*return;/);
+    expect(effect).toMatch(/_masterAdminImpersonating\) \{\s*clearPendingRole\(\);\s*clearJustSignedUp\(\);\s*return;/);
     expect(effect).toContain('if (pendingRolePatchSentRef.current) return;');
     expect(effect).toContain("apiRequest(`/api/users/${user.id}/role`, 'PATCH', { role: pendingRole })");
-    expect(effect).toMatch(/\.then\(\(\) => \{\s*clearPendingRole\(\);\s*window\.location\.reload\(\);/);
+    expect(effect).toMatch(/\.then\(\(\) => \{\s*clearPendingRole\(\);\s*clearJustSignedUp\(\);\s*window\.location\.reload\(\);/);
     expect(effect).not.toContain('sessionStorage');
     const landing = read('client/src/pages/landing.tsx');
     expect(landing).toContain('import { setPendingRole } from "@/lib/pendingRole";');
@@ -236,7 +237,7 @@ describe('Q226 (b) source pins', () => {
     expect(outAt).toBeGreaterThan(-1);
     const out = src.slice(outAt, src.indexOf('\n  });\n', outAt));
     // After the push cleanup (t2-round3 pins that the finally starts with it).
-    expect(out).toMatch(/\} finally \{\s*await clearNativePushAfterLogout\(token, loggedOut\);[\s\S]*?clearPendingRole\(\);\s*\}/);
+    expect(out).toMatch(/\} finally \{\s*await clearNativePushAfterLogout\(token, loggedOut\);[\s\S]*?clearPendingRole\(\);\s*clearJustSignedUp\(\);\s*\}/);
     expect(out).toContain('queryClient.clear();');
   });
 });

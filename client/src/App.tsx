@@ -11,7 +11,7 @@ import { useWebPush } from "@/hooks/use-web-push";
 import { useNativePush } from "@/hooks/use-native-push";
 import { pushRoutes, backButtonAction } from "@/lib/pushRoutes";
 import { pendingAdminTarget, isLiveStatus, PAID_FLAG_KEY } from "@/lib/onboardingRoute";
-import { readPendingRole, clearPendingRole } from "@/lib/pendingRole";
+import { pendingRoleToApply, clearPendingRole, clearJustSignedUp } from "@/lib/pendingRole";
 import { initPushTap, subscribePushTap, takePendingPushTap, hasPendingPushTap } from "@/lib/pushTap";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
@@ -131,22 +131,27 @@ function Router() {
       // Skip role updates for master_admin users and impersonated sessions
       if (user?.role === 'master_admin' || (user as any)?._masterAdminImpersonating) {
         clearPendingRole();
+        clearJustSignedUp();
         return;
       }
-      const pendingRole = readPendingRole();
-      if (pendingRole && (!user?.role || user?.role !== pendingRole)) {
+      // Q231: a landing-page pick applies only right after a new sign-up (the
+      // marker), never to an existing account; otherwise it is dropped here.
+      const pendingRole = pendingRoleToApply(user?.role);
+      if (pendingRole) {
         // Guard against the effect re-running (auth state churn, fast re-renders)
-        // before the PATCH resolves and clears the pending role. Once set, never
-        // reset — the page reloads on success, and on failure we leave pendingRole
-        // intact so the user can retry by reloading manually.
+        // before the PATCH answers. Once set, never reset.
         if (pendingRolePatchSentRef.current) return;
         pendingRolePatchSentRef.current = true;
         apiRequest(`/api/users/${user.id}/role`, 'PATCH', { role: pendingRole })
           .then(() => {
             clearPendingRole();
+            clearJustSignedUp();
             window.location.reload();
           })
           .catch((err) => {
+            // Used at most once: an error answer (e.g. a 403) drops it too.
+            clearPendingRole();
+            clearJustSignedUp();
             console.error('Failed to apply pending role:', err);
           });
       }
