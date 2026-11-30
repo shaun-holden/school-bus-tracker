@@ -1,5 +1,7 @@
 // This phone's push token for the current app session. Memory only: never
 // written to browser storage or to logs.
+import { LOGOUT_FAILED_KEY } from "@/lib/logoutFlag";
+
 let currentToken: string | null = null;
 
 export function getPushToken(): string | null {
@@ -83,7 +85,7 @@ export async function logoutThenRedirect(logout: () => Promise<unknown>, redirec
     // Q207: leave a note for the next load, which tells the user if they are
     // still signed in (use-auth's /api/auth/user queryFn reads it).
     try {
-      sessionStorage.setItem("logoutFailed", "1");
+      sessionStorage.setItem(LOGOUT_FAILED_KEY, "1");
     } catch {
       // storage unavailable
     }
