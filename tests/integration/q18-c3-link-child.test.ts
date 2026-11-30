@@ -35,6 +35,8 @@ beforeAll(async () => {
   const unknown = await parentA.post(URL).send({ code: 'NOPE-000000' });
   expect(unknown.status).toBe(400);
   unknownBody = unknown.body;
+  // Q233: the unknown-code body is the single "can't be used" reply.
+  expect(unknownBody).toEqual({ message: 'Invalid or expired code' });
 });
 
 describe('C3 refusals answer exactly like an unknown code', () => {

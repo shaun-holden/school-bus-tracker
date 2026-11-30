@@ -306,7 +306,7 @@ export interface IStorage {
   getLinkCodeByCode(code: string): Promise<LinkCode | undefined>;
   getLinkCodeById(id: string): Promise<LinkCode | undefined>;
   getLinkCodesByStudentId(studentId: string): Promise<LinkCode[]>;
-  useLinkCode(code: string, parentId: string): Promise<{ success: boolean; error?: string; link?: ParentChildLink }>;
+  useLinkCode(code: string, parentId: string): Promise<{ success: boolean; error?: string; alreadyLinked?: boolean; link?: ParentChildLink }>;
   revokeLinkCode(codeId: string): Promise<LinkCode | undefined>;
   regenerateLinkCode(studentId: string, createdById: string, companyId: string | null): Promise<LinkCode>;
   
@@ -2307,8 +2307,16 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Link code operations (Parent-Child linking system)
+  // Q233: TNT- plus 8 characters from a 31-letter alphabet with no 0/O or
+  // 1/I/L, drawn with crypto.randomInt (31^8 is about 8.5 x 10^11 codes).
+  private static readonly LINK_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  private static readonly LINK_CODE_LENGTH = 8;
   private generateUniqueCode(prefix: string = 'TNT'): string {
-    const randomPart = Math.random().toString(36).substring(2, 8).toUpperCase();
+    const alphabet = DatabaseStorage.LINK_CODE_ALPHABET;
+    let randomPart = '';
+    for (let i = 0; i < DatabaseStorage.LINK_CODE_LENGTH; i++) {
+      randomPart += alphabet[crypto.randomInt(alphabet.length)];
+    }
     return `${prefix}-${randomPart}`;
   }
 
@@ -2319,21 +2327,31 @@ export class DatabaseStorage implements IStorage {
     expiresInDays: number = 7,
     companyId?: string
   ): Promise<LinkCode> {
-    const code = this.generateUniqueCode();
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + expiresInDays);
 
-    const [linkCode] = await db.insert(linkCodes).values({
-      code,
-      studentId,
-      createdById,
-      maxUses,
-      expiresAt,
-      companyId: companyId || null,
-      status: 'active',
-    }).returning();
-
-    return linkCode;
+    // Q233: a clash on the unique code is retried up to 3 times with a fresh
+    // code; any other error, or a 4th clash, throws as before.
+    const MAX_RETRIES = 3;
+    for (let attempt = 0; ; attempt++) {
+      const code = this.generateUniqueCode();
+      try {
+        const [linkCode] = await db.insert(linkCodes).values({
+          code,
+          studentId,
+          createdById,
+          maxUses,
+          expiresAt,
+          companyId: companyId || null,
+          status: 'active',
+        }).returning();
+        return linkCode;
+      } catch (error) {
+        const pg = pgError(error);
+        const codeClash = pg?.code === '23505' && pg.constraint !== 'link_codes_pkey';
+        if (!codeClash || attempt >= MAX_RETRIES) throw error;
+      }
+    }
   }
 
   async getLinkCodeByCode(code: string): Promise<LinkCode | undefined> {
@@ -2354,7 +2372,7 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(linkCodes.createdAt));
   }
 
-  async useLinkCode(code: string, parentId: string): Promise<{ success: boolean; error?: string; link?: ParentChildLink }> {
+  async useLinkCode(code: string, parentId: string): Promise<{ success: boolean; error?: string; alreadyLinked?: boolean; link?: ParentChildLink }> {
     const linkCode = await this.getLinkCodeByCode(code);
 
     if (!linkCode) {
@@ -2383,7 +2401,7 @@ export class DatabaseStorage implements IStorage {
 
     const existingLink = await this.getParentChildLink(parentId, linkCode.studentId);
     if (existingLink) {
-      return { success: false, error: 'You are already linked to this child' };
+      return { success: false, error: 'You are already linked to this child', alreadyLinked: true };
     }
 
     const [link] = await db.insert(parentChildLinks).values({

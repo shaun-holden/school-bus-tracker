@@ -298,6 +298,35 @@ export const linkCodeLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Q233 (S-9, redeem side): POST /api/link-child counts only FAILED redeems
+// (skipSuccessfulRequests: answers of 400 and up), so a parent linking two
+// children is never blocked. Per user: 10 per 15 minutes, keyed like
+// linkCodeLimiter. Per IP (backstop for many accounts on one address): 50 per
+// 15 minutes. Keys come only from the session user id and the request IP.
+// Exported only so tests can call resetKey (no test skip).
+// Every limiter store here is in memory, per process: revisit if Railway ever
+// runs more than one replica.
+const REDEEM_LIMIT_MESSAGE = { message: "Too many tries, please try again in 15 minutes" };
+export const linkRedeemUserLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10, // 10 failed redeems per user per window
+  keyGenerator: (req: any) =>
+    req.user?.id ? `user:${req.user.id}` : ipKeyGenerator(req.ip ?? ""),
+  skipSuccessfulRequests: true,
+  message: REDEEM_LIMIT_MESSAGE,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+export const linkRedeemIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 50, // 50 failed redeems per IP per window
+  keyGenerator: (req: any) => ipKeyGenerator(req.ip ?? ""),
+  skipSuccessfulRequests: true,
+  message: REDEEM_LIMIT_MESSAGE,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup custom email/password authentication
   await setupCustomAuth(app);
@@ -4855,7 +4884,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(linkCode);
     } catch (error) {
-      console.error("Error generating link code:", error);
+      console.error("Error generating link code", pgError(error)?.code);
       res.status(500).json({ message: "Failed to generate link code" });
     }
   });
@@ -4882,7 +4911,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(linkCodes);
     } catch (error) {
-      console.error("Error fetching link codes:", error);
+      console.error("Error fetching link codes", pgError(error)?.code);
       res.status(500).json({ message: "Failed to fetch link codes" });
     }
   });
@@ -4920,7 +4949,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(revoked);
     } catch (error) {
-      console.error("Error revoking link code:", error);
+      console.error("Error revoking link code", pgError(error)?.code);
       res.status(500).json({ message: "Failed to revoke link code" });
     }
   });
@@ -4939,6 +4968,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const { studentId } = req.params;
+      // Q234: same cap as POST /api/link-codes, before the lookup.
+      if (typeof studentId !== 'string' || studentId.length > STUDENT_ID_MAX_LENGTH) {
+        return res.status(400).json({ message: "Student ID is required" });
+      }
       const student = await storage.getStudentById(studentId);
       if (!student || isOutsideCallerTenant(user, student.companyId)) {
         return res.status(404).json({ message: "Student not found" });
@@ -4954,7 +4987,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const linkCode = await storage.regenerateLinkCode(studentId, userId, student.companyId);
       res.json(linkCode);
     } catch (error) {
-      console.error("Error regenerating link code:", error);
+      console.error("Error regenerating link code", pgError(error)?.code);
       res.status(500).json({ message: "Failed to regenerate link code" });
     }
   });
@@ -4982,7 +5015,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(parents);
     } catch (error) {
-      console.error("Error fetching linked parents:", error);
+      console.error("Error fetching linked parents", pgError(error)?.code);
       res.status(500).json({ message: "Failed to fetch linked parents" });
     }
   });
@@ -5020,7 +5053,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Parent: Use a link code to link to a child
-  app.post('/api/link-child', isAuthenticated, async (req: any, res) => {
+  app.post('/api/link-child', isAuthenticated, linkRedeemUserLimiter, linkRedeemIpLimiter, async (req: any, res) => {
     try {
       const userId = req.user?.id;
       if (!userId) {
@@ -5047,10 +5080,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Link code is required" });
       }
 
+      // Q233: one reply for every code that can't be used (not found, other
+      // or no company, revoked, expired, used up), so a guesser learns
+      // nothing about which codes exist. "Already linked" keeps its own text.
+      const INVALID_CODE = { message: "Invalid or expired code" };
+
       // Look up the link code first to get company info
       const linkCodeRecord = await storage.getLinkCodeByCode(code);
       if (!linkCodeRecord) {
-        return res.status(400).json({ message: "Invalid code - not found" });
+        return res.status(400).json(INVALID_CODE);
       }
 
       // Old codes may carry a null companyId: fall back to the student's company
@@ -5064,7 +5102,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // parent's, answers exactly like an unknown code (no existence leak).
       // Runs before the portal gate and before the code is consumed.
       if (!codeCompanyId || (user.companyId && codeCompanyId !== user.companyId)) {
-        return res.status(400).json({ message: "Invalid code - not found" });
+        return res.status(400).json(INVALID_CODE);
       }
 
       // Portal gate on the code's company
@@ -5076,7 +5114,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const result = await storage.useLinkCode(code, userId);
 
       if (!result.success) {
-        return res.status(400).json({ message: result.error });
+        return res.status(400).json(result.alreadyLinked ? { message: result.error } : INVALID_CODE);
       }
 
       // If parent doesn't have a company, assign them to the link code's company
@@ -5091,7 +5129,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         student
       });
     } catch (error) {
-      console.error("Error linking child:", error);
+      console.error("Error linking child", pgError(error)?.code);
       res.status(500).json({ message: "Failed to link child" });
     }
   });
