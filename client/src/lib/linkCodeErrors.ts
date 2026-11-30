@@ -1,0 +1,19 @@
+// Q236: the parent's link-code toast text for a failed POST /api/link-child.
+// `message` is apiRequest's error text ("<status>: <body>", e.g.
+// `400: {"message":"Invalid or expired code"}`) or a network error. Only fixed
+// texts are returned, never the server's words, and every unusable code gets
+// the same text, so the screen gives no hint about which codes exist.
+export const LINK_CODE_TOO_MANY_TRIES = "Too many tries. Please wait 15 minutes, then try again.";
+export const LINK_CODE_ALREADY_LINKED = "You are already linked to this child's account.";
+export const LINK_CODE_NO_PORTAL =
+  "Your school's plan doesn't include the parent portal. Please contact your school.";
+export const LINK_CODE_INVALID =
+  "This code isn't valid or has expired. Check it for typos, or ask your school for a new one.";
+
+export function linkCodeErrorText(message: string): string {
+  const text = String(message ?? "").toLowerCase();
+  if (/^429: /.test(text) || text.includes("too many tries")) return LINK_CODE_TOO_MANY_TRIES;
+  if (text.includes("already linked")) return LINK_CODE_ALREADY_LINKED;
+  if (text.includes("parent portal")) return LINK_CODE_NO_PORTAL;
+  return LINK_CODE_INVALID;
+}
