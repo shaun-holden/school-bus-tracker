@@ -15,6 +15,7 @@ import {
   LINK_CODE_NO_PORTAL,
   LINK_CODE_INVALID,
   LINK_CODE_TRY_AGAIN,
+  LINK_CODE_SIGN_IN_AGAIN,
 } from '../client/src/lib/linkCodeErrors';
 
 const ROOT = resolve(__dirname, '..');
@@ -73,7 +74,7 @@ describe('Q236 linkCodeErrorText on the apiRequest message shape', () => {
   });
 
   it('only fixed texts come back, never the server words', () => {
-    const all = [LINK_CODE_TOO_MANY_TRIES, LINK_CODE_ALREADY_LINKED, LINK_CODE_NO_PORTAL, LINK_CODE_INVALID, LINK_CODE_TRY_AGAIN];
+    const all = [LINK_CODE_TOO_MANY_TRIES, LINK_CODE_ALREADY_LINKED, LINK_CODE_NO_PORTAL, LINK_CODE_INVALID, LINK_CODE_TRY_AGAIN, LINK_CODE_SIGN_IN_AGAIN];
     for (const m of ['400: {"message":"<b>x</b>"}', apiError(400, 'Invalid or expired code'), 'random']) {
       expect(all).toContain(linkCodeErrorText(m));
     }

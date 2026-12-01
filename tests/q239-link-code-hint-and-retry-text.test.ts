@@ -1,6 +1,7 @@
 // Q239: the parent's link-code screen tells a parent whose request never got
-// an answer about the code (a 5xx, a 401 because the session ended, a timeout,
-// no connection) to try again, instead of saying a good code "isn't valid".
+// an answer about the code (a 5xx, a timeout, no connection) to try again,
+// instead of saying a good code "isn't valid". (Q243: a 401 now gets its own
+// sign-in-again text.)
 // Every 400/403 still gets the one invalid text, so the screen gives no hint
 // about which codes exist. Unit tests of the real linkCodeErrorText on the
 // exact texts apiRequest throws, plus a source pin for the new hint.
@@ -14,6 +15,7 @@ import {
   LINK_CODE_NO_PORTAL,
   LINK_CODE_INVALID,
   LINK_CODE_TRY_AGAIN,
+  LINK_CODE_SIGN_IN_AGAIN,
 } from '../client/src/lib/linkCodeErrors';
 import { API_TIMEOUT_MESSAGE } from '../client/src/lib/queryClient';
 
@@ -36,9 +38,9 @@ describe('Q239 try-again text when the server did not answer about the code', ()
     expect(linkCodeErrorText('502: Bad Gateway')).toBe(LINK_CODE_TRY_AGAIN);
   });
 
-  it('401 (session ended) → try again', () => {
-    expect(linkCodeErrorText(apiError(401, 'Unauthorized - no user ID'))).toBe(LINK_CODE_TRY_AGAIN);
-    expect(linkCodeErrorText('401: {"message":"Unauthorized"}')).toBe(LINK_CODE_TRY_AGAIN);
+  it('(Q243) 401 (session ended) → sign in again, not try again', () => {
+    expect(linkCodeErrorText(apiError(401, 'Unauthorized - no user ID'))).toBe(LINK_CODE_SIGN_IN_AGAIN);
+    expect(linkCodeErrorText('401: {"message":"Unauthorized"}')).toBe(LINK_CODE_SIGN_IN_AGAIN);
   });
 
   it("apiRequest's timeout text → try again", () => {
