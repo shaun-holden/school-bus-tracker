@@ -2444,6 +2444,9 @@ export class DatabaseStorage implements IStorage {
         let ownCompanyId: string | null = claimed.companyId;
         if (ownCompanyId === null) {
           // legacy code: its school is its student's school (plain read, no lock)
+          // No lock needed: a student's company isn't changed by the redeem path
+          // (and the student PATCH keeps it), and a concurrent move would only
+          // make the redeem refuse or link to the school the code was made for.
           const [stu] = await tx.select({ companyId: students.companyId })
             .from(students)
             .where(eq(students.id, claimed.studentId));
@@ -2479,7 +2482,7 @@ export class DatabaseStorage implements IStorage {
 
         const [link] = await tx.insert(parentChildLinks).values({
           parentId,
-          studentId: linkCode.studentId,
+          studentId: claimed.studentId,
           linkCodeId: linkCode.id,
         }).returning();
         return { success: true, link };

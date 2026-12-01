@@ -16,7 +16,7 @@ The app is available as a web app at **https://www.schoolbustracker.org** and as
 
 ### Linking your child
 
-Your school or camp's administrator generates a **link code** for each child. It looks like `TNT-483921`.
+Your school or camp's administrator generates a **link code** for each child. It looks like `TNT-7K4QX9MB`.
 
 1. On the dashboard, tap **Add Child**.
 2. Enter the link code the administrator gave you.

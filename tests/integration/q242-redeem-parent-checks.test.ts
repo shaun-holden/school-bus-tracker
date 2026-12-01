@@ -102,6 +102,21 @@ describe('Q242 only a parent (role clause)', () => {
     await expectNothingWritten(h.ids.driverA, code, h.ids.companyA);
   });
 
+  // Q244: the two admin roles are refused by the same clause.
+  for (const [label, key, role] of [
+    ['admin', 'adminA', 'admin'],
+    ['driver_admin', 'driverAdminA', 'driver_admin'],
+  ] as const) {
+    it(`a company-A ${label} with a company-A code → refused, no link, no claimed use, its company unchanged (red if "role = 'parent'" is dropped)`, async () => {
+      const id = h.ids[key];
+      expect(await userRow(id)).toMatchObject({ role, companyId: h.ids.companyA });
+      const kid = await newStudent(h.ids.companyA);
+      const code = await insertCode(`Q244-${label.toUpperCase()}`, kid, h.ids.companyA);
+      expectRefused(await storage.useLinkCode(`Q244-${label.toUpperCase()}`, id, h.ids.companyA));
+      await expectNothingWritten(id, code, h.ids.companyA);
+    });
+  }
+
   it('the master with a company-A code → refused, the master\'s company still NULL (red if "role = \'parent\'" is dropped)', async () => {
     expect(await userRow(h.ids.master)).toMatchObject({ role: 'master_admin', companyId: null });
     const kid = await newStudent(h.ids.companyA);
@@ -127,6 +142,20 @@ describe('Q242 only the code\'s own school (storage level by design: the route d
     const code = await insertCode('Q242-LEGACY-B', kid, null);
     expect(await codeRow(code)).toMatchObject({ companyId: null, studentId: kid });
     expectRefused(await storage.useLinkCode('Q242-LEGACY-B', id, h.ids.companyB));
+    await expectNothingWritten(id, code, null);
+  });
+
+  it('Q244: a legacy code (company NULL) whose student also has company NULL, codeCompanyId = company A → refused, nothing written (red if a NULL own school is let through: "ownCompanyId !== null && …")', async () => {
+    const id = await newParent('legacy-nostudentschool');
+    expect(await userRow(id)).toMatchObject({ role: 'parent', companyId: null });
+    const [orphan] = await h.db.insert(students)
+      .values({ companyId: null, firstName: 'Q244-Orphan', lastName: 'Seed', parentId: h.ids.adminA })
+      .returning({ id: students.id });
+    const [stu] = await h.db.select().from(students).where(eq(students.id, orphan.id));
+    expect(stu.companyId).toBeNull();
+    const code = await insertCode('Q244-LEGACY-ORPHAN', orphan.id, null);
+    expect(await codeRow(code)).toMatchObject({ companyId: null, studentId: orphan.id });
+    expectRefused(await storage.useLinkCode('Q244-LEGACY-ORPHAN', id, h.ids.companyA));
     await expectNothingWritten(id, code, null);
   });
 
