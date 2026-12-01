@@ -121,10 +121,12 @@ export function onLocalDay(column: SQLWrapper | AnyColumn, timezone: string, dat
   return sql`((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timezone})::date = ${dateString}::date`;
 }
 
-// Q240: thrown inside the useLinkCode transaction when the parent already
-// belongs to another company, so the whole redeem (claimed use included)
-// rolls back. Private to this module; mapped to a plain failure reply.
-class LinkCodeCompanyMismatch extends Error {}
+// Q240/Q242: thrown inside the useLinkCode transaction when the parent can't
+// take this code (inactive or deleted account, not a parent, already in
+// another company, or the passed company doesn't match the code's own
+// company), so the whole redeem (claimed use included) rolls back. Private to
+// this module; mapped to the plain failure reply.
+class LinkCodeParentRefused extends Error {}
 
 // Trimmed parent row for admin-facing linked-parent lists (SEC-12).
 export type LinkedParentSummary = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'>;
@@ -2432,9 +2434,23 @@ export class DatabaseStorage implements IStorage {
             gt(linkCodes.expiresAt, new Date()),
             or(isNull(linkCodes.maxUses), sql`${usesNow} < ${linkCodes.maxUses}`),
           ))
-          .returning({ id: linkCodes.id });
+          .returning({ id: linkCodes.id, companyId: linkCodes.companyId, studentId: linkCodes.studentId });
         if (!claimed) {
           return { success: false, error: 'This code can no longer be used' };
+        }
+
+        // Q242: the passed codeCompanyId is asserted against the claimed code
+        // row, not trusted. Lock order stays code row, then users row.
+        let ownCompanyId: string | null = claimed.companyId;
+        if (ownCompanyId === null) {
+          // legacy code: its school is its student's school (plain read, no lock)
+          const [stu] = await tx.select({ companyId: students.companyId })
+            .from(students)
+            .where(eq(students.id, claimed.studentId));
+          ownCompanyId = stu?.companyId ?? null;
+        }
+        if (ownCompanyId !== codeCompanyId) {
+          throw new LinkCodeParentRefused();
         }
 
         // Q240: the parent's company is set once, in the same transaction as
@@ -2444,15 +2460,21 @@ export class DatabaseStorage implements IStorage {
         // this users row lock (they claim different code rows, so there is no
         // lock-order deadlock); the second re-checks the WHERE after the
         // first commits. Done before the link insert on purpose.
+        // Q242: only an active (is_active not false; the column is nullable
+        // and the session gate only refuses false) parent row matches. The
+        // role clause is defence in depth: isParentRole lets master_admin
+        // through.
         const [parentRow] = await tx.update(users)
           .set({ companyId: codeCompanyId, updatedAt: new Date() })
           .where(and(
             eq(users.id, parentId),
             or(isNull(users.companyId), eq(users.companyId, codeCompanyId)),
+            sql`${users.isActive} IS NOT FALSE`,
+            eq(users.role, 'parent'),
           ))
           .returning({ id: users.id });
         if (!parentRow) {
-          throw new LinkCodeCompanyMismatch();
+          throw new LinkCodeParentRefused();
         }
 
         const [link] = await tx.insert(parentChildLinks).values({
@@ -2463,7 +2485,7 @@ export class DatabaseStorage implements IStorage {
         return { success: true, link };
       });
     } catch (error) {
-      if (error instanceof LinkCodeCompanyMismatch) {
+      if (error instanceof LinkCodeParentRefused) {
         return { success: false, error: 'This code can no longer be used' };
       }
       const pg = pgError(error);

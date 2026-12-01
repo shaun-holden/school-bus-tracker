@@ -183,7 +183,7 @@ describe('B2. POST /api/link-child refuses any master admin', () => {
     expect((await getUser(h.ids.master)).companyId).toBeNull();
   });
 
-  it("non-impersonating master → 403 and its users.companyId stays NULL (red if the `user?.role === 'master_admin'` 403 in POST /api/link-child is removed: updateUserCompany would write company B onto the master)", async () => {
+  it("non-impersonating master → 403 and its users.companyId stays NULL (red if the `user?.role === 'master_admin'` 403 in POST /api/link-child is removed: the redeem would run for the master, since isParentRole lets master_admin through)", async () => {
     const res = await master.post('/api/link-child').send({ code: 'B-LINK-0001' });
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ message: "Master admins can't link children" });

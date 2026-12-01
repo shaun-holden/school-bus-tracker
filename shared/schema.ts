@@ -800,7 +800,7 @@ export const linkCodeStatusEnum = pgEnum('link_code_status', ['active', 'used', 
 export const linkCodes = pgTable("link_codes", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").references(() => companies.id),
-  code: varchar("code").notNull().unique(), // e.g., "TNT-483921"
+  code: varchar("code").notNull().unique(), // e.g., "TNT-7K4QX9MB"
   studentId: varchar("student_id").references(() => students.id, { onDelete: 'cascade' }).notNull(),
   createdById: varchar("created_by_id").references(() => users.id).notNull(), // Admin who created
   status: linkCodeStatusEnum("status").default('active'),
