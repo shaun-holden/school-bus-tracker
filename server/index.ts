@@ -5,6 +5,7 @@ import { createApp } from "./app";
 import { setupVite, serveStatic, log } from "./vite";
 import { seedMasterAdmin } from '../scripts/seed-master-admin';
 import { pgError } from './dbErrors';
+import { clientMode } from './clientMode';
 
 // Re-exported for compatibility; the list lives in ./origins.
 export { ALLOWED_ORIGINS } from './origins';
@@ -15,14 +16,16 @@ export { ALLOWED_ORIGINS } from './origins';
   // Middleware, routes, the /api 404 and the error handler, in production order.
   const { app, server } = await createApp();
 
-  // Use Vite in development, static files in production.
-  // Check NODE_ENV first, but also verify built files exist as a fallback.
-  // This handles Replit deployment containers that may not set NODE_ENV reliably.
+  // Outside development the Vite dev server must never run, so a missing build refuses to start.
   const builtClientPath = path.resolve(process.cwd(), "dist", "public", "index.html");
   const builtFilesExist = fs.existsSync(builtClientPath);
-  const isDev = process.env.NODE_ENV === "development" || !builtFilesExist;
+  const mode = clientMode(process.env.NODE_ENV, builtFilesExist);
 
-  if (isDev) {
+  if (mode === 'refuse') {
+    console.error('Built client missing (dist/public/index.html); refusing to start. Run npm run build.');
+    process.exit(1);
+  }
+  if (mode === 'vite') {
     await setupVite(app, server);
   } else {
     serveStatic(app);

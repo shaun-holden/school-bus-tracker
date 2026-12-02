@@ -6,7 +6,7 @@ import { log } from "./vite";
 import { WebhookHandlers } from './webhookHandlers';
 import { isCrossSiteWriteBlocked } from './authGate';
 import { pool } from "./db";
-import { ALLOWED_ORIGINS } from './origins';
+import { allowedOrigins } from './origins';
 import { isDbQueryError, pgError } from './dbErrors';
 
 // Builds the Express app with every middleware and route in production order,
@@ -20,6 +20,8 @@ export async function createApp(
   opts?: { requestLog?: boolean },
 ): Promise<{ app: Express; server: http.Server }> {
   const app = express();
+  // Q85: computed once; http://localhost only in development and tests.
+  const origins = allowedOrigins(process.env.NODE_ENV);
 
   app.post(
     '/api/stripe/webhook',
@@ -54,7 +56,7 @@ export async function createApp(
       origin: (origin, callback) => {
         // Same-origin and non-browser requests omit the Origin header — always allow.
         if (!origin) return callback(null, true);
-        if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+        if (origins.includes(origin)) return callback(null, true);
         return callback(null, false);
       },
       credentials: true,
@@ -70,7 +72,7 @@ export async function createApp(
   // The decision is in server/authGate.ts and matches /api case-insensitively.
   app.use((req, res, next) => {
     const selfOrigin = `${req.protocol}://${req.get('host')}`;
-    if (isCrossSiteWriteBlocked(req.method, req.path, req.get('origin'), selfOrigin, ALLOWED_ORIGINS)) {
+    if (isCrossSiteWriteBlocked(req.method, req.path, req.get('origin'), selfOrigin, origins)) {
       return res.status(403).json({ message: 'Cross-site request blocked' });
     }
     next();
