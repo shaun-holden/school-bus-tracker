@@ -257,7 +257,6 @@ export interface IStorage {
   // Driver shift report operations
   createDriverShiftReport(report: InsertDriverShiftReport): Promise<DriverShiftReport>;
   getDriverShiftReports(driverId?: string, companyId?: string): Promise<DriverShiftReport[]>;
-  getDriverShiftReportsByDateRange(startDate: Date, endDate: Date, driverId?: string): Promise<DriverShiftReport[]>;
 
   // Admin request operations
   getAllAdminRequests(companyId?: string): Promise<AdminRequest[]>;
@@ -1811,21 +1810,6 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(driverShiftReports)
       .where(driverId ? eq(driverShiftReports.driverId, driverId) : undefined)
-      .orderBy(desc(driverShiftReports.shiftEndTime));
-  }
-
-  async getDriverShiftReportsByDateRange(startDate: Date, endDate: Date, driverId?: string): Promise<DriverShiftReport[]> {
-    const conditions = [
-      sql`${driverShiftReports.shiftEndTime} >= ${startDate}`,
-      sql`${driverShiftReports.shiftEndTime} <= ${endDate}`,
-    ];
-    if (driverId) {
-      conditions.push(eq(driverShiftReports.driverId, driverId));
-    }
-    return await db
-      .select()
-      .from(driverShiftReports)
-      .where(and(...conditions))
       .orderBy(desc(driverShiftReports.shiftEndTime));
   }
 

@@ -1159,6 +1159,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - admin required" });
       }
 
+      // Q83: the target must be in the caller's tenant (an unscoped master may
+      // check any company's user). 404 masks existence; a no-company user is 404.
+      const target = await storage.getUser(id);
+      if (!target || !target.companyId || isOutsideCallerTenant(user, target.companyId)) {
+        return res.status(404).json({ message: "Driver not found" });
+      }
+
       const hasPassword = await storage.hasDriverSetupPassword(id);
       const pendingInvitation = await storage.getPendingInvitationByDriverId(id);
 
@@ -2138,12 +2145,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (isOutsideCallerTenant(user, existing.companyId)) {
         return res.status(404).json({ message: "School not found" });
       }
-      const updated = await storage.updateSchool(id, req.body);
+      // Q83: never write the raw body. companyId can't be changed here (the
+      // school stays in its company); id and createdAt are already omitted by
+      // insertSchoolSchema, and zod drops unknown keys.
+      const validatedData = insertSchoolSchema.omit({ companyId: true }).partial().parse(req.body);
+      if (Object.keys(validatedData).length === 0) {
+        return res.status(400).json({ message: "Invalid school data" });
+      }
+      const updated = await storage.updateSchool(id, validatedData);
       if (!updated) {
         return res.status(404).json({ message: "School not found" });
       }
       res.json(updated);
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid school data", errors: error.errors });
+      }
       console.error("Error updating school:", error);
       res.status(500).json({ message: "Failed to update school" });
     }
