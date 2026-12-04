@@ -538,7 +538,9 @@ export async function setupCustomAuth(app: Express) {
       }
 
       const hashedPassword = await hashPassword(password);
-      await storage.updatePassword(credentials.userId, hashedPassword);
+      // Q84: the new password and the end of every session of this user, in one
+      // transaction (a failure throws to the 500 below and changes nothing).
+      await storage.resetPasswordAndEndSessions(credentials.userId, hashedPassword);
       // The password is already changed, so a failure here still returns success.
       try {
         await storage.deactivateDeviceTokensForUser(credentials.userId);
