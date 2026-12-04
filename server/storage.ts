@@ -312,6 +312,8 @@ export interface IStorage {
   setPasswordResetToken(userId: string, token: string, expiresAt: Date): Promise<void>;
   getCredentialsByResetToken(token: string): Promise<PasswordCredential | undefined>;
   updatePassword(userId: string, passwordHash: string): Promise<void>;
+  deleteSessionsForUser(userId: string, executor?: DbExecutor): Promise<number>;
+  resetPasswordAndEndSessions(userId: string, passwordHash: string): Promise<void>;
   clearPasswordResetToken(userId: string): Promise<void>;
 
   // Link code operations (Parent-Child linking system)
@@ -506,45 +508,53 @@ export class DatabaseStorage implements IStorage {
       return undefined;
     }
 
-    // Clear bus assignment if any
-    await db
-      .update(buses)
-      .set({ driverId: null, lastUpdated: new Date() })
-      .where(eq(buses.driverId, driverId));
+    // Q84: one transaction, so the archive and the session delete land together
+    // or not at all (a failure rolls back and the route answers 500).
+    return await db.transaction(async (tx) => {
+      // Clear bus assignment if any
+      await tx
+        .update(buses)
+        .set({ driverId: null, lastUpdated: new Date() })
+        .where(eq(buses.driverId, driverId));
 
-    // Clear route driver assignment if any
-    await db
-      .update(routes)
-      .set({ driverId: null, updatedAt: new Date() })
-      .where(eq(routes.driverId, driverId));
+      // Clear route driver assignment if any
+      await tx
+        .update(routes)
+        .set({ driverId: null, updatedAt: new Date() })
+        .where(eq(routes.driverId, driverId));
 
-    // Delete password credentials to allow email reuse
-    await db
-      .delete(passwordCredentials)
-      .where(eq(passwordCredentials.userId, driverId));
+      // Delete password credentials to allow email reuse
+      await tx
+        .delete(passwordCredentials)
+        .where(eq(passwordCredentials.userId, driverId));
 
-    // Delete driver invitations
-    await db
-      .delete(driverInvitations)
-      .where(eq(driverInvitations.driverId, driverId));
+      // Delete driver invitations
+      await tx
+        .delete(driverInvitations)
+        .where(eq(driverInvitations.driverId, driverId));
 
-    // Clear email by appending deleted suffix so it can be reused
-    const deletedEmail = driver.email ? `${driver.email}_deleted_${Date.now()}` : null;
+      // Clear email by appending deleted suffix so it can be reused
+      const deletedEmail = driver.email ? `${driver.email}_deleted_${Date.now()}` : null;
 
-    // Clear user route assignment, email, and set off duty
-    const [updatedDriver] = await db
-      .update(users)
-      .set({ 
-        isActive: false, 
-        isOnDuty: false,
-        assignedRouteId: null,
-        email: deletedEmail,
-        updatedAt: new Date() 
-      })
-      .where(eq(users.id, driverId))
-      .returning();
-    
-    return updatedDriver;
+      // Clear user route assignment, email, and set off duty
+      const [updatedDriver] = await tx
+        .update(users)
+        .set({
+          isActive: false,
+          isOnDuty: false,
+          assignedRouteId: null,
+          email: deletedEmail,
+          updatedAt: new Date()
+        })
+        .where(eq(users.id, driverId))
+        .returning();
+
+      // Q84: end the driver's sessions (only after the company / role check
+      // above), so an unused old session can't come back on reactivate.
+      await this.deleteSessionsForUser(driverId, tx);
+
+      return updatedDriver;
+    });
   }
 
   async reactivateDriver(driverId: string, companyId: string): Promise<User | undefined> {
@@ -2286,6 +2296,34 @@ export class DatabaseStorage implements IStorage {
         passwordResetExpires: null
       })
       .where(eq(passwordCredentials.userId, userId));
+  }
+
+  // Q84: every session row of this user (passport.user is the user id, a bound
+  // parameter; same match as deleteOwnAccount step 9). Returns the count.
+  async deleteSessionsForUser(userId: string, executor: DbExecutor = db): Promise<number> {
+    const deleted = await executor
+      .delete(sessions)
+      .where(sql`${sessions.sess}->'passport'->>'user' = ${userId}`)
+      .returning({ sid: sessions.sid });
+    return deleted.length;
+  }
+
+  // Q84: a password reset ends every session of that user, in one transaction
+  // with the password write (the same writes updatePassword does), so a stolen
+  // old session can't outlive the new password and a failure changes nothing.
+  async resetPasswordAndEndSessions(userId: string, passwordHash: string): Promise<void> {
+    await db.transaction(async (tx) => {
+      await tx
+        .update(passwordCredentials)
+        .set({
+          passwordHash,
+          lastPasswordChange: new Date(),
+          passwordResetToken: null,
+          passwordResetExpires: null
+        })
+        .where(eq(passwordCredentials.userId, userId));
+      await this.deleteSessionsForUser(userId, tx);
+    });
   }
 
   async clearPasswordResetToken(userId: string): Promise<void> {
