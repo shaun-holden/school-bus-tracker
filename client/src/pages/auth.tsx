@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useLocation, Link } from "wouter";
+import { useLocation, useSearch, Link } from "wouter";
+import { safeRedirectPath } from "@/lib/onboardingRoute";
 import { useAuth } from "@/hooks/use-auth";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -44,8 +45,11 @@ export default function AuthPage() {
   const [activeTab, setActiveTab] = useState<string>("login");
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [forgotPasswordSent, setForgotPasswordSent] = useState(false);
-  const [location, setLocation] = useLocation();
-  const redirectTo = new URLSearchParams(location.split("?")[1] || "").get("redirect") || "/";
+  const [, setLocation] = useLocation();
+  // Q246: the query comes from useSearch (useLocation is the path only), and
+  // only an exact allow-listed path is followed; anything else goes home.
+  const search = useSearch();
+  const redirectTo = safeRedirectPath(new URLSearchParams(search).get("redirect"));
   const { loginAsync, registerAsync, isLoggingIn, isRegistering } = useAuth();
   const { toast } = useToast();
 

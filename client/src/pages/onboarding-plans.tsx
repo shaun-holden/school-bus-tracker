@@ -3,7 +3,8 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
 import { logoutThenRedirect } from "@/lib/pushToken";
-import { Link } from "wouter";
+import { Link, Redirect } from "wouter";
+import { plansPageTarget } from "@/lib/onboardingRoute";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -86,6 +87,12 @@ export default function OnboardingPlans() {
     setSelectedPlan(priceId);
     checkoutMutation.mutate(priceId);
   };
+
+  // Q246: only a signed-out visitor or a not-yet-active school's admin stays
+  // here; everyone else goes home. After every hook, never above one.
+  if (plansPageTarget(user) === '/') {
+    return <Redirect to="/" replace />;
+  }
 
   if (isLoading) {
     return (
