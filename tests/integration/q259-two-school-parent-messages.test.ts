@@ -5,7 +5,7 @@
 // schools. A parent WITH a company stays filtered to it. 2 logins.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { directMessages, parentChildLinks } from '@shared/schema';
+import { directMessages, parentChildLinks, students, users } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
 
 const h = useIntegrationHarness();
@@ -22,6 +22,20 @@ beforeAll(async () => {
     { parentId: h.ids.parentNull, studentId: h.ids.studentB },
   ]).onConflictDoNothing();
 
+  // Q260b: this file's preconditions, checked so a changed seed fails here
+  // loudly instead of letting a later test pass for the wrong reason.
+  const [pn] = await h.db.select().from(users).where(eq(users.id, h.ids.parentNull));
+  expect(pn, 'precondition: parentNull exists').toBeDefined();
+  expect(pn.companyId, 'precondition: parentNull has a NULL companyId').toBeNull();
+  const [sA] = await h.db.select().from(students).where(eq(students.id, h.ids.studentA));
+  const [sB] = await h.db.select().from(students).where(eq(students.id, h.ids.studentB));
+  expect(sA?.companyId, 'precondition: studentA is in company A').toBe(h.ids.companyA);
+  expect(sB?.companyId, 'precondition: studentB is in company B').toBe(h.ids.companyB);
+  const links = await h.db.select().from(parentChildLinks).where(eq(parentChildLinks.parentId, h.ids.parentNull));
+  const linked = links.map((l) => l.studentId);
+  expect(linked, 'precondition: parentNull is linked to studentA').toContain(h.ids.studentA);
+  expect(linked, 'precondition: parentNull is linked to studentB').toContain(h.ids.studentB);
+
   await h.db.insert(directMessages).values([
     // Tests 1-2: one unread message from each school to parentNull.
     { companyId: h.ids.companyA, senderId: h.ids.driverA, recipientId: h.ids.parentNull, content: 'q259 A to null' },
@@ -33,6 +47,20 @@ beforeAll(async () => {
     { companyId: h.ids.companyA, senderId: h.ids.driverA, recipientId: h.ids.parentA, content: 'q259 A to parentA' },
     { companyId: h.ids.companyB, senderId: h.ids.driverB, recipientId: h.ids.parentA, content: 'q259 B to parentA' },
   ]);
+
+  // Q260b X-3: read the foreign rows back right away, so the "absent" / "not
+  // filtered" checks below can't pass because a row was never seeded.
+  const seeded = await h.db.select().from(directMessages);
+  const row = (content: string) => seeded.filter((m) => m.content === content);
+  const expectRow = (content: string, companyId: string, senderId: string, recipientId: string) => {
+    const r = row(content);
+    expect(r, `seeded row "${content}"`).toHaveLength(1);
+    expect(r[0], `seeded row "${content}"`).toMatchObject({ companyId, senderId, recipientId, isRead: false });
+  };
+  expectRow('q259 B to null', h.ids.companyB, h.ids.driverB, h.ids.parentNull);
+  expectRow('q259 others A', h.ids.companyA, h.ids.driverA2, h.ids.adminA);
+  expectRow('q259 others B', h.ids.companyB, h.ids.driverB2, h.ids.parentB);
+  expectRow('q259 B to parentA', h.ids.companyB, h.ids.driverB, h.ids.parentA);
 
   parentNull = await h.loginAs('parentNull');
   parentA = await h.loginAs('parentA');
