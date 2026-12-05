@@ -681,7 +681,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const drivers = await storage.getArchivedDrivers(user.companyId);
       res.json(drivers);
     } catch (error) {
-      console.error("Error fetching archived drivers:", error);
+      console.error("Error fetching archived drivers:", pgError(error)?.code ?? (error instanceof Error ? error.name : 'unknown'));
       res.status(500).json({ message: "Failed to fetch archived drivers" });
     }
   });
@@ -874,7 +874,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           console.log(`Driver invitation email sent for driver ${driver.id}`);
         } catch (emailError) {
-          console.error("Error sending driver invitation email:", emailError);
+          console.error("Error sending driver invitation email:", pgError(emailError)?.code ?? (emailError instanceof Error ? emailError.name : 'unknown'));
           // Don't fail the request if email sending fails - driver was still created
         }
       }
@@ -1075,7 +1075,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ message: "Invitation sent successfully" });
     } catch (error) {
-      console.error("Error sending driver invitation:", error);
+      console.error("Error sending driver invitation:", pgError(error)?.code ?? (error instanceof Error ? error.name : 'unknown'));
       res.status(500).json({ message: "Failed to send invitation" });
     }
   });
