@@ -311,9 +311,8 @@ export interface IStorage {
   // Password reset operations
   setPasswordResetToken(userId: string, token: string, expiresAt: Date): Promise<void>;
   getCredentialsByResetToken(token: string): Promise<PasswordCredential | undefined>;
-  updatePassword(userId: string, passwordHash: string): Promise<void>;
   deleteSessionsForUser(userId: string, executor?: DbExecutor): Promise<number>;
-  resetPasswordAndEndSessions(userId: string, passwordHash: string): Promise<void>;
+  resetPasswordAndEndSessions(userId: string, passwordHash: string, resetTokenHash: string): Promise<boolean>;
   clearPasswordResetToken(userId: string): Promise<void>;
 
   // Link code operations (Parent-Child linking system)
@@ -2286,18 +2285,6 @@ export class DatabaseStorage implements IStorage {
     return credential;
   }
 
-  async updatePassword(userId: string, passwordHash: string): Promise<void> {
-    await db
-      .update(passwordCredentials)
-      .set({ 
-        passwordHash, 
-        lastPasswordChange: new Date(),
-        passwordResetToken: null,
-        passwordResetExpires: null
-      })
-      .where(eq(passwordCredentials.userId, userId));
-  }
-
   // Q84: every session row of this user (passport.user is the user id, a bound
   // parameter; same match as deleteOwnAccount step 9). Returns the count.
   async deleteSessionsForUser(userId: string, executor: DbExecutor = db): Promise<number> {
@@ -2309,11 +2296,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Q84: a password reset ends every session of that user, in one transaction
-  // with the password write (the same writes updatePassword does), so a stolen
-  // old session can't outlive the new password and a failure changes nothing.
-  async resetPasswordAndEndSessions(userId: string, passwordHash: string): Promise<void> {
-    await db.transaction(async (tx) => {
-      await tx
+  // with the password write, so a stolen old session can't outlive the new
+  // password and a failure changes nothing.
+  // Q255: the write also consumes the reset token: it matches only while the row
+  // still holds this token hash and it hasn't expired. Under READ COMMITTED a
+  // second request with the same token waits on the row lock, then re-checks
+  // its WHERE against the committed row (token now NULL) and matches 0 rows, so
+  // exactly one request wins; no SELECT ... FOR UPDATE needed. Zero rows →
+  // false, and no session is touched. The expiry is compared with a bound JS
+  // Date, never SQL now(): password_reset_expires is a plain timestamp holding
+  // UTC wall time, so now() would depend on the session TimeZone.
+  async resetPasswordAndEndSessions(userId: string, passwordHash: string, resetTokenHash: string): Promise<boolean> {
+    return await db.transaction(async (tx) => {
+      const updated = await tx
         .update(passwordCredentials)
         .set({
           passwordHash,
@@ -2321,8 +2316,15 @@ export class DatabaseStorage implements IStorage {
           passwordResetToken: null,
           passwordResetExpires: null
         })
-        .where(eq(passwordCredentials.userId, userId));
+        .where(and(
+          eq(passwordCredentials.userId, userId),
+          eq(passwordCredentials.passwordResetToken, resetTokenHash),
+          gt(passwordCredentials.passwordResetExpires, new Date()),
+        ))
+        .returning({ userId: passwordCredentials.userId });
+      if (updated.length === 0) return false;
       await this.deleteSessionsForUser(userId, tx);
+      return true;
     });
   }
 

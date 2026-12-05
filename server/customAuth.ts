@@ -554,7 +554,12 @@ export async function setupCustomAuth(app: Express) {
       const hashedPassword = await hashPassword(password);
       // Q84: the new password and the end of every session of this user, in one
       // transaction (a failure throws to the 500 below and changes nothing).
-      await storage.resetPasswordAndEndSessions(credentials.userId, hashedPassword);
+      // Q255: the write consumes the token atomically; false means another
+      // request already used it (or it expired in between), so nothing changed.
+      const consumed = await storage.resetPasswordAndEndSessions(credentials.userId, hashedPassword, hashedToken);
+      if (!consumed) {
+        return res.status(400).json({ message: "Invalid or expired reset token" });
+      }
       // The password is already changed, so a failure here still returns success.
       try {
         await storage.deactivateDeviceTokensForUser(credentials.userId);
