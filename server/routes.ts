@@ -23,7 +23,7 @@ import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload } from "./pushEvents";
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging } from "./tenant";
-import { isDbQueryError, pgError } from "./dbErrors";
+import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 import { gpsSimulatorEnabled } from "./gpsSimulator";
 
 // Re-fetch the CALLER (never another user). Keeps the fresh DB row (current
@@ -380,7 +380,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       req.session.impersonatedCompanyId = companyId;
       res.json({ success: true, companyId, companyName: company.name });
     } catch (error) {
-      console.error("Impersonation error:", error);
+      console.error("Impersonation error:", errorCode(error));
       res.status(500).json({ message: "Failed to start impersonation" });
     }
   });
@@ -473,7 +473,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const companyUsers = await storage.getUsersByCompanyId(user.companyId);
       res.json(companyUsers);
     } catch (error) {
-      console.error("Error fetching company users:", error);
+      console.error("Error fetching company users:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company users" });
     }
   });
@@ -601,7 +601,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(updatedUser);
     } catch (error) {
-      console.error("Error updating user role:", error);
+      console.error("Error updating user role:", errorCode(error));
       res.status(500).json({ message: "Failed to update user role" });
     }
   });
@@ -631,7 +631,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const drivers = [...activeDrivers, ...archivedDrivers];
       res.json(drivers);
     } catch (error) {
-      console.error("Error fetching drivers:", error);
+      console.error("Error fetching drivers:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch drivers" });
     }
   });
@@ -656,7 +656,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const drivers = await storage.getActiveDrivers(user.companyId);
       res.json(drivers);
     } catch (error) {
-      console.error("Error fetching active drivers:", error);
+      console.error("Error fetching active drivers:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch active drivers" });
     }
   });
@@ -681,7 +681,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const drivers = await storage.getArchivedDrivers(user.companyId);
       res.json(drivers);
     } catch (error) {
-      console.error("Error fetching archived drivers:", pgError(error)?.code ?? (error instanceof Error ? error.name : 'unknown'));
+      console.error("Error fetching archived drivers:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch archived drivers" });
     }
   });
@@ -712,7 +712,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(deactivatedDriver);
     } catch (error) {
-      console.error("Error deactivating driver", pgError(error)?.code ?? (error as any)?.name);
+      console.error("Error deactivating driver", errorCode(error));
       res.status(500).json({ message: "Failed to deactivate driver" });
     }
   });
@@ -743,7 +743,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(reactivatedDriver);
     } catch (error) {
-      console.error("Error reactivating driver", pgError(error)?.code ?? (error as any)?.name);
+      console.error("Error reactivating driver", errorCode(error));
       res.status(500).json({ message: "Failed to reactivate driver" });
     }
   });
@@ -772,7 +772,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json(driverNames);
     } catch (error) {
-      console.error("Error fetching driver names:", error);
+      console.error("Error fetching driver names:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver names" });
     }
   });
@@ -810,7 +810,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json(driverProfiles);
     } catch (error) {
-      console.error("Error fetching driver profiles for check-in:", error);
+      console.error("Error fetching driver profiles for check-in:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver profiles" });
     }
   });
@@ -874,14 +874,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           console.log(`Driver invitation email sent for driver ${driver.id}`);
         } catch (emailError) {
-          console.error("Error sending driver invitation email:", pgError(emailError)?.code ?? (emailError instanceof Error ? emailError.name : 'unknown'));
+          console.error("Error sending driver invitation email:", errorCode(emailError));
           // Don't fail the request if email sending fails - driver was still created
         }
       }
 
       res.json(driver);
     } catch (error) {
-      console.error("Error creating driver:", error);
+      console.error("Error creating driver:", errorCode(error));
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid driver data", errors: error.errors });
       }
@@ -939,12 +939,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
         await sendEmployeeInvitationEmail(email, `${firstName} ${lastName}`.trim(), role, companyName, setupUrl);
       } catch (emailError) {
-        console.error("Error sending employee invitation email:", emailError);
+        console.error("Error sending employee invitation email:", errorCode(emailError));
       }
 
       res.json(newEmployee);
     } catch (error) {
-      console.error("Error inviting employee:", error);
+      console.error("Error inviting employee:", errorCode(error));
       res.status(500).json({ message: "Failed to invite employee" });
     }
   });
@@ -1003,7 +1003,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json(updatedDriver);
     } catch (error: any) {
-      console.error("Error updating driver:", error);
+      console.error("Error updating driver:", errorCode(error));
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid driver data", errors: error.errors });
       }
@@ -1075,7 +1075,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ message: "Invitation sent successfully" });
     } catch (error) {
-      console.error("Error sending driver invitation:", pgError(error)?.code ?? (error instanceof Error ? error.name : 'unknown'));
+      console.error("Error sending driver invitation:", errorCode(error));
       res.status(500).json({ message: "Failed to send invitation" });
     }
   });
@@ -1112,7 +1112,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lastName: driver.lastName,
       });
     } catch (error) {
-      console.error("Error verifying driver invitation:", error);
+      console.error("Error verifying driver invitation:", errorCode(error));
       res.status(500).json({ message: "Failed to verify invitation" });
     }
   });
@@ -1156,7 +1156,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ message: "Password set up successfully. You can now log in." });
     } catch (error) {
-      console.error("Error completing driver invitation:", error);
+      console.error("Error completing driver invitation:", errorCode(error));
       res.status(500).json({ message: "Failed to complete password setup" });
     }
   });
@@ -1191,7 +1191,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         invitationExpiresAt: pendingInvitation?.expiresAt,
       });
     } catch (error) {
-      console.error("Error checking invitation status:", error);
+      console.error("Error checking invitation status:", errorCode(error));
       res.status(500).json({ message: "Failed to check invitation status" });
     }
   });
@@ -1218,7 +1218,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.json(requests);
     } catch (error) {
-      console.error("Error fetching admin requests:", error);
+      console.error("Error fetching admin requests:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch admin requests" });
     }
   });
@@ -1249,7 +1249,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       ];
       res.json(mockAssignments);
     } catch (error) {
-      console.error("Error fetching driver assignments:", error);
+      console.error("Error fetching driver assignments:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver assignments" });
     }
   });
@@ -1276,7 +1276,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       ];
       res.json(mockMaintenanceRequests);
     } catch (error) {
-      console.error("Error fetching maintenance requests:", error);
+      console.error("Error fetching maintenance requests:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch maintenance requests" });
     }
   });
@@ -1308,7 +1308,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json(updatedRequest);
     } catch (error) {
-      console.error("Error acknowledging admin request:", error);
+      console.error("Error acknowledging admin request:", errorCode(error));
       res.status(500).json({ message: "Failed to acknowledge request" });
     }
   });
@@ -1339,7 +1339,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json(updatedRequest);
     } catch (error) {
-      console.error("Error completing admin request:", error);
+      console.error("Error completing admin request:", errorCode(error));
       res.status(500).json({ message: "Failed to complete request" });
     }
   });
@@ -1382,7 +1382,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.status(201).json(newRequest);
     } catch (error) {
-      console.error("Error creating admin request:", error);
+      console.error("Error creating admin request:", errorCode(error));
       res.status(500).json({ message: "Failed to create admin request" });
     }
   });
@@ -1490,7 +1490,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.error("Invalid bus update, fields:", error.issues.map(issue => issue.path.join('.')));
         return res.status(400).json({ message: "Invalid bus data", errors: error.errors });
       }
-      console.error("Error updating bus:", error);
+      console.error("Error updating bus:", errorCode(error));
       res.status(500).json({ message: "Failed to update bus" });
     }
   });
@@ -1529,7 +1529,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log('Bus deleted successfully:', id);
       res.json({ message: 'Bus deleted successfully' });
     } catch (error: any) {
-      console.error('Error deleting bus:', error);
+      console.error('Error deleting bus:', errorCode(error));
       if (error.message && error.message.includes('active route')) {
         return res.status(400).json({ message: error.message });
       }
@@ -1570,7 +1570,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
     } catch (error) {
-      console.error("Error deactivating bus:", error);
+      console.error("Error deactivating bus:", errorCode(error));
       res.status(500).json({ message: "Failed to deactivate bus" });
     }
   });
@@ -1666,7 +1666,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(routes);
     } catch (error) {
-      console.error("Error fetching routes:", error);
+      console.error("Error fetching routes:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch routes" });
     }
   });
@@ -1687,7 +1687,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const routes = await storage.getAllRoutes(scope);
       res.json(routes);
     } catch (error) {
-      console.error("Error fetching available routes:", error);
+      console.error("Error fetching available routes:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch available routes" });
     }
   });
@@ -1725,7 +1725,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log("Available buses for driver check-in:", availableBuses.length, "buses");
       res.json(availableBuses);
     } catch (error) {
-      console.error("Error fetching available buses:", error);
+      console.error("Error fetching available buses:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch available buses" });
     }
   });
@@ -1756,7 +1756,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(enrichedStudents);
     } catch (error) {
-      console.error("Error fetching driver route students:", error);
+      console.error("Error fetching driver route students:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver route students" });
     }
   });
@@ -1785,7 +1785,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const stops = await storage.getStopsByRouteId(user.assignedRouteId);
       res.json(stops);
     } catch (error) {
-      console.error("Error fetching driver route stops:", error);
+      console.error("Error fetching driver route stops:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver route stops" });
     }
   });
@@ -1814,7 +1814,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const schools = await storage.getSchoolsByRouteId(user.assignedRouteId);
       res.json(schools);
     } catch (error) {
-      console.error("Error fetching driver route schools:", error);
+      console.error("Error fetching driver route schools:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver route schools" });
     }
   });
@@ -1864,7 +1864,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               console.log('Created route stop for school:', school.name);
             }
           } catch (stopError) {
-            console.error('Error creating route stop for school:', stopError);
+            console.error('Error creating route stop for school:', errorCode(stopError));
             // Don't fail the route creation if stop creation fails
           }
         }
@@ -1875,7 +1875,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error('Route save failed', pgError(validationError)?.code);
           return res.status(500).json({ message: "Failed to save route" });
         }
-        console.error('Route validation error:', validationError);
+        console.error('Route validation error:', errorCode(validationError));
         return res.status(400).json({ 
           message: "Invalid route data", 
           details: validationError instanceof Error ? validationError.message : validationError 
@@ -1883,7 +1883,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
     } catch (error) {
-      console.error("Error creating route:", error);
+      console.error("Error creating route:", errorCode(error));
       res.status(500).json({ message: "Failed to create route" });
     }
   });
@@ -1965,7 +1965,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               console.log('Updated route stops for school:', school.name);
             }
           } catch (stopError) {
-            console.error('Error updating route stops for school:', stopError);
+            console.error('Error updating route stops for school:', errorCode(stopError));
           }
         }
         // Handle school removal
@@ -1978,7 +1978,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
             console.log('Removed school stops from route');
           } catch (stopError) {
-            console.error('Error removing school stops:', stopError);
+            console.error('Error removing school stops:', errorCode(stopError));
           }
         }
         
@@ -1990,7 +1990,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error('Route save failed', pgError(validationError)?.code);
           return res.status(500).json({ message: "Failed to save route" });
         }
-        console.error('Route validation error:', validationError);
+        console.error('Route validation error:', errorCode(validationError));
         return res.status(400).json({ 
           message: "Invalid route data", 
           details: validationError instanceof Error ? validationError.message : validationError 
@@ -1998,7 +1998,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
     } catch (error) {
-      console.error("Error updating route:", error);
+      console.error("Error updating route:", errorCode(error));
       res.status(500).json({ message: "Failed to update route" });
     }
   });
@@ -2102,7 +2102,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const stop = await storage.createRouteStop(validatedData);
       res.json(stop);
     } catch (error) {
-      console.error("Error creating route stop:", error);
+      console.error("Error creating route stop:", errorCode(error));
       res.status(500).json({ message: "Failed to create route stop" });
     }
   });
@@ -2120,7 +2120,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const schools = await storage.getAllSchools(scope);
       res.json(schools);
     } catch (error) {
-      console.error("Error fetching schools:", error);
+      console.error("Error fetching schools:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch schools" });
     }
   });
@@ -2140,7 +2140,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const school = await storage.createSchool(validatedData);
       res.json(school);
     } catch (error) {
-      console.error("Error creating school:", error);
+      console.error("Error creating school:", errorCode(error));
       res.status(500).json({ message: "Failed to create school" });
     }
   });
@@ -2177,7 +2177,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid school data", errors: error.errors });
       }
-      console.error("Error updating school:", error);
+      console.error("Error updating school:", errorCode(error));
       res.status(500).json({ message: "Failed to update school" });
     }
   });
@@ -2201,7 +2201,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await storage.deleteSchool(id);
       res.json({ message: "School deleted successfully" });
     } catch (error) {
-      console.error("Error deleting school:", error);
+      console.error("Error deleting school:", errorCode(error));
       res.status(500).json({ message: "Failed to delete school" });
     }
   });
@@ -2245,7 +2245,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const attendance = await storage.getAttendanceByDate(dateString, scope, tz);
       res.json(attendance);
     } catch (error) {
-      console.error("Error fetching attendance:", error);
+      console.error("Error fetching attendance:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch attendance" });
     }
   });
@@ -2276,7 +2276,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(buses);
     } catch (error) {
-      console.error("Error fetching buses:", error);
+      console.error("Error fetching buses:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch buses" });
     }
   });
@@ -2395,7 +2395,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
     } catch (error: any) {
       console.error("=== CRITICAL ERROR IN BUS CREATION ===");
-      console.error("Error:", error);
+      console.error("Error:", errorCode(error));
       console.error("Error stack:", error.stack);
       console.error("Request body:", req.body);
       
@@ -2472,7 +2472,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
     } catch (error) {
-      console.error("Error activating route:", error);
+      console.error("Error activating route:", errorCode(error));
       res.status(500).json({ message: "Failed to activate route" });
     }
   });
@@ -2523,7 +2523,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
     } catch (error) {
-      console.error("Error deactivating route:", error);
+      console.error("Error deactivating route:", errorCode(error));
       res.status(500).json({ message: "Failed to deactivate route" });
     }
   });
@@ -2538,7 +2538,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.json({ enabled: gpsSimulatorEnabled() });
     } catch (error) {
-      console.error("Error reading GPS simulator flag:", error);
+      console.error("Error reading GPS simulator flag:", errorCode(error));
       res.status(500).json({ message: "Failed to read GPS simulator flag" });
     }
   });
@@ -2594,7 +2594,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
       res.json(bus);
     } catch (error) {
-      console.error("Error updating bus location:", error);
+      console.error("Error updating bus location:", errorCode(error));
       res.status(500).json({ message: "Failed to update bus location" });
     }
   });
@@ -2633,7 +2633,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid vehicle issue", errors: error.errors });
       }
-      console.error("Error creating vehicle issue:", error);
+      console.error("Error creating vehicle issue:", errorCode(error));
       res.status(500).json({ message: "Failed to create vehicle issue" });
     }
   });
@@ -2662,7 +2662,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(tasks);
     } catch (error) {
-      console.error("Error fetching driver tasks:", error);
+      console.error("Error fetching driver tasks:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch driver tasks" });
     }
   });
@@ -2698,7 +2698,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.error("Invalid driver task, fields:", error.errors.map(e => e.path.join('.')));
         return res.status(400).json({ message: "Invalid driver task", errors: error.errors });
       }
-      console.error("Error creating driver task:", error);
+      console.error("Error creating driver task:", errorCode(error));
       res.status(500).json({ message: "Failed to create driver task" });
     }
   });
@@ -2734,7 +2734,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updated = await storage.updateTaskCompletion(task.id, isCompleted);
       res.json(updated);
     } catch (error) {
-      console.error("Error updating task completion:", error);
+      console.error("Error updating task completion:", errorCode(error));
       res.status(500).json({ message: "Failed to update task completion" });
     }
   });
@@ -2824,7 +2824,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updatedUser = await storage.updateDriverProfile(userId, processedData);
       res.json(updatedUser);
     } catch (error) {
-      console.error("Error updating driver profile:", error);
+      console.error("Error updating driver profile:", errorCode(error));
       res.status(500).json({ message: "Failed to update driver profile" });
     }
   });
@@ -2910,7 +2910,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           await storage.createDriverShiftReport(shiftReport);
           console.log(`Created shift report for driver ${userId}, duration: ${totalDurationMinutes} minutes`);
         } catch (reportError) {
-          console.error("Error creating shift report:", reportError);
+          console.error("Error creating shift report:", errorCode(reportError));
           // Continue with duty status update even if report creation fails
         }
 
@@ -2924,7 +2924,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
           }
         } catch (journeyError) {
-          console.error("Error completing journey:", journeyError);
+          console.error("Error completing journey:", errorCode(journeyError));
         }
 
         // Reset everything when driver logs off
@@ -2957,7 +2957,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.log(`Reset check-in data for driver ${userId}`);
 
         } catch (resetError) {
-          console.error("Error resetting driver data on log-off:", resetError);
+          console.error("Error resetting driver data on log-off:", errorCode(resetError));
           // Continue with duty status update even if reset fails
         }
       }
@@ -2974,7 +2974,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Trimmed response: never return the full user row.
       res.json({ id: updatedUser.id, isOnDuty: updatedUser.isOnDuty, dutyStartTime: updatedUser.dutyStartTime });
     } catch (error) {
-      console.error("Error updating driver duty status:", error);
+      console.error("Error updating driver duty status:", errorCode(error));
       res.status(500).json({ message: "Failed to update duty status" });
     }
   });
@@ -3064,7 +3064,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.assignDriverToRoute(driverId, routeId);
         console.log(`Assigned driver ${driverId} to route ${routeId}`);
       } catch (routeError) {
-        console.error("Error assigning driver to route:", routeError);
+        console.error("Error assigning driver to route:", errorCode(routeError));
         // Continue with check-in even if route assignment fails
       }
       
@@ -3073,7 +3073,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.assignDriverToBus(driverId, busId);
         console.log(`Assigned driver ${driverId} to bus ${busId}`);
       } catch (busError) {
-        console.error("Error assigning bus to driver:", busError);
+        console.error("Error assigning bus to driver:", errorCode(busError));
         // Continue with check-in even if bus assignment fails
       }
       
@@ -3082,7 +3082,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.updateBusFuelLevel(busId, fuelLevel);
         console.log(`Updated fuel level for bus ${busId} to ${fuelLevel}`);
       } catch (busError) {
-        console.error("Error updating bus fuel level:", busError);
+        console.error("Error updating bus fuel level:", errorCode(busError));
         // Continue with check-in even if bus update fails
       }
       
@@ -3093,7 +3093,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.updateBus(busId, { currentRouteId: routeId, status: 'on_route' });
         console.log(`Set bus ${busId} currentRouteId to ${routeId}`);
       } catch (busError) {
-        console.error("Error setting bus currentRouteId:", busError);
+        console.error("Error setting bus currentRouteId:", errorCode(busError));
       }
 
       // Start bus journey tracking for admin reports
@@ -3109,7 +3109,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
       } catch (journeyError) {
-        console.error("Error starting journey:", journeyError);
+        console.error("Error starting journey:", errorCode(journeyError));
       }
       
       // Trimmed driver: never return the full user row (phone, license, DOB...)
@@ -3121,7 +3121,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isOnDuty: updatedDriver.isOnDuty,
       } : null);
     } catch (error) {
-      console.error("Error during driver check-in:", error);
+      console.error("Error during driver check-in:", errorCode(error));
       res.status(500).json({ message: "Failed to complete check-in" });
     }
   });
@@ -3154,7 +3154,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(reports);
     } catch (error) {
-      console.error("Error fetching driver shift reports:", error);
+      console.error("Error fetching driver shift reports:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch shift reports" });
     }
   });
@@ -3175,7 +3175,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const onDutyDrivers = await storage.getOnDutyDrivers(scope);
       res.json(onDutyDrivers);
     } catch (error) {
-      console.error("Error fetching on-duty drivers:", error);
+      console.error("Error fetching on-duty drivers:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch on-duty drivers" });
     }
   });
@@ -3487,7 +3487,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(stops);
     } catch (error) {
-      console.error("Error fetching stops by route:", error);
+      console.error("Error fetching stops by route:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch stops by route" });
     }
   });
@@ -3640,7 +3640,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.status(201).json(routeSchool);
     } catch (error: any) {
-      console.error("Error adding school to route:", error);
+      console.error("Error adding school to route:", errorCode(error));
       if (pgError(error)?.code === '23505') { // Unique constraint violation
         return res.status(409).json({ message: "School already assigned to this route" });
       }
@@ -3688,7 +3688,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({ message: "School and associated stops removed from route successfully" });
     } catch (error) {
-      console.error("Error removing school from route:", error);
+      console.error("Error removing school from route:", errorCode(error));
       res.status(500).json({ message: "Failed to remove school from route" });
     }
   });
@@ -3717,7 +3717,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const visits = await storage.getTodaysSchoolVisits(userId, tz);
       res.json(visits);
     } catch (error) {
-      console.error("Error fetching school visits:", error);
+      console.error("Error fetching school visits:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch school visits" });
     }
   });
@@ -3786,7 +3786,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
       } catch (journeyError) {
-        console.error("Error updating journey on school arrival:", journeyError);
+        console.error("Error updating journey on school arrival:", errorCode(journeyError));
       }
 
       // Notify parents of this route's students at this school (one bulk insert)
@@ -3815,7 +3815,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(visit);
     } catch (error) {
-      console.error("Error recording school arrival:", error);
+      console.error("Error recording school arrival:", errorCode(error));
       res.status(500).json({ message: "Failed to record school arrival" });
     }
   });
@@ -3874,7 +3874,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
         }
       } catch (journeyError) {
-        console.error("Error updating journey on school departure:", journeyError);
+        console.error("Error updating journey on school departure:", errorCode(journeyError));
       }
 
       // Notify parents of the visit's route students at the visit's school
@@ -3904,7 +3904,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(visit);
     } catch (error) {
-      console.error("Error recording school departure:", error);
+      console.error("Error recording school departure:", errorCode(error));
       res.status(500).json({ message: "Failed to record school departure" });
     }
   });
@@ -3927,7 +3927,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const journey = await storage.getTodayBusJourney(assignedBus.id, tz);
       res.json(journey ?? null);
     } catch (error) {
-      console.error("Error fetching today's journey:", error);
+      console.error("Error fetching today's journey:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch today's journey" });
     }
   });
@@ -3960,7 +3960,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updated = await storage.updateJourneyEvent(todayJourney.id, 'arrive_homebase');
       res.json(updated);
     } catch (error) {
-      console.error("Error recording arrive-homebase:", error);
+      console.error("Error recording arrive-homebase:", errorCode(error));
       res.status(500).json({ message: "Failed to record arrival at homebase" });
     }
   });
@@ -3998,7 +3998,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         res.json(attendance);
       }
     } catch (error) {
-      console.error("Error fetching student attendance:", error);
+      console.error("Error fetching student attendance:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch student attendance" });
     }
   });
@@ -4202,7 +4202,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const attendance = await storage.getAttendanceByRoute(routeId, dateString, tz);
       res.json(attendance);
     } catch (error) {
-      console.error("Error fetching route attendance:", error);
+      console.error("Error fetching route attendance:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch route attendance" });
     }
   });
@@ -4227,7 +4227,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const notifications = await storage.getAllNotifications(scope);
       res.json(notifications);
     } catch (error) {
-      console.error("Error fetching notifications:", error);
+      console.error("Error fetching notifications:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch notifications" });
     }
   });
@@ -4269,7 +4269,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.json(page);
     } catch (error) {
-      console.error("Error fetching parent notifications:", error);
+      console.error("Error fetching parent notifications:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch notifications" });
     }
   });
@@ -4296,7 +4296,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       ]);
       res.json({ unreadCount: parentUnread + systemUnread });
     } catch (error) {
-      console.error("Error fetching unread count:", error);
+      console.error("Error fetching unread count:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch unread count" });
     }
   });
@@ -4462,7 +4462,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(notification);
     } catch (error) {
-      console.error("Error creating notification:", error);
+      console.error("Error creating notification:", errorCode(error));
       res.status(500).json({ message: "Failed to create notification" });
     }
   });
@@ -4492,7 +4492,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       return res.status(404).json({ message: "Notification not found" });
     } catch (error) {
-      console.error("Error marking notification as read:", error);
+      console.error("Error marking notification as read:", errorCode(error));
       res.status(500).json({ message: "Failed to mark notification as read" });
     }
   });
@@ -4517,7 +4517,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.json({ success: true });
     } catch (error) {
-      console.error("Error marking all notifications as read:", error);
+      console.error("Error marking all notifications as read:", errorCode(error));
       res.status(500).json({ message: "Failed to mark all notifications as read" });
     }
   });
@@ -4549,7 +4549,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       res.json({ success: true });
     } catch (error) {
-      console.error("Error deleting notification:", error);
+      console.error("Error deleting notification:", errorCode(error));
       res.status(500).json({ message: "Failed to delete notification" });
     }
   });
@@ -4719,7 +4719,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(notifications);
     } catch (error) {
-      console.error("Error fetching system notifications:", error);
+      console.error("Error fetching system notifications:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch system notifications" });
     }
   });
@@ -4769,7 +4769,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(updated);
     } catch (error) {
-      console.error("Error marking notification as read:", error);
+      console.error("Error marking notification as read:", errorCode(error));
       res.status(500).json({ message: "Failed to mark notification as read" });
     }
   });
@@ -4801,7 +4801,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.json({ success: true });
     } catch (error) {
-      console.error("Error deleting system notification:", error);
+      console.error("Error deleting system notification:", errorCode(error));
       res.status(500).json({ message: "Failed to delete notification" });
     }
   });
@@ -4832,7 +4832,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ count });
     } catch (error) {
-      console.error("Error fetching unread count:", error);
+      console.error("Error fetching unread count:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch unread count" });
     }
   });
@@ -5289,7 +5289,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const conversations = await storage.getConversationsForUser(userId, effectiveCompanyId || undefined);
       res.json(conversations);
     } catch (error) {
-      console.error("Error fetching conversations:", error);
+      console.error("Error fetching conversations:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch conversations" });
     }
   });
@@ -5333,7 +5333,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(messages);
     } catch (error) {
-      console.error("Error fetching conversation:", error);
+      console.error("Error fetching conversation:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch conversation" });
     }
   });
@@ -5490,7 +5490,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const count = await storage.getUnreadMessageCount(userId, effectiveCompanyId || undefined);
       res.json({ count });
     } catch (error) {
-      console.error("Error fetching unread count:", error);
+      console.error("Error fetching unread count:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch unread count" });
     }
   });
@@ -5514,7 +5514,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(updated);
     } catch (error) {
-      console.error("Error marking message as read:", error);
+      console.error("Error marking message as read:", errorCode(error));
       res.status(500).json({ message: "Failed to mark message as read" });
     }
   });
@@ -5590,7 +5590,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ success: true, bus: updatedBus });
     } catch (error) {
-      console.error("Error updating driver location:", error);
+      console.error("Error updating driver location:", errorCode(error));
       res.status(500).json({ message: "Failed to update location" });
     }
   });
@@ -5616,7 +5616,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(driverBus || null);
     } catch (error) {
-      console.error("Error fetching driver's bus:", error);
+      console.error("Error fetching driver's bus:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch bus" });
     }
   });
@@ -5722,7 +5722,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ success: true, completion });
     } catch (error) {
-      console.error("Error marking stop as completed:", error);
+      console.error("Error marking stop as completed:", errorCode(error));
       res.status(500).json({ message: "Failed to mark stop" });
     }
   });
@@ -5756,7 +5756,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const completedStops = await storage.getTodayCompletedStops(routeId, tz);
       res.json(completedStops);
     } catch (error) {
-      console.error("Error fetching completed stops:", error);
+      console.error("Error fetching completed stops:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch completed stops" });
     }
   });
@@ -6106,7 +6106,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(checkIn);
     } catch (error) {
-      console.error("Error confirming boarding:", error);
+      console.error("Error confirming boarding:", errorCode(error));
       res.status(500).json({ message: "Failed to confirm boarding" });
     }
   });
@@ -6174,7 +6174,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(checkIn);
     } catch (error) {
-      console.error("Error confirming drop-off:", error);
+      console.error("Error confirming drop-off:", errorCode(error));
       res.status(500).json({ message: "Failed to confirm drop-off" });
     }
   });
@@ -6231,7 +6231,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(checkInsWithStudents);
     } catch (error) {
-      console.error("Error fetching waiting check-ins:", error);
+      console.error("Error fetching waiting check-ins:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch waiting check-ins" });
     }
   });
@@ -6258,7 +6258,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const companies = await storage.getAllCompanies();
       res.json(companies);
     } catch (error) {
-      console.error("Error fetching companies:", error);
+      console.error("Error fetching companies:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch companies" });
     }
   });
@@ -6270,7 +6270,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const companies = await storage.getCompaniesByStatus(status);
       res.json(companies);
     } catch (error) {
-      console.error("Error fetching companies by status:", error);
+      console.error("Error fetching companies by status:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch companies" });
     }
   });
@@ -6288,7 +6288,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ success: true, company });
     } catch (error) {
-      console.error("Error approving company:", error);
+      console.error("Error approving company:", errorCode(error));
       res.status(500).json({ message: "Failed to approve company" });
     }
   });
@@ -6307,7 +6307,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ success: true, company });
     } catch (error) {
-      console.error("Error suspending company:", error);
+      console.error("Error suspending company:", errorCode(error));
       res.status(500).json({ message: "Failed to suspend company" });
     }
   });
@@ -6324,7 +6324,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ success: true, company });
     } catch (error) {
-      console.error("Error rejecting company:", error);
+      console.error("Error rejecting company:", errorCode(error));
       res.status(500).json({ message: "Failed to reject company" });
     }
   });
@@ -6339,7 +6339,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.json(company);
     } catch (error) {
-      console.error("Error fetching company:", error);
+      console.error("Error fetching company:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company" });
     }
   });
@@ -6364,7 +6364,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
       res.json(stats);
     } catch (error) {
-      console.error("Error fetching stats:", error);
+      console.error("Error fetching stats:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch stats" });
     }
   });
@@ -6398,7 +6398,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         parentUserLimit: company.parentUserLimit,
       });
     } catch (error) {
-      console.error("Error fetching company features:", error);
+      console.error("Error fetching company features:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company features" });
     }
   });
@@ -6691,7 +6691,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         hasPayment: !!company.stripeSubscriptionId,
       });
     } catch (error) {
-      console.error("Error fetching business status:", error);
+      console.error("Error fetching business status:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch business status" });
     }
   });
@@ -6751,7 +6751,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = await storage.getCompanyById(user.companyId!);
       res.json({ journeys: enrichedJourneys, timezone: company?.timezone || 'America/New_York' });
     } catch (error) {
-      console.error("Error fetching journey reports:", error);
+      console.error("Error fetching journey reports:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch journey reports" });
     }
   });

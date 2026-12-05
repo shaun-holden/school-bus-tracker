@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import { DrizzleQueryError } from 'drizzle-orm';
 import { z } from 'zod';
-import { pgError, isDbQueryError } from '../server/dbErrors';
+import { pgError, isDbQueryError, errorCode } from '../server/dbErrors';
 
 const pgDup = Object.assign(new Error('duplicate key value violates unique constraint "users_email_unique"'), {
   code: '23505',
@@ -50,5 +50,31 @@ describe('isDbQueryError', () => {
     expect(isDbQueryError(zodError)).toBe(false);
     expect(isDbQueryError(new Error('Failed query: fake'))).toBe(false);
     expect(isDbQueryError(pgDup)).toBe(false);
+  });
+});
+
+describe('errorCode (Q260)', () => {
+  it('a drizzle-wrapped pg error → its .cause code, never the SQL or its params', () => {
+    expect(errorCode(wrapped)).toBe('23505');
+    expect(errorCode(wrapped)).not.toContain('x@example.test');
+  });
+
+  it('a pg-shaped object → its code', () => {
+    expect(errorCode(pgDup)).toBe('23505');
+    expect(errorCode({ code: '40P01' })).toBe('40P01');
+  });
+
+  it('a plain Error with an address in its message → its name only (red if it returns String(e) or the message)', () => {
+    const e = new Error('could not send to q260@example.invalid');
+    expect(errorCode(e)).toBe('Error');
+    expect(errorCode(e)).not.toContain('q260@example.invalid');
+    class ResendError extends Error { name = 'ResendError'; }
+    expect(errorCode(new ResendError('to q260@example.invalid'))).toBe('ResendError');
+  });
+
+  it('a string or undefined → "unknown"', () => {
+    expect(errorCode('q260@example.invalid failed')).toBe('unknown');
+    expect(errorCode(undefined)).toBe('unknown');
+    expect(errorCode(null)).toBe('unknown');
   });
 });
