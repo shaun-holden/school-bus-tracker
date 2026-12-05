@@ -474,40 +474,54 @@ export async function setupCustomAuth(app: Express) {
       }
 
       const user = await storage.getUserByEmail(email);
-      if (!user) {
-        return res.json({ message: "If an account exists with that email, a reset link has been sent" });
-      }
 
-      let credentials = await storage.getPasswordCredentials(user.id);
-      
-      if (!credentials) {
-        const tempHash = await hashPassword(crypto.randomBytes(32).toString('hex'));
-        await storage.createPasswordCredentials(user.id, tempHash);
-        credentials = await storage.getPasswordCredentials(user.id);
-      }
-
-      if (!credentials) {
-        return res.json({ message: "If an account exists with that email, a reset link has been sent" });
-      }
-
-      const resetToken = crypto.randomBytes(32).toString('hex');
-      const hashedToken = hashToken(resetToken);
-      const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
-      await storage.setPasswordResetToken(user.id, hashedToken, expiresAt);
-
-      const baseUrl = appBaseUrl();
-      const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
-
-      const result = await sendPasswordResetEmail(email, resetToken, resetUrl);
-      
-      if (!result.success) {
-        console.error("Failed to send reset email:", result.error);
-        await storage.clearPasswordResetToken(user.id);
-        return res.status(500).json({ message: "Failed to send reset email. Please try again." });
-      }
-
+      // Q248 (S-8): every email that passes validation gets the same 200 and
+      // body, answered right after the one lookup, so neither the status nor
+      // the timing says whether an account exists. The credentials, token and
+      // mail work runs after the reply; a failed send is only in the server log.
       res.json({ message: "If an account exists with that email, a reset link has been sent" });
+      if (!user) return;
+
+      void (async () => {
+        let tokenSet = false;
+        try {
+          let credentials = await storage.getPasswordCredentials(user.id);
+          if (!credentials) {
+            const tempHash = await hashPassword(crypto.randomBytes(32).toString('hex'));
+            await storage.createPasswordCredentials(user.id, tempHash);
+            credentials = await storage.getPasswordCredentials(user.id);
+          }
+          if (!credentials) return;
+
+          const resetToken = crypto.randomBytes(32).toString('hex');
+          const hashedToken = hashToken(resetToken);
+          const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+          await storage.setPasswordResetToken(user.id, hashedToken, expiresAt);
+          tokenSet = true;
+
+          const baseUrl = appBaseUrl();
+          const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
+
+          const result = await sendPasswordResetEmail(email, resetToken, resetUrl);
+
+          if (!result.success) {
+            // Name and message only: never the whole error (it can carry the address) or the email.
+            const err = result.error as { name?: unknown; message?: unknown } | undefined;
+            console.error("Failed to send reset email", { name: err?.name, message: err?.message });
+            await storage.clearPasswordResetToken(user.id);
+          }
+        } catch (e) {
+          console.error("Forgot-password background work failed", pgError(e)?.code ?? (e instanceof Error ? e.name : typeof e));
+          if (tokenSet) {
+            try {
+              await storage.clearPasswordResetToken(user.id);
+            } catch (clearError) {
+              console.error("Forgot-password token clear failed", pgError(clearError)?.code ?? (clearError instanceof Error ? clearError.name : typeof clearError));
+            }
+          }
+        }
+      })();
     } catch (error) {
       console.error("Forgot-password failed", pgError(error)?.code);
       res.status(500).json({ message: "Failed to process request" });

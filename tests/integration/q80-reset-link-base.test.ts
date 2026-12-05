@@ -36,7 +36,8 @@ describe('POST /api/auth/forgot-password reset link base (Q80, SB-3)', () => {
       .send({ email: EMAILS.parentA });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     knownBody = res.body;
-    expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+    // Q248: the mail is sent after the reply, so wait for the background call.
+    await vi.waitFor(() => expect(sendPasswordResetEmail).toHaveBeenCalledTimes(1));
     const url = String(vi.mocked(sendPasswordResetEmail).mock.calls[0][2]);
     expect(url).toMatch(/^https:\/\/trusted\.example\.test\/reset-password\?token=[0-9a-f]{64}$/);
     expect(url).not.toContain('evil');
