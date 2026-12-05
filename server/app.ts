@@ -7,6 +7,7 @@ import { WebhookHandlers } from './webhookHandlers';
 import { isCrossSiteWriteBlocked } from './authGate';
 import { pool } from "./db";
 import { allowedOrigins } from './origins';
+import { securityHeaders } from './securityHeaders';
 import { isDbQueryError, pgError } from './dbErrors';
 
 // Builds the Express app with every middleware and route in production order,
@@ -20,8 +21,18 @@ export async function createApp(
   opts?: { requestLog?: boolean },
 ): Promise<{ app: Express; server: http.Server }> {
   const app = express();
+  app.disable('x-powered-by');
   // Q85: computed once; http://localhost only in development and tests.
   const origins = allowedOrigins(process.env.NODE_ENV);
+
+  // Q249: security headers on every response (API JSON, the client's HTML and
+  // assets, the 404s, the webhook, CORS preflights). The FIRST app.use, above
+  // the webhook route and the CORS layer, which answers OPTIONS itself.
+  const headers = Object.entries(securityHeaders(process.env.NODE_ENV));
+  app.use((_req, res, next) => {
+    for (const [name, value] of headers) res.setHeader(name, value);
+    next();
+  });
 
   app.post(
     '/api/stripe/webhook',
