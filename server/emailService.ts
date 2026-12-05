@@ -9,6 +9,12 @@ function maskEmail(email: string | null | undefined): string {
   return `${email[0]}***${email.slice(at)}`;
 }
 
+// Q254: the most a log line carries of an error: its name and message (the
+// Q212 shape). Never the whole object (it can hold the recipient address).
+function errorParts(e: unknown): { name?: unknown; message?: unknown } {
+  return { name: (e as any)?.name, message: (e as any)?.message };
+}
+
 function getResendClient() {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
@@ -50,16 +56,16 @@ export async function sendPasswordResetEmail(toEmail: string, resetToken: string
       `
     });
 
-    console.log('Email send result:', JSON.stringify(result));
-
+    // Q254: the id on success; only the error's name and message on failure.
     if (result.error) {
-      console.error('Resend API error:', result.error);
+      console.error('Resend API error', errorParts(result.error));
       return { success: false, error: result.error };
     }
+    console.log('Password reset email sent', { id: result.data?.id });
 
     return { success: true, data: result };
   } catch (error) {
-    console.error('Failed to send password reset email:', error);
+    console.error('Failed to send password reset email', errorParts(error));
     return { success: false, error };
   }
 }
@@ -199,16 +205,16 @@ export async function sendDriverInvitationEmail(
       `
     });
 
-    console.log('Driver invitation email send result:', JSON.stringify(result));
-
+    // Q254: the id on success; only the error's name and message on failure.
     if (result.error) {
-      console.error('Resend API error:', result.error);
+      console.error('Resend API error', errorParts(result.error));
       return { success: false, error: result.error };
     }
+    console.log('Driver invitation email sent', { id: result.data?.id });
 
     return { success: true, data: result };
   } catch (error) {
-    console.error('Failed to send driver invitation email:', error);
+    console.error('Failed to send driver invitation email', errorParts(error));
     return { success: false, error };
   }
 }
@@ -249,14 +255,15 @@ export async function sendEmployeeInvitationEmail(
       `
     });
 
+    // Q254: only the error's name and message on failure.
     if (result.error) {
-      console.error('Resend API error:', result.error);
+      console.error('Resend API error', errorParts(result.error));
       return { success: false, error: result.error };
     }
 
     return { success: true, data: result };
   } catch (error) {
-    console.error('Failed to send employee invitation email:', error);
+    console.error('Failed to send employee invitation email', errorParts(error));
     return { success: false, error };
   }
 }

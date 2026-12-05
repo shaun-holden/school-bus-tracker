@@ -696,7 +696,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(deactivatedDriver);
     } catch (error) {
-      console.error("Error deactivating driver:", error);
+      console.error("Error deactivating driver", pgError(error)?.code ?? (error as any)?.name);
       res.status(500).json({ message: "Failed to deactivate driver" });
     }
   });
@@ -727,7 +727,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(reactivatedDriver);
     } catch (error) {
-      console.error("Error reactivating driver:", error);
+      console.error("Error reactivating driver", pgError(error)?.code ?? (error as any)?.name);
       res.status(500).json({ message: "Failed to reactivate driver" });
     }
   });

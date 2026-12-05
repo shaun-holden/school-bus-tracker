@@ -13,9 +13,9 @@ import { isDbQueryError, pgError } from './dbErrors';
 // Builds the Express app with every middleware and route in production order,
 // without seeding, without the client (dev or static) handlers, and without
 // listening. server/index.ts adds those; the integration harness uses this
-// directly. Registration order here is load-bearing (raw-body webhook first,
-// then the CORS layer, the Origin guard, the health check, the JSON body
-// parser, the logger and the API routes) and is guarded by
+// directly. Registration order here is load-bearing (security headers first,
+// then the raw-body webhook, the CORS layer, the Origin guard, the health
+// check, the JSON body parser, the logger and the API routes) and is guarded by
 // tests/webhook-ordering.test.ts and tests/healthz.test.ts.
 export async function createApp(
   opts?: { requestLog?: boolean },
