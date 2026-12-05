@@ -49,7 +49,9 @@ describe('Q256 driver catches log the code only', () => {
 
   it('POST /api/drivers invitation-email catch: console.error("Error sending driver invitation email:", pgError(emailError)?.code …) → the driver is still created, logged value 23505, no address', async () => {
     // Company A is at its staff cap in the seed; the cap is not what this tests.
-    capSpy = vi.spyOn(storage, 'canCreateUser').mockResolvedValueOnce({ allowed: true } as never);
+    // Q260b: typed as the real return type, so a change to it breaks npm run check.
+    const allowed: Awaited<ReturnType<typeof storage.canCreateUser>> = { allowed: true };
+    capSpy = vi.spyOn(storage, 'canCreateUser').mockResolvedValueOnce(allowed);
     spy = vi.spyOn(storage, 'createDriverInvitation').mockRejectedValueOnce(boom());
     captureErrors();
     const res = await adminA.post('/api/drivers').send({ firstName: 'Q256-New', lastName: 'Driver', email: 'q256-new-driver@sbt.test' });

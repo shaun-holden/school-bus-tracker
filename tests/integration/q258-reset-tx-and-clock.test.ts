@@ -28,6 +28,7 @@ import { SEED_PASSWORD } from './seed';
 const h = useIntegrationHarness();
 const HOUR = 60 * 60 * 1000;
 const sha = (raw: string) => crypto.createHash('sha256').update(raw).digest('hex');
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const credsOf = async (id: string) =>
   (await h.db.select().from(passwordCredentials).where(eq(passwordCredentials.userId, id)))[0];
 
@@ -75,9 +76,11 @@ describe('Q258 the reset transaction and the app clock', () => {
     // Wrap ONLY the next db.transaction call: move that transaction's TimeZone
     // (SET LOCAL ends with the transaction), then run the real callback.
     const realTransaction = db.transaction.bind(db);
-    const seen: { zone?: string; dbClockSaysLive?: boolean } = {};
-    const spy = vi.spyOn(db, 'transaction').mockImplementationOnce(((cb: (tx: any) => Promise<unknown>) =>
+    const seen: { baseZone?: string; zone?: string; dbClockSaysLive?: boolean; pid?: number } = {};
+    const spy = vi.spyOn(db, 'transaction').mockImplementationOnce(((cb: (tx: Tx) => Promise<unknown>) =>
       realTransaction(async (tx) => {
+        seen.pid = ((await tx.execute(sql`SELECT pg_backend_pid() AS pid`)).rows[0] as { pid: number }).pid;
+        seen.baseZone = ((await tx.execute(sql`SHOW TimeZone`)).rows[0] as { TimeZone: string }).TimeZone;
         await tx.execute(sql`SET LOCAL TIME ZONE 'Etc/GMT+12'`);
         seen.zone = ((await tx.execute(sql`SHOW TimeZone`)).rows[0] as { TimeZone: string }).TimeZone;
         // Sensitivity check: in this zone the database clock thinks the token is live.
@@ -99,8 +102,28 @@ describe('Q258 the reset transaction and the app clock', () => {
     expect(await bcrypt.compare(SEED_PASSWORD, creds.passwordHash)).toBe(true);
     expect(creds.passwordResetToken).toBe(tokenHash);
 
-    // The zone change did not outlive that transaction.
-    const zoneNow = ((await h.db.execute(sql`SHOW TimeZone`)).rows[0] as { TimeZone: string }).TimeZone;
-    expect(zoneNow).not.toBe('Etc/GMT+12');
+    // Q260b: the zone change did not outlive that transaction, checked on the
+    // SAME backend connection (by pg_backend_pid), not whichever pooled
+    // connection comes next. After the commit that connection is idle in the
+    // pool; checking out every idle client (plain pool.connect(), no pool
+    // setting touched) reaches it, and its TimeZone must be back to the zone it
+    // had before SET LOCAL. This proves SET LOCAL ended with the transaction and
+    // left nothing behind for the next test that gets this connection.
+    expect(seen.pid).toBeTypeOf('number');
+    expect(seen.baseZone).toBeDefined();
+    expect(seen.baseZone).not.toBe('Etc/GMT+12');
+    const idle = h.pool.idleCount;
+    const clients = [];
+    try {
+      for (let i = 0; i < idle; i++) clients.push(await h.pool.connect());
+      let zoneOnSameBackend: string | undefined;
+      for (const c of clients) {
+        const pid = (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
+        if (pid === seen.pid) zoneOnSameBackend = (await c.query('SHOW TimeZone')).rows[0].TimeZone as string;
+      }
+      expect(zoneOnSameBackend, `backend ${seen.pid} not found among ${idle} idle pooled connections`).toBe(seen.baseZone);
+    } finally {
+      for (const c of clients) c.release();
+    }
   });
 });
