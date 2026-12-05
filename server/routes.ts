@@ -233,6 +233,22 @@ async function getParentChildren(parent: { id: string; companyId?: string | null
   return linked.filter((child) => parent.companyId == null || child.companyId === parent.companyId);
 }
 
+// Q257: the school of a parent with no companyId, from their linked children,
+// chosen by rule and never by row order (getLinkedStudentsByParentId has no
+// ORDER BY). The preferred company if a linked child is in it; else the only
+// company the children share; else null (none, or several with no
+// preference). Children with a null companyId are ignored. Exported only for
+// the unit tests in tests/integration/q257-parent-company-order.test.ts.
+export function inferParentCompanyId(
+  linkedStudents: ReadonlyArray<{ companyId: string | null }>,
+  preferredCompanyId?: string | null,
+): string | null {
+  const companies = new Set<string>();
+  for (const s of linkedStudents) if (s.companyId) companies.add(s.companyId);
+  if (preferredCompanyId && companies.has(preferredCompanyId)) return preferredCompanyId;
+  return companies.size === 1 ? [...companies][0] : null;
+}
+
 // Q187: an admin delete refused by a foreign key (attendance and similar
 // history rows). Matches the Q180 Delete permanently dialog text.
 const STUDENT_HAS_HISTORY = "Students with attendance records can't be deleted; mark them inactive instead.";
@@ -5208,11 +5224,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let effectiveCompanyId = user.companyId;
       if (user.role === 'parent') {
         // If parent has no companyId, try to infer from linked children
+        // Q257: no preference here; several schools → null → [] below.
         if (!effectiveCompanyId) {
-          const linkedStudents = await storage.getLinkedStudentsByParentId(userId);
-          if (linkedStudents.length > 0 && linkedStudents[0].companyId) {
-            effectiveCompanyId = linkedStudents[0].companyId;
-          }
+          effectiveCompanyId = inferParentCompanyId(await storage.getLinkedStudentsByParentId(userId));
         }
         if (!effectiveCompanyId) {
           return res.json([]);
@@ -5267,11 +5281,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Infer company from linked children for parents without direct companyId
       let effectiveCompanyId = user.companyId;
+      // Q257: no preference here; several schools → null → the user's own rows.
       if (user.role === 'parent' && !effectiveCompanyId) {
-        const linkedStudents = await storage.getLinkedStudentsByParentId(userId);
-        if (linkedStudents.length > 0 && linkedStudents[0].companyId) {
-          effectiveCompanyId = linkedStudents[0].companyId;
-        }
+        effectiveCompanyId = inferParentCompanyId(await storage.getLinkedStudentsByParentId(userId));
       }
 
       const conversations = await storage.getConversationsForUser(userId, effectiveCompanyId || undefined);
@@ -5301,15 +5313,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Infer company from linked children for parents without direct companyId
       let effectiveCompanyId = user.companyId;
-      if (user.role === 'parent' && !effectiveCompanyId) {
-        const linkedStudents = await storage.getLinkedStudentsByParentId(userId);
-        if (linkedStudents.length > 0 && linkedStudents[0].companyId) {
-          effectiveCompanyId = linkedStudents[0].companyId;
-        }
-      }
-
       const { recipientId } = req.params;
       const { studentId } = req.query;
+
+      // Q257: the recipient's school is preferred (a missing recipient → no
+      // preference), so the pick never depends on row order.
+      if (user.role === 'parent' && !effectiveCompanyId) {
+        const recipient = await storage.getUser(recipientId);
+        effectiveCompanyId = inferParentCompanyId(
+          await storage.getLinkedStudentsByParentId(userId),
+          recipient?.companyId,
+        );
+      }
 
       const messages = await storage.getConversation(userId, recipientId, studentId as string, effectiveCompanyId || undefined);
       
@@ -5364,19 +5379,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Infer company from linked children for parents without direct companyId
       let effectiveCompanyId = user.companyId;
       let senderLinkedStudents: Awaited<ReturnType<typeof storage.getLinkedStudentsByParentId>> | undefined;
-      if (user.role === 'parent' && !effectiveCompanyId) {
-        senderLinkedStudents = await storage.getLinkedStudentsByParentId(userId);
-        if (senderLinkedStudents.length > 0 && senderLinkedStudents[0].companyId) {
-          effectiveCompanyId = senderLinkedStudents[0].companyId;
-        }
-      }
 
       // Verify recipient is in the same company
       const recipient = await storage.getUser(recipientId);
       if (!recipient) {
         return res.status(404).json({ message: "Recipient not found" });
       }
-      
+
+      // Q257: the recipient's school is preferred, so the pick never depends
+      // on row order; no linked child there → the exactly-one rule.
+      if (user.role === 'parent' && !effectiveCompanyId) {
+        senderLinkedStudents = await storage.getLinkedStudentsByParentId(userId);
+        effectiveCompanyId = inferParentCompanyId(senderLinkedStudents, recipient.companyId);
+      }
+
       // Same response as a missing recipient: never leak that the user exists
       // in another tenant. A null effective company matches nothing.
       if (!effectiveCompanyId) {
@@ -5466,11 +5482,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Infer company from linked children for parents without direct companyId
       let effectiveCompanyId = user.companyId;
+      // Q257: no preference here; several schools → null → the user's own rows.
       if (user.role === 'parent' && !effectiveCompanyId) {
-        const linkedStudents = await storage.getLinkedStudentsByParentId(userId);
-        if (linkedStudents.length > 0 && linkedStudents[0].companyId) {
-          effectiveCompanyId = linkedStudents[0].companyId;
-        }
+        effectiveCompanyId = inferParentCompanyId(await storage.getLinkedStudentsByParentId(userId));
       }
 
       const count = await storage.getUnreadMessageCount(userId, effectiveCompanyId || undefined);
