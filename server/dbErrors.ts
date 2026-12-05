@@ -23,3 +23,12 @@ export function pgError(e: unknown): PgErrorLike | undefined {
   }
   return undefined;
 }
+
+/**
+ * Q260: what a log line may carry of an error: the Postgres code, else the
+ * error's name, else 'unknown'. Never the message (a drizzle error's message
+ * carries the SQL and its bound values) and never the whole object.
+ */
+export function errorCode(e: unknown): string {
+  return pgError(e)?.code ?? (e instanceof Error ? e.name : 'unknown');
+}
