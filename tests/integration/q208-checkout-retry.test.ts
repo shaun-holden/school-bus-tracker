@@ -15,7 +15,9 @@ import { useIntegrationHarness, type Agent } from './harness';
 const fake = vi.hoisted(() => {
   const customersCreate = vi.fn(async (..._args: any[]) => ({ id: 'cus_fake_q208' }));
   const sessionsCreate = vi.fn(async (..._args: any[]) => ({ id: 'cs_fake_q208', url: 'https://checkout.stripe.test/cs_fake_q208' }));
-  const subscriptionsRetrieve = vi.fn(async (..._args: any[]) => ({
+  // Q262: the return type names `status`, which the subscription.updated tests set.
+  type FakeSubscription = { status?: string; items: { data: Array<{ price: { product: { metadata: { planType: string } } } }> } };
+  const subscriptionsRetrieve = vi.fn(async (..._args: any[]): Promise<FakeSubscription> => ({
     items: { data: [{ price: { product: { metadata: { planType: 'professional' } } } }] },
   }));
   // Q212: checkout looks the price up; an active recurring starter price.

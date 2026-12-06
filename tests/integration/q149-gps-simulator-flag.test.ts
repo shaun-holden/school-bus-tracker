@@ -13,7 +13,7 @@ const MOVE = { latitude: '40.3', longitude: '-75.3', speed: '10' }; // the simul
 let adminA: Agent;
 let driverA: Agent;
 
-type SavedBus = { status: string | null; currentLatitude: string | null; currentLongitude: string | null; speed: string | null };
+type SavedBus = Pick<typeof buses.$inferSelect, 'status' | 'currentLatitude' | 'currentLongitude' | 'speed'>;
 let savedBusA: SavedBus | undefined;
 
 const busRow = async (id: string) => (await h.db.select().from(buses).where(eq(buses.id, id)))[0];

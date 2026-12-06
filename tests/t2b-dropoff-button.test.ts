@@ -19,7 +19,7 @@ describe("dropoffState", () => {
     ["present, droppedOffAt missing", { status: "present" }, "can_drop"],
     ["present + droppedOffAt", { status: "present", droppedOffAt: AT }, "dropped"],
   ] as const)("%s → %s", (_label, row, expected) => {
-    expect(dropoffState(row as never)).toBe(expected);
+    expect(dropoffState(row)).toBe(expected);
   });
 });
 

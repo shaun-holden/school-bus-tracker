@@ -194,15 +194,15 @@ describe('APNS_ENVIRONMENT picks the APNs host (allow-list)', () => {
 
   it("unset keeps today's NODE_ENV rule (production → live, otherwise sandbox)", async () => {
     const { resolveApnsHost } = await load({});
-    expect(resolveApnsHost({ NODE_ENV: 'production' } as any)).toBe('api.push.apple.com');
-    expect(resolveApnsHost({ NODE_ENV: 'development' } as any)).toBe('api.sandbox.push.apple.com');
-    expect(resolveApnsHost({ NODE_ENV: 'production', APNS_ENVIRONMENT: '' } as any)).toBe('api.push.apple.com');
+    expect(resolveApnsHost({ NODE_ENV: 'production' } satisfies NodeJS.ProcessEnv)).toBe('api.push.apple.com');
+    expect(resolveApnsHost({ NODE_ENV: 'development' } satisfies NodeJS.ProcessEnv)).toBe('api.sandbox.push.apple.com');
+    expect(resolveApnsHost({ NODE_ENV: 'production', APNS_ENVIRONMENT: '' } satisfies NodeJS.ProcessEnv)).toBe('api.push.apple.com');
   });
 
   it('any other value turns APNs off, logged once at startup, and nothing connects (red if resolveApnsHost accepts any value)', async () => {
     const { pushService, resolveApnsHost } = await load({ ...APNS_ENV, APNS_ENVIRONMENT: 'evil.example.com' });
-    expect(resolveApnsHost({ APNS_ENVIRONMENT: 'evil.example.com' } as any)).toBeNull();
-    expect(resolveApnsHost({ APNS_ENVIRONMENT: 'Production' } as any)).toBeNull();
+    expect(resolveApnsHost({ APNS_ENVIRONMENT: 'evil.example.com' } satisfies NodeJS.ProcessEnv)).toBeNull();
+    expect(resolveApnsHost({ APNS_ENVIRONMENT: 'Production' } satisfies NodeJS.ProcessEnv)).toBeNull();
     expect(await pushService.sendToDevice(row(IOS_TOKEN), { title: 't', body: 'b' })).toBe(false);
     expect(await pushService.sendToDevice(row(IOS_TOKEN_2), { title: 't', body: 'b' })).toBe(false);
     expect(m.connect).not.toHaveBeenCalled();
