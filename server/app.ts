@@ -8,7 +8,7 @@ import { isCrossSiteWriteBlocked } from './authGate';
 import { pool } from "./db";
 import { allowedOrigins } from './origins';
 import { securityHeaders } from './securityHeaders';
-import { isDbQueryError, pgError } from './dbErrors';
+import { errorCode, isDbQueryError, pgError } from './dbErrors';
 
 // Builds the Express app with every middleware and route in production order,
 // without seeding, without the client (dev or static) handlers, and without
@@ -167,9 +167,12 @@ export async function createApp(
     }
 
     const status = err.status || err.statusCode || 500;
-    const message = err.message || "Internal Server Error";
+    // Q261: a 5xx never echoes the error's message (it can carry internals);
+    // below 500 (a bad JSON body 400, a too-large body 413) it is the client's
+    // own problem and the message stays.
+    const message = status >= 500 ? "Internal Server Error" : (err.message || "Internal Server Error");
 
-    console.error('Unhandled error:', err);
+    console.error('Unhandled error:', errorCode(err));
     res.status(status).json({ message });
   });
 
