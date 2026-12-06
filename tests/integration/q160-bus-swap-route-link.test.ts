@@ -19,7 +19,7 @@ let extraId: string | undefined; // company-A bus this file creates
 let extra2Id: string | undefined; // a second company-A bus (the "bad data" duplicate)
 
 type SavedUser = { isOnDuty: boolean | null; dutyStartTime: Date | null; assignedRouteId: string | null };
-type SavedBus = { driverId: string | null; status: string | null; currentRouteId: string | null; fuelLevel: string | null; lastUpdated: Date | null };
+type SavedBus = Pick<typeof buses.$inferSelect, 'driverId' | 'status' | 'currentRouteId' | 'fuelLevel' | 'lastUpdated'>;
 let savedDriver: SavedUser | undefined;
 let savedBusA: SavedBus | undefined;
 let savedBusB: SavedBus | undefined;

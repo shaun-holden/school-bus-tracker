@@ -30,7 +30,7 @@ let adminA: Agent;
 let parentA: Agent;
 let parentB: Agent;
 let parentNull: Agent;
-const extra: Record<'p1' | 'p2' | 'p3' | 'p4', { id: string; agent: Agent }> = {} as never;
+const extra = {} as Record<'p1' | 'p2' | 'p3' | 'p4', { id: string; agent: Agent }>;
 let parentIds: string[] = [];
 
 const linksOf = (parentId: string) =>

@@ -121,7 +121,11 @@ describe('Q258 the reset transaction and the app clock', () => {
         const pid = (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid as number;
         if (pid === seen.pid) zoneOnSameBackend = (await c.query('SHOW TimeZone')).rows[0].TimeZone as string;
       }
-      expect(zoneOnSameBackend, `backend ${seen.pid} not found among ${idle} idle pooled connections`).toBe(seen.baseZone);
+      // Q262: say "not found" only when the backend really wasn't found.
+      const label = zoneOnSameBackend === undefined
+        ? `backend ${seen.pid} not found among ${idle} idle pooled connections`
+        : `TimeZone on backend ${seen.pid} after the transaction`;
+      expect(zoneOnSameBackend, label).toBe(seen.baseZone);
     } finally {
       for (const c of clients) c.release();
     }

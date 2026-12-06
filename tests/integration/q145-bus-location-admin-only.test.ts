@@ -17,7 +17,7 @@ let driverA: Agent;
 let master: Agent;
 let adminA: Agent;
 
-type SavedBus = { status: string | null; currentLatitude: string | null; currentLongitude: string | null; speed: string | null };
+type SavedBus = Pick<typeof buses.$inferSelect, 'status' | 'currentLatitude' | 'currentLongitude' | 'speed'>;
 let savedDriver: { isOnDuty: boolean | null; dutyStartTime: Date | null; assignedRouteId: string | null } | undefined;
 const savedBuses: Record<string, SavedBus> = {};
 

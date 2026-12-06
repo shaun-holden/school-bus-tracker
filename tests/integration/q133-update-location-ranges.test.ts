@@ -19,7 +19,7 @@ let driverA: Agent;
 let adminA: Agent;
 // What this file changes, captured before it changes anything (restored in afterAll).
 let savedDriver: { isOnDuty: boolean | null; dutyStartTime: Date | null; assignedRouteId: string | null };
-let savedBus: { status: string | null; currentLatitude: string | null; currentLongitude: string | null; speed: string | null };
+let savedBus: Pick<typeof buses.$inferSelect, 'status' | 'currentLatitude' | 'currentLongitude' | 'speed'>;
 
 // Copied from q121-125 (file-local there), plus speed in resetBus.
 const onDuty = () =>

@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { CreateEmailOptions, CreateEmailResponse } from 'resend';
 
 // Q35: the "new business signed up" email goes to SIGNUP_NOTIFY_EMAIL (set on
 // Railway by hand), never to an address hardcoded in server code.
-const sendMock = vi.fn(async () => ({ data: { id: 'email_1' }, error: null }));
+// Q262: typed like Resend's emails.send, so the mock-call tuples type-check.
+const sendMock = vi.fn(async (_email: CreateEmailOptions): Promise<CreateEmailResponse> => ({ data: { id: 'email_1' }, error: null }));
 
 vi.mock('resend', () => ({
   // A plain class (not vi.fn) so vi.restoreAllMocks() can't wipe it between tests.
@@ -80,7 +82,7 @@ describe('sendNewBusinessSignupNotification recipient (SIGNUP_NOTIFY_EMAIL)', ()
     await sendNewBusinessSignupNotification(
       '<a href="x">Approve</a>', 'c<b>@company.test', 'Ann <i>Lee</i>', 'pending_selection', '<script>1</script>',
     );
-    const html = (sendMock.mock.calls[0] as any)[0].html as string;
+    const html = String(sendMock.mock.calls[0][0].html);
     expect(html).toContain('&lt;a href=&quot;x&quot;&gt;Approve&lt;/a&gt;');
     expect(html).not.toContain('<a href="x">');
     expect(html).toContain('Ann &lt;i&gt;Lee&lt;/i&gt;');
@@ -94,7 +96,7 @@ describe('sendNewBusinessSignupNotification recipient (SIGNUP_NOTIFY_EMAIL)', ()
     await sendNewBusinessSignupNotification(
       'Evil Co\r\nBcc: x@evil.test', 'contact@company.test', 'Test Contact', 'pending_selection',
     );
-    const subject = (sendMock.mock.calls[0] as any)[0].subject as string;
+    const subject = sendMock.mock.calls[0][0].subject;
     expect(subject).not.toMatch(/[\r\n]/);
     expect(subject).toContain('Evil Co');
   });
@@ -113,7 +115,9 @@ describe('sendNewBusinessSignupNotification recipient (SIGNUP_NOTIFY_EMAIL)', ()
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubEnv('SIGNUP_NOTIFY_EMAIL', 'owner@example.test');
 
-    sendMock.mockResolvedValueOnce({ data: null, error: { name: 'validation_error', message: 'bad from', statusCode: 422, extra: 'q212-extra' } } as any);
+    // A Resend error carrying an extra field (not a fresh literal, so the extra field type-checks).
+    const errorWithExtra = { name: 'validation_error' as const, message: 'bad from', statusCode: 422, extra: 'q212-extra' };
+    sendMock.mockResolvedValueOnce({ data: null, error: errorWithExtra });
     const r1 = await sendNewBusinessSignupNotification('Test Co', 'contact@company.test', 'Test Contact', 'pending_selection');
     expect(r1.success).toBe(false);
     expect(errSpy).toHaveBeenCalledWith('Resend API error', { name: 'validation_error', message: 'bad from' });

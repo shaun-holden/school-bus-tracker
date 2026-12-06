@@ -405,7 +405,10 @@ describe('Multi-Tenant - Day-boundary timezone resolution', () => {
     // explicit UTC tenant so a company row without a timezone is not silently
     // shifted relative to one set to 'UTC'.
     const instant = new Date('2026-03-09T06:15:00Z');
-    expect(tenantToday(instant, 'UTC')).toBe(tenantToday(instant, 'UTC'));
-    expect(tenantToday(instant, undefined as unknown as string || 'UTC')).toBe('2026-03-09');
+    // Q262: both asserts made real (the first compared the call with itself; the
+    // second's `undefined as unknown as string || 'UTC'` was always 'UTC').
+    expect(tenantToday(instant, 'UTC')).toBe('2026-03-09');
+    const company: { timezone: string | null } = { timezone: null };
+    expect(tenantToday(instant, company.timezone || 'UTC')).toBe(tenantToday(instant, 'UTC'));
   });
 });

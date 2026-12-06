@@ -36,7 +36,7 @@ describe('Q190 apiRequest time limit', () => {
 
     await vi.advanceTimersByTimeAsync(1);
     expect(t.s.state).toBe('rejected');
-    const err = (t.s as any).error;
+    const err = t.s.state === 'rejected' ? t.s.error : undefined;
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toBe('Timed out. Check your connection, then refresh.');
     expect(err.message).toBe(API_TIMEOUT_MESSAGE);
@@ -51,7 +51,7 @@ describe('Q190 apiRequest time limit', () => {
   });
 
   it('a fast response resolves and leaves no timer behind (red if clearTimeout is dropped)', async () => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: 1 }), { status: 200 }));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: 1 }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const unhandled = vi.fn();
     process.on('unhandledRejection', unhandled);
@@ -60,7 +60,7 @@ describe('Q190 apiRequest time limit', () => {
       expect(vi.getTimerCount()).toBe(0);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(unhandled).not.toHaveBeenCalled();
-      const init = (fetchMock.mock.calls[0] as any)[1] as RequestInit;
+      const init = fetchMock.mock.calls[0][1]!;
       expect(init.signal!.aborted).toBe(false);
     } finally {
       process.off('unhandledRejection', unhandled);
@@ -80,6 +80,6 @@ describe('Q190 apiRequest time limit', () => {
     expect(t.s.state).toBe('pending');
     await vi.advanceTimersByTimeAsync(1);
     expect(t.s.state).toBe('rejected');
-    expect((t.s as any).error.message).toBe(API_TIMEOUT_MESSAGE);
+    expect(t.s.state === 'rejected' && t.s.error instanceof Error ? t.s.error.message : undefined).toBe(API_TIMEOUT_MESSAGE);
   });
 });

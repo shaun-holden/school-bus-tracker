@@ -17,7 +17,7 @@ vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => isNativ
 
 const getWebPushToken = vi.fn(async (): Promise<string | null> => "web-token-1");
 const askWebPushPermission = vi.fn(async (): Promise<string | null> => null);
-const onForegroundMessage = vi.fn(() => () => {});
+const onForegroundMessage = vi.fn((_cb: unknown) => () => {});
 vi.mock("@/lib/firebase", () => ({
   getWebPushToken: () => getWebPushToken(),
   askWebPushPermission: () => askWebPushPermission(),
@@ -133,7 +133,7 @@ describe("use-web-push (web and native push never both run; prompt only from a t
     [null],
   ])("web + %o: nothing (no card, no token, no POST, no listener)", async (user) => {
     stubNotification("granted");
-    useWebPush(user as never);
+    useWebPush(user);
     await flush();
     expect(getWebPushToken).not.toHaveBeenCalled();
     expect(apiRequest).not.toHaveBeenCalled();

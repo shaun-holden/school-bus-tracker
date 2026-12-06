@@ -7,8 +7,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const m = vi.hoisted(() => ({
-  filterPushRecipients: vi.fn(async (ids: string[]) => ids),
-  sendToUsers: vi.fn(async () => undefined),
+  // Q262: typed like the real methods, so the mock-call tuples type-check.
+  filterPushRecipients: vi.fn(async (ids: string[], _companyId: string | null | undefined) => ids),
+  sendToUsers: vi.fn(async (_userIds: string[], _payload: PushPayload) => undefined),
 }));
 vi.mock('../server/storage', () => ({ storage: { filterPushRecipients: m.filterPushRecipients } }));
 vi.mock('../server/pushService', () => ({ pushService: { sendToUsers: m.sendToUsers } }));
@@ -26,6 +27,7 @@ import {
   pushToRecipients,
 } from '../server/pushEvents';
 import { PUSH_TYPES } from '../client/src/lib/pushRoutes';
+import type { PushPayload } from '../server/pushService';
 
 beforeEach(() => {
   m.filterPushRecipients.mockReset().mockImplementation(async (ids: string[]) => ids);
@@ -136,9 +138,9 @@ describe('pushToRecipients', () => {
     ]);
     expect(m.filterPushRecipients).toHaveBeenCalledTimes(1);
     expect(m.filterPushRecipients.mock.calls[0][1]).toBe('co-a');
-    expect([...(m.filterPushRecipients.mock.calls[0][0] as string[])].sort()).toEqual(['p1', 'p2', 'p3']);
+    expect([...m.filterPushRecipients.mock.calls[0][0]].sort()).toEqual(['p1', 'p2', 'p3']);
     expect(m.sendToUsers).toHaveBeenCalledTimes(2);
-    const sent = m.sendToUsers.mock.calls.map((c) => [(c[0] as string[]).join(','), (c[1] as { body: string }).body]);
+    const sent = m.sendToUsers.mock.calls.map((c) => [c[0].join(','), c[1].body]);
     expect(sent).toEqual(expect.arrayContaining([['p1', 'Ava is on the bus.'], ['p3', 'Zed is on the bus.']]));
   });
 

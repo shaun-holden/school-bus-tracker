@@ -28,7 +28,7 @@ let driverA: Agent;
 let parentA: Agent;
 
 type SavedUser = { isOnDuty: boolean | null; dutyStartTime: Date | null; assignedRouteId: string | null };
-type SavedBus = { driverId: string | null; status: string | null; currentRouteId: string | null };
+type SavedBus = Pick<typeof buses.$inferSelect, 'driverId' | 'status' | 'currentRouteId'>;
 let savedDriverA: SavedUser | undefined;
 let savedDriverA2: SavedUser | undefined;
 let savedBusA: SavedBus | undefined;

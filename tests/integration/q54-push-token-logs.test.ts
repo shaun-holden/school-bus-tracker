@@ -19,7 +19,7 @@ let adminA: Agent;
 const dbError = (params: unknown[]) =>
   new DrizzleQueryError('update "device_tokens" set "is_active" = $1 where "token" = $2', params, Object.assign(new Error('boom'), { code: 'XX000' }));
 
-function loggedText(spy: ReturnType<typeof vi.spyOn>): string {
+function loggedText(spy: { mock: { calls: unknown[][] } }): string {
   return spy.mock.calls.map((args) => args.map((a) => inspect(a, { depth: 10 })).join(' ')).join('\n');
 }
 

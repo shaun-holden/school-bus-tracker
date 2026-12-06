@@ -25,7 +25,7 @@ type SavedDriver = {
   lastCheckInFuelLevel: string | null; lastCheckInInteriorClean: boolean | null;
   lastCheckInExteriorClean: boolean | null; lastCheckInTime: Date | null;
 };
-type SavedBus = { driverId: string | null; status: string | null; currentRouteId: string | null; fuelLevel: string | null };
+type SavedBus = Pick<typeof buses.$inferSelect, 'driverId' | 'status' | 'currentRouteId' | 'fuelLevel'>;
 let savedDriver: SavedDriver | undefined;
 let savedBus: SavedBus | undefined;
 let savedShiftIds: string[] = [];
