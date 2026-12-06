@@ -1876,9 +1876,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(500).json({ message: "Failed to save route" });
         }
         console.error('Route validation error:', errorCode(validationError));
-        return res.status(400).json({ 
-          message: "Invalid route data", 
-          details: validationError instanceof Error ? validationError.message : validationError 
+        // Q261: a ZodError's issues as { path, message } only (never a received
+        // value); anything else gets no details.
+        return res.status(400).json({
+          message: "Invalid route data",
+          ...(validationError instanceof z.ZodError
+            ? { details: validationError.issues.map(i => ({ path: i.path, message: i.message })) }
+            : {}),
         });
       }
       
@@ -1991,9 +1995,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(500).json({ message: "Failed to save route" });
         }
         console.error('Route validation error:', errorCode(validationError));
-        return res.status(400).json({ 
-          message: "Invalid route data", 
-          details: validationError instanceof Error ? validationError.message : validationError 
+        // Q261: a ZodError's issues as { path, message } only (never a received
+        // value); anything else gets no details.
+        return res.status(400).json({
+          message: "Invalid route data",
+          ...(validationError instanceof z.ZodError
+            ? { details: validationError.issues.map(i => ({ path: i.path, message: i.message })) }
+            : {}),
         });
       }
       
@@ -2301,7 +2309,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       console.log('=== BUS CREATION REQUEST ===');
-      console.log('Request body:', JSON.stringify(req.body, null, 2));
       console.log('User:', userId, 'Role:', user.role);
       
       // Validate required fields
@@ -2317,9 +2324,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         validatedData = insertBusSchema.omit({ currentRouteId: true }).parse(req.body);
         // Force tenant scope from session; never trust client-supplied companyId.
         validatedData.companyId = user.companyId ?? null;
-        console.log('Validated data:', JSON.stringify(validatedData, null, 2));
       } catch (zodError: any) {
-        console.error('Validation error:', zodError.errors);
+        console.error('Validation error:', (zodError?.errors ?? []).map((i: { path: (string | number)[]; code: string }) => `${i.path.join('.')}:${i.code}`));
         return res.status(400).json({ 
           message: "Invalid bus data", 
           errors: zodError.errors,
@@ -2348,10 +2354,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Create the bus with comprehensive error handling
       let createdBus;
       try {
-        console.log('Calling storage.createBus with:', JSON.stringify(validatedData, null, 2));
+        console.log('Calling storage.createBus with:');
         createdBus = await storage.createBus(validatedData);
         console.log('=== BUS CREATION SUCCESS ===');
-        console.log('Created bus:', JSON.stringify(createdBus, null, 2));
+        console.log('Created bus:', createdBus.id);
         
         // Immediately verify the bus exists in database
         const verifyBus = await storage.getBusByNumber(validatedData.busNumber);
@@ -2363,8 +2369,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         
       } catch (createError: any) {
         console.error('=== BUS CREATION FAILED ===');
-        console.error('Creation error:', createError.message);
-        console.error('Error stack:', createError.stack);
+        console.error('Creation error:', errorCode(createError));
         
         if (createError.message.includes('already exists')) {
           return res.status(409).json({ 
@@ -2388,7 +2393,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         console.log('Bus verified in database. Total buses:', allBuses.length);
       } catch (verifyError: any) {
-        console.error('Bus verification failed:', verifyError.message);
+        console.error('Bus verification failed:', errorCode(verifyError));
       }
       
       res.status(201).json(createdBus);
@@ -2396,8 +2401,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("=== CRITICAL ERROR IN BUS CREATION ===");
       console.error("Error:", errorCode(error));
-      console.error("Error stack:", error.stack);
-      console.error("Request body:", req.body);
       
       res.status(500).json({ message: "Failed to create bus" });
     }
@@ -3105,7 +3108,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const existingJourney = await storage.getTodayBusJourney(busId, tz);
           if (!existingJourney) {
             await storage.createBusJourney(busId, driverId, routeId, checkInRoute.companyId, company?.homebaseAddress || undefined);
-            console.log(`Started journey for bus ${busId} on route ${routeId} from homebase: ${company?.homebaseAddress || 'not set'}`);
+            console.log(`Started journey for bus ${busId} on route ${routeId}, ${company?.homebaseAddress ? 'homebase set' : 'homebase not set'}`);
           }
         }
       } catch (journeyError) {

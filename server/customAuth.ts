@@ -13,7 +13,7 @@ import { db } from "./db";
 import { User, users, companies } from "@shared/schema";
 import { sessionDecision, isCompanyGateAllowed } from "./authGate";
 import { sendPasswordResetEmail } from "./emailService";
-import { pgError } from "./dbErrors";
+import { errorCode, pgError } from "./dbErrors";
 import { appBaseUrl } from "./appUrl";
 
 // Rate limiters for auth endpoints
@@ -306,7 +306,7 @@ export async function setupCustomAuth(app: Express) {
         companyIsActive: null,
       }, (err) => {
         if (err) {
-          console.error("Login after register error:", err);
+          console.error("Login after register error:", errorCode(err));
           return res.status(500).json({ message: "Registration successful but login failed" });
         }
         res.status(201).json({

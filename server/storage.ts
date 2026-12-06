@@ -100,7 +100,7 @@ import {
   type InsertRouteStopCompletion,
 } from "@shared/schema";
 import { db } from "./db";
-import { isDbQueryError, pgError } from "./dbErrors";
+import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 
 /** `db` or a transaction handle from `db.transaction` (Q237). */
 export type DbExecutor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -1124,7 +1124,6 @@ export class DatabaseStorage implements IStorage {
   async createBus(bus: InsertBus): Promise<Bus> {
     try {
       console.log('=== STORAGE CREATE BUS ===');
-      console.log('Input data:', JSON.stringify(bus, null, 2));
       
       // First validate the bus data
       if (!bus.busNumber) {
@@ -1134,22 +1133,19 @@ export class DatabaseStorage implements IStorage {
       // Check for duplicate bus number before insertion
       const existing = await this.getBusByNumber(bus.busNumber);
       if (existing) {
-        console.error('Duplicate bus number found:', existing);
+        console.error('Duplicate bus number found:', existing.id);
         throw new Error(`Bus number ${bus.busNumber} already exists`);
       }
       
       // Perform the database insertion with transaction
       console.log('Attempting database insertion...');
       console.log('Database connection status: Connected');
-      console.log('Values to insert:', JSON.stringify(bus, null, 2));
       
       try {
         const insertResult = await db.insert(buses).values(bus).returning();
-        console.log('Raw insert result:', insertResult);
         console.log('Insert result length:', insertResult.length);
         
         const [newBus] = insertResult;
-        console.log('Database insert result:', JSON.stringify(newBus, null, 2));
         
         if (!newBus) {
           console.error('CRITICAL: Insert returned empty result array');
@@ -1169,7 +1165,7 @@ export class DatabaseStorage implements IStorage {
           console.error('DATABASE INSERTION ERROR:', { code: pg?.code, constraint: pg?.constraint });
           throw dbError;
         }
-        console.error('DATABASE INSERTION ERROR:', dbError);
+        console.error('DATABASE INSERTION ERROR:', errorCode(dbError));
         console.error('Error code:', dbError.code);
         console.error('Error detail:', dbError.detail);
         console.error('Error constraint:', dbError.constraint);
@@ -1184,13 +1180,9 @@ export class DatabaseStorage implements IStorage {
         throw new Error(`Failed to create bus: ${pg?.message ?? 'database error'}`);
       }
       console.error('=== STORAGE CREATE BUS ERROR ===');
-      console.error('Error:', error);
-      console.error('Error details:', {
-        message: error.message,
-        code: error.code,
-        detail: error.detail,
-        stack: error.stack
-      });
+      console.error('Error:', errorCode(error));
+      // Q261: never the message, detail or stack (they can carry values).
+      console.error('Error details:', { code: errorCode(error) });
       throw new Error(`Failed to create bus: ${error.message}`);
     }
   }
@@ -1280,7 +1272,7 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return !!updatedBus;
     } catch (error) {
-      console.error("Error assigning driver to bus:", error);
+      console.error("Error assigning driver to bus:", errorCode(error));
       return false;
     }
   }
@@ -1294,7 +1286,7 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return !!updatedRoute;
     } catch (error) {
-      console.error("Error assigning driver to route:", error);
+      console.error("Error assigning driver to route:", errorCode(error));
       return false;
     }
   }
@@ -1309,7 +1301,7 @@ export class DatabaseStorage implements IStorage {
         .where(eq(buses.driverId, driverId));
       return result.rowCount !== null && result.rowCount >= 0;
     } catch (error) {
-      console.error("Error unassigning driver from bus:", error);
+      console.error("Error unassigning driver from bus:", errorCode(error));
       return false;
     }
   }
@@ -1336,7 +1328,7 @@ export class DatabaseStorage implements IStorage {
         .returning();
       return !!updatedRoute;
     } catch (error) {
-      console.error("Error unassigning driver from route:", error);
+      console.error("Error unassigning driver from route:", errorCode(error));
       return false;
     }
   }
