@@ -9,6 +9,7 @@
 // helpers. The App.tsx effect itself (a component, no DOM here) is covered by
 // source pins anchored to the effect.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { authMutationOpts, type AuthVars } from './helpers/auth-mutations';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -72,7 +73,7 @@ function useMemoryStorage() {
 type Which = '/api/auth/login' | '/api/auth/register' | '/api/auth/logout' | '/api/auth/delete-account';
 
 // Run the real mutation options for `which` from useAuth() in a real QueryClient.
-async function runMutation(which: Which, result: 'ok' | 'fail', variables: unknown) {
+async function runMutation<W extends Which>(which: W, result: 'ok' | 'fail', variables: AuthVars[W]) {
   const { QueryClient, MutationObserver } =
     await vi.importActual<typeof import('@tanstack/react-query')>('@tanstack/react-query');
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
@@ -85,8 +86,8 @@ async function runMutation(which: Which, result: 'ok' | 'fail', variables: unkno
   expect(opts, `the ${which} mutation options`).toBeDefined();
   if (result === 'ok') apiRequestMock.mockResolvedValueOnce({ id: 'u-new', ok: true }); // Q235: register answers with the new id
   else apiRequestMock.mockRejectedValueOnce(new Error('401: {"message":"nope"}'));
-  const observer = new MutationObserver(client, opts as never);
-  await observer.mutate(variables as never).catch(() => {});
+  const observer = new MutationObserver(client, authMutationOpts(opts, which));
+  await observer.mutate(variables).catch(() => {});
   return { invalidate };
 }
 

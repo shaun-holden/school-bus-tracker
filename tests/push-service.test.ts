@@ -5,14 +5,17 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'events';
 import crypto from 'crypto';
 import { inspect } from 'util';
+import type { Mock } from 'vitest';
+import type { DeviceToken, User } from '@shared/schema';
 
 // ---- mocks -----------------------------------------------------------------
 type Reply = { status: number; body?: string } | 'hang';
+type FakeSession = EventEmitter & { closed: boolean; destroyed: boolean; close: Mock; destroy: Mock };
 
 const m = vi.hoisted(() => ({
   connect: vi.fn(),
   reply: (() => ({ status: 200 })) as (path: string) => unknown,
-  sessions: [] as any[],
+  sessions: [] as FakeSession[],
   requests: [] as Array<{ host: string; headers: Record<string, unknown>; body: string; stream: any }>,
   open: 0,
   maxOpen: 0,
@@ -20,9 +23,9 @@ const m = vi.hoisted(() => ({
   initializeApp: vi.fn(),
   cert: vi.fn((x: unknown) => x),
   deactivateDeviceTokenById: vi.fn(async () => undefined),
-  getDeviceTokensForUser: vi.fn(async () => [] as any[]),
-  getDeviceTokensForUsers: vi.fn(async () => [] as any[]),
-  getUsersByCompanyId: vi.fn(async () => [] as any[]),
+  getDeviceTokensForUser: vi.fn(async (_userId: string): Promise<DeviceToken[]> => []),
+  getDeviceTokensForUsers: vi.fn(async (_userIds: string[]): Promise<DeviceToken[]> => []),
+  getUsersByCompanyId: vi.fn(async (_companyId: string): Promise<User[]> => []),
 }));
 
 vi.mock('http2', async () => {
@@ -102,8 +105,8 @@ const IOS_TOKEN_2 = 'cafebabe'.repeat(8);
 const FCM_TOKEN = 'fcmTOKENabcdefghijklmnopqrstuvwxyz0123456789:APA91bQ';
 
 let seq = 0;
-const row = (token: string, platform: 'ios' | 'android' | 'web' = 'ios', userId = 'user-1') =>
-  ({ id: `dt-${++seq}`, userId, token, platform, isActive: true, createdAt: new Date(), updatedAt: new Date() }) as any;
+const row = (token: string, platform: 'ios' | 'android' | 'web' = 'ios', userId = 'user-1'): DeviceToken =>
+  ({ id: `dt-${++seq}`, userId, token, platform, isActive: true, createdAt: new Date(), updatedAt: new Date() });
 
 const APNS_ENV = {
   APNS_KEY_ID: 'KEYID12345',

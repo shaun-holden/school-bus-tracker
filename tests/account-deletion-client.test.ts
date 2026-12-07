@@ -2,6 +2,7 @@
 // client/src/lib/accountDeletion.ts, plus source-text checks on App.tsx routes
 // and the delete mutation in use-auth.ts, plus (Q61b) the delete mutation run in a real QueryClient.
 import { describe, it, expect, vi } from 'vitest';
+import { authMutationOpts } from './helpers/auth-mutations';
 
 // Q61b: capture the options useAuth() hands to useMutation, so the behaviour
 // test can run the real delete mutation options in a real QueryClient.
@@ -188,8 +189,8 @@ describe('Q61 follow-ups', () => {
     expect(deleteOpts, 'the delete mutation options').toBeDefined();
 
     apiRequestMock.mockRejectedValueOnce(new Error('400: {"message":"Wrong password","code":"BAD_PASSWORD"}'));
-    const observer = new MutationObserver(client, deleteOpts as never);
-    await observer.mutate('secret-pw-x' as never).catch(() => {});
+    const observer = new MutationObserver(client, authMutationOpts(deleteOpts, '/api/auth/delete-account'));
+    await observer.mutate('secret-pw-x').catch(() => {});
     const holdsPassword = () =>
       client.getMutationCache().getAll().some((m) => JSON.stringify(m.state.variables ?? null).includes('secret-pw-x'));
     expect(holdsPassword(), 'the failed mutation is cached until reset').toBe(true);

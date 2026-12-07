@@ -7,6 +7,7 @@
 // a real QueryClient (the Q61b / Q210 / Q226 / Q231 pattern) and the real
 // pendingRole helpers; source pins cover the App.tsx call site (no DOM here).
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { authMutationOpts } from './helpers/auth-mutations';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -81,8 +82,8 @@ async function runWithSeededCache(which: Which, answer: 'ok' | 'fail', body: unk
   expect(opts, `the ${which} mutation options`).toBeDefined();
   if (answer === 'ok') apiRequestMock.mockResolvedValueOnce(body);
   else apiRequestMock.mockRejectedValueOnce(new Error('401: {"message":"Invalid email or password"}'));
-  const observer = new MutationObserver(client, opts as never);
-  await observer.mutate({ email: 'someone@example.test', password: 'pw-123456' } as never).catch(() => {});
+  const observer = new MutationObserver(client, authMutationOpts(opts, which));
+  await observer.mutate({ email: 'someone@example.test', password: 'pw-123456' }).catch(() => {});
   return { client, invalidate, remove };
 }
 

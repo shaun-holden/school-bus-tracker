@@ -26,11 +26,17 @@ const CODE_FORMAT = /^TNT-[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{8}$/;
 // key that was never used is harmless.
 const IP_KEYS = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].map((ip) => ipKeyGenerator(ip));
 
+// generateUniqueCode is private on DatabaseStorage; this narrow view lets the
+// tests spy on it without making it public (Q264).
+const codeGen = storage as unknown as { generateUniqueCode: (prefix?: string) => string };
+
 let adminA: Agent;
 let parentA: Agent;
 let parentB: Agent;
 let parentNull: Agent;
-const extra = {} as Record<'p1' | 'p2' | 'p3' | 'p4', { id: string; agent: Agent }>;
+type ExtraParent = { id: string; agent: Agent };
+// Set in beforeAll once all four extra parents are logged in.
+let extra: Record<'p1' | 'p2' | 'p3' | 'p4', ExtraParent>;
 let parentIds: string[] = [];
 
 const linksOf = (parentId: string) =>
@@ -79,12 +85,12 @@ beforeAll(async () => {
   parentA = await h.loginAs('parentA');
   parentB = await h.loginAs('parentB');
   parentNull = await h.loginAs('parentNull');
-  const keys = ['p1', 'p2', 'p3', 'p4'] as const;
-  for (let i = 0; i < 4; i++) {
+  const logIn = async (i: number): Promise<ExtraParent> => {
     const agent = h.anon();
     expect((await h.loginAttempt(`q233-parent-${i + 1}@sbt.test`, SEED_PASSWORD, agent)).status).toBe(200);
-    extra[keys[i]] = { id: ids[i], agent };
-  }
+    return { id: ids[i], agent };
+  };
+  extra = { p1: await logIn(0), p2: await logIn(1), p3: await logIn(2), p4: await logIn(3) };
   parentIds = [h.ids.parentA, h.ids.parentB, h.ids.parentNull, ...ids];
 });
 
@@ -245,8 +251,8 @@ describe('Q233 code clash retry (spy on storage.generateUniqueCode; the 23505 co
   it('first generated code already exists → the insert is retried with a fresh code → 200 (red if generateLinkCode stops retrying on 23505)', async () => {
     const kid = await newStudent();
     await insertCode('TNT-CLASH222', kid);
-    const real = (storage as any).generateUniqueCode.bind(storage);
-    const spy = vi.spyOn(storage as any, 'generateUniqueCode')
+    const real = codeGen.generateUniqueCode.bind(storage);
+    const spy = vi.spyOn(codeGen, 'generateUniqueCode')
       .mockImplementationOnce(() => 'TNT-CLASH222')
       .mockImplementation(() => real());
     const res = await adminA.post('/api/link-codes').send({ studentId: kid, maxUses: 2, expiresInDays: 7 });
@@ -259,7 +265,7 @@ describe('Q233 code clash retry (spy on storage.generateUniqueCode; the 23505 co
   it('every try clashes → 4 tries (1 + 3 retries), then the existing 500 and no new row', async () => {
     const kid = await newStudent();
     await insertCode('TNT-CLASH333', kid);
-    const spy = vi.spyOn(storage as any, 'generateUniqueCode').mockImplementation(() => 'TNT-CLASH333');
+    const spy = vi.spyOn(codeGen, 'generateUniqueCode').mockImplementation(() => 'TNT-CLASH333');
     const res = await adminA.post('/api/link-codes').send({ studentId: kid, maxUses: 2, expiresInDays: 7 });
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ message: 'Failed to generate link code' });

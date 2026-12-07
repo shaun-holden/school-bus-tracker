@@ -10,7 +10,8 @@ Run from the repo root.
 - `npm run build` — production build: `vite build` emits the client to `dist/public`, then `esbuild` bundles the server to `dist/index.js`.
 - `npm start` — run the built server. Requires a prior `npm run build`.
 - `npm run check` — TypeScript check (`tsc --noEmit`). There is no separate lint step; type-check is the gate.
-- `npm test` — run the full vitest suite. CI (`.github/workflows/ci.yml`, workflow `CI`, job `ci`) runs on every push and pull request to `main`, `staging` and `production`: `npm ci`, `npm run check`, `npm run build`, then `npm test` against a `postgres:17` service (`TEST_DATABASE_URL` → `sbt_ci_test`). A newer push to the same ref cancels the running job. Locally `npm test` needs Postgres 17 on port 5433 and `TEST_DATABASE_URL` (a local `*_test` DB) in `.env`; `npm run test:unit` runs without a DB.
+- `npm run check:tests` — type-checks the test files with `tsconfig.tests.json`.
+- `npm test` — run the full vitest suite. CI (`.github/workflows/ci.yml`, workflow `CI`, job `ci`) runs on every push and pull request to `main`, `staging` and `production`: `npm ci`, `npm run check`, `npm run check:tests`, `npm run build`, then `npm test` against a `postgres:17` service (`TEST_DATABASE_URL` → `sbt_ci_test`). A newer push to the same ref cancels the running job. Locally `npm test` needs Postgres 17 on port 5433 and `TEST_DATABASE_URL` (a local `*_test` DB) in `.env`; `npm run test:unit` runs without a DB.
 - `npm run test:watch`, `npm run test:coverage` — same runner, different modes.
 - `npm run db:push` — apply `shared/schema.ts` to Postgres via Drizzle Kit (requires `DATABASE_URL`).
 
