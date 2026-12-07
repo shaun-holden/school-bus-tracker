@@ -15,10 +15,14 @@ let errSpy: MockInstance | undefined;
 let logged: string[] = [];
 
 type Layer = { handle: RequestHandler | ErrorRequestHandler };
+type RouterLike = { stack?: Layer[] } | undefined;
 
 // The app's own error handler: the last 4-argument layer createApp registered.
+// Express 4 keeps the router at app._router, Express 5 at app.router (Q263).
 function appErrorHandler(): ErrorRequestHandler {
-  const stack = (h.app as unknown as { _router: { stack: Layer[] } })._router.stack;
+  const app = h.app as unknown as { _router?: RouterLike; router?: RouterLike };
+  const stack = app._router?.stack ?? app.router?.stack;
+  if (!stack) throw new Error('no router stack on the app (neither app._router nor app.router)');
   const handlers = stack.filter((l) => l.handle.length === 4);
   const last = handlers[handlers.length - 1];
   if (!last) throw new Error('no error handler on the app');

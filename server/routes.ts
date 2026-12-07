@@ -24,6 +24,7 @@ import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailS
 import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload } from "./pushEvents";
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
+import { safeIssues } from "./zodIssues";
 import { gpsSimulatorEnabled } from "./gpsSimulator";
 
 // Re-fetch the CALLER (never another user). Keeps the fresh DB row (current
@@ -1876,12 +1877,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(500).json({ message: "Failed to save route" });
         }
         console.error('Route validation error:', errorCode(validationError));
-        // Q261: a ZodError's issues as { path, message } only (never a received
-        // value); anything else gets no details.
+        // Q261/Q263: a ZodError's issues as { path, fixed message } only (never
+        // Zod's own message or a received value); anything else gets no details.
         return res.status(400).json({
           message: "Invalid route data",
           ...(validationError instanceof z.ZodError
-            ? { details: validationError.issues.map(i => ({ path: i.path, message: i.message })) }
+            ? { details: safeIssues(validationError.issues) }
             : {}),
         });
       }
@@ -1995,12 +1996,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(500).json({ message: "Failed to save route" });
         }
         console.error('Route validation error:', errorCode(validationError));
-        // Q261: a ZodError's issues as { path, message } only (never a received
-        // value); anything else gets no details.
+        // Q261/Q263: a ZodError's issues as { path, fixed message } only (never
+        // Zod's own message or a received value); anything else gets no details.
         return res.status(400).json({
           message: "Invalid route data",
           ...(validationError instanceof z.ZodError
-            ? { details: validationError.issues.map(i => ({ path: i.path, message: i.message })) }
+            ? { details: safeIssues(validationError.issues) }
             : {}),
         });
       }
@@ -2326,10 +2327,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         validatedData.companyId = user.companyId ?? null;
       } catch (zodError: any) {
         console.error('Validation error:', (zodError?.errors ?? []).map((i: { path: (string | number)[]; code: string }) => `${i.path.join('.')}:${i.code}`));
-        return res.status(400).json({ 
-          message: "Invalid bus data", 
-          errors: zodError.errors,
-          receivedData: req.body 
+        // Q263: never the request body or Zod's own messages (the admin toast
+        // shows the whole reply): the path and a fixed text per issue only.
+        return res.status(400).json({
+          message: "Invalid bus data",
+          details: zodError instanceof z.ZodError ? safeIssues(zodError.issues) : [],
         });
       }
 
@@ -2354,7 +2356,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Create the bus with comprehensive error handling
       let createdBus;
       try {
-        console.log('Calling storage.createBus with:');
+        console.log('Calling storage.createBus');
         createdBus = await storage.createBus(validatedData);
         console.log('=== BUS CREATION SUCCESS ===');
         console.log('Created bus:', createdBus.id);

@@ -1,5 +1,6 @@
-// Q260 / Q261: server log lines never carry a whole error, an error's
-// .message or .stack, a request body or a JSON dump (a database row, a body).
+// Q260 / Q261 / Q263: server log lines never carry a whole error (bare, as a
+// property value, spread, in a template, String() or .toString()), an error's
+// .message, .stack or .detail, a request body or a JSON dump (a row, a body).
 // Reads the server files as text (like tests/webhook-ordering.test.ts reads
 // server/app.ts), finds every console.<level>( call, multi-line ones included,
 // by matching its parens (strings and template literals skipped), and checks
@@ -71,9 +72,18 @@ function consoleCalls(text: string): Call[] {
 const NAME = String.raw`(?:error|err|e|ex|cause|[A-Za-z_$][\w$]*(?:Error|Err))`;
 const BARE = new RegExp(`^${NAME}$`);
 const SHORTHAND = new RegExp(`^\\{(?:[\\s\\S]*,)?\\s*${NAME}\\s*[,}]`);
-const MESSAGE_OR_STACK = new RegExp(`(?<![\\w$.])${NAME}\\s*\\??\\.\\s*(?:message|stack)\\b`);
+// Q263: .detail too (a Postgres detail can hold row values).
+const MESSAGE_OR_STACK = new RegExp(`(?<![\\w$.])${NAME}\\s*\\??\\.\\s*(?:message|stack|detail)\\b`);
 const REQ_BODY = /\breq\.body\b/;
 const JSON_DUMP = /JSON\.stringify\(/;
+// Q263: { key: NAME } (an object property whose value is a whole error).
+const PROP_VALUE = new RegExp(`[{,]\\s*[\\w$]+\\s*:\\s*${NAME}\\s*[,}]`);
+// Q263: \`\${NAME}\` or \`\${NAME.x}\` where x is not code or name.
+const TEMPLATE = new RegExp(`\\$\\{\\s*${NAME}\\s*(?:\\}|\\??\\.\\s*(?!(?:code|name)\\b))`);
+// Q263: String(NAME), NAME.toString(), { ...NAME }.
+const STRING_OF = new RegExp(`(?<![\\w$.])String\\s*\\(\\s*${NAME}\\s*\\)`);
+const TO_STRING = new RegExp(`(?<![\\w$.])${NAME}\\s*\\??\\.\\s*toString\\s*\\(`);
+const SPREAD = new RegExp(`\\.\\.\\.\\s*${NAME}(?![\\w$])`);
 
 // Blanks the text inside '…', "…" and the literal parts of `…` (a ${…}
 // expression is kept), so a word inside plain log text never counts.
@@ -102,24 +112,33 @@ function breaks(raw: string): string | null {
   const arg = codeOnly(raw).trim();
   if (BARE.test(arg)) return 'whole error';
   if (SHORTHAND.test(arg)) return '{ error } shorthand';
-  if (MESSAGE_OR_STACK.test(arg)) return 'error .message/.stack';
+  if (MESSAGE_OR_STACK.test(arg)) return 'error .message/.stack/.detail';
   if (REQ_BODY.test(arg)) return 'req.body';
   if (JSON_DUMP.test(arg)) return 'JSON.stringify';
+  if (PROP_VALUE.test(arg)) return '{ key: error } property';
+  if (TEMPLATE.test(arg)) return 'error in a template';
+  if (STRING_OF.test(arg)) return 'String(error)';
+  if (TO_STRING.test(arg)) return 'error.toString()';
+  if (SPREAD.test(arg)) return '{ ...error } spread';
   return null;
 }
 
-// The ONLY lines allowed to break the rule, each by file plus a short text
-// that must match exactly one console call in that file.
-const ALLOW: Array<{ file: ServerFile; text: string; why: string }> = [
+// Whitespace-normalised call text, for exact allow-list matching.
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+// The ONLY calls allowed to break the rule, each by file plus its WHOLE call
+// text (whitespace-normalised). Q263: exact, so an extra argument added to an
+// allowed call (e.g. `, req.body`) is no longer allowed.
+const ALLOW: Array<{ file: ServerFile; call: string; why: string }> = [
   // Q254 (DeShaun's decision): mail-sender failures log { name, message }.
-  { file: 'customAuth.ts', text: '"Failed to send reset email", { name: err?.name, message: err?.message }', why: 'Q254' },
-  { file: 'routes.ts', text: "'Failed to send signup notification email', { name: err?.name, message: err?.message }", why: 'Q254' },
+  { file: 'customAuth.ts', call: 'console.error("Failed to send reset email", { name: err?.name, message: err?.message })', why: 'Q254' },
+  { file: 'routes.ts', call: "console.error('Failed to send signup notification email', { name: err?.name, message: err?.message })", why: 'Q254' },
   // Q212: Stripe errors log { name, type, code, message }.
-  { file: 'routes.ts', text: '"Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code, message: e?.message }', why: 'Q212' },
-  { file: 'routes.ts', text: '"Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code, message: e?.message }', why: 'Q212' },
+  { file: 'routes.ts', call: 'console.error("Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code, message: e?.message })', why: 'Q212' },
+  { file: 'routes.ts', call: 'console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code, message: e?.message })', why: 'Q212' },
   // app.ts webhook signature failure and health check (left alone in Q261).
-  { file: 'app.ts', text: "'Webhook error:', error.message", why: 'Q261 leave-alone (webhook signature)' },
-  { file: 'app.ts', text: "'Health check failed:', error?.message ?? String(error)", why: 'Q261 leave-alone (health check)' },
+  { file: 'app.ts', call: "console.error('Webhook error:', error.message)", why: 'Q261 leave-alone (webhook signature)' },
+  { file: 'app.ts', call: "console.error('Health check failed:', error?.message ?? String(error))", why: 'Q261 leave-alone (health check)' },
 ];
 
 // Per-file console-call counts. These move with real changes: update them
@@ -128,11 +147,15 @@ const COUNTS: Record<ServerFile, number> = {
   'routes.ts': 215,
   'app.ts': 5,
   'customAuth.ts': 15,
-  'storage.ts': 21,
+  'storage.ts': 19,
 };
 
+// Raw count cross-check: a looser match than the parser's (whitespace allowed
+// around the dot and before the paren), so a call the parser can't see fails.
+const RAW_CALL = /console\s*\.\s*(?:error|warn|log|info|debug)\s*\(/g;
+
 const callsByFile = Object.fromEntries(FILES.map((f) => [f, consoleCalls(sources[f])])) as Record<ServerFile, Call[]>;
-const isAllowed = (file: ServerFile, call: Call) => ALLOW.some((a) => a.file === file && call.text.includes(a.text));
+const isAllowed = (file: ServerFile, call: Call) => ALLOW.some((a) => a.file === file && norm(call.text) === norm(a.call));
 
 describe('Q260 server/routes.ts error logs', () => {
   it('no console.(error|warn|log|info)( call, single- or multi-line, has a bare error-like identifier (error, err, e, *Error, *Err) as its last argument: log errorCode(x) instead', () => {
@@ -162,10 +185,10 @@ describe('Q261 server logs (routes.ts, app.ts, customAuth.ts, storage.ts)', () =
     expect(offenders).toEqual([]);
   });
 
-  it('every allow-list entry still matches exactly one console call (a stale entry fails)', () => {
+  it('every allow-list entry still matches exactly one console call by its whole text (a stale entry fails)', () => {
     const stale = ALLOW
-      .filter((a) => callsByFile[a.file].filter((c) => c.text.includes(a.text)).length !== 1)
-      .map((a) => `${a.file}: ${a.text} (${a.why})`);
+      .filter((a) => callsByFile[a.file].filter((c) => norm(c.text) === norm(a.call)).length !== 1)
+      .map((a) => `${a.file}: ${a.call} (${a.why})`);
     expect(stale).toEqual([]);
   });
 
@@ -174,11 +197,25 @@ describe('Q261 server logs (routes.ts, app.ts, customAuth.ts, storage.ts)', () =
     expect(counts).toEqual(COUNTS);
   });
 
+  it('per-file raw cross-check: the parser sees every console.<level>( in the text', () => {
+    const parsed = Object.fromEntries(FILES.map((f) => [f, callsByFile[f].length]));
+    const raw = Object.fromEntries(FILES.map((f) => [f, (sources[f].match(RAW_CALL) ?? []).length]));
+    expect(parsed).toEqual(raw);
+  });
+
   it('the rule itself: each pattern is caught, and a code, id or plain text is not', () => {
-    for (const bad of ['error', 'ex', 'cause', 'dbError', '{ error }', '{ code, err }', 'error.message', 'e?.stack', 'verifyError.message', 'req.body', 'JSON.stringify(row)', '`x ${err.message}`']) {
+    for (const bad of [
+      'error', 'ex', 'cause', 'dbError', '{ error }', '{ code, err }', 'error.message', 'e?.stack', 'verifyError.message', 'req.body', 'JSON.stringify(row)', '`x ${err.message}`',
+      // Q263 forms
+      'dbError.detail', 'e?.detail', '{ err: error }', '{ error: err }', '{ code: 1, cause: e }', '`x ${err}`', '`x ${error.foo}`', '`x ${e?.message}`',
+      'String(err)', 'String( dbError )', 'err.toString()', 'e?.toString()', '{ ...err }', '{ code: 1, ...error }',
+    ]) {
       expect(breaks(bad), bad).not.toBeNull();
     }
-    for (const ok of ["'text'", "'req.body is not a Buffer'", '`body ${bus.id}`', 'errorCode(error)', 'bus.id', 'insertResult.length', '{ code: errorCode(error) }', 'pgError(error)?.code']) {
+    for (const ok of [
+      "'text'", "'req.body is not a Buffer'", '`body ${bus.id}`', 'errorCode(error)', 'bus.id', 'insertResult.length', '{ code: errorCode(error) }', 'pgError(error)?.code',
+      'err.code', 'err.name', 'e?.code', '`x ${err.code}`', '`x ${e?.name}`', '{ code: err.code }', '{ name: err?.name }', 'String(bus.id)', 'bus.id.toString()', '{ ...existing }', "'String(err) in text'",
+    ]) {
       expect(breaks(ok), ok).toBeNull();
     }
   });
