@@ -1167,7 +1167,6 @@ export class DatabaseStorage implements IStorage {
         }
         console.error('DATABASE INSERTION ERROR:', errorCode(dbError));
         console.error('Error code:', dbError.code);
-        console.error('Error detail:', dbError.detail);
         console.error('Error constraint:', dbError.constraint);
         throw dbError;
       }
@@ -1181,8 +1180,6 @@ export class DatabaseStorage implements IStorage {
       }
       console.error('=== STORAGE CREATE BUS ERROR ===');
       console.error('Error:', errorCode(error));
-      // Q261: never the message, detail or stack (they can carry values).
-      console.error('Error details:', { code: errorCode(error) });
       throw new Error(`Failed to create bus: ${error.message}`);
     }
   }
