@@ -18,6 +18,7 @@ const TRUSTED = 'https://trusted.example.test';
 const hadAppUrl = 'APP_URL' in process.env;
 const savedAppUrl = process.env.APP_URL;
 const mail = vi.mocked(sendPasswordResetEmail);
+type MailResult = Awaited<ReturnType<typeof sendPasswordResetEmail>>;
 
 beforeAll(() => {
   process.env.APP_URL = TRUSTED;
@@ -55,7 +56,7 @@ describe('Q248 a failed send (S-8)', () => {
   });
 
   it('S-8 (no `return res.status(500)` on !result.success): a known email whose send fails gets the same 200 and body as an unknown email', async () => {
-    mail.mockResolvedValueOnce({ success: false, error: { name: 'ResendError', message: 'q248-fail', to: EMAILS.parentA } } as never);
+    mail.mockResolvedValueOnce({ success: false, error: { name: 'ResendError', message: 'q248-fail', to: EMAILS.parentA } });
     const known = await forgot(EMAILS.parentA);
     expect(known.status, JSON.stringify(known.body)).toBe(200);
     failBody = known.body;
@@ -101,9 +102,9 @@ describe('Q248 the background work', () => {
   });
 
   it('res.json before the send: the reply does not wait for the mail', async () => {
-    let release!: (v: { success: boolean }) => void;
-    const held = new Promise<{ success: boolean }>((r) => { release = r; });
-    mail.mockImplementationOnce((() => held) as never);
+    let release!: (v: MailResult) => void;
+    const held = new Promise<MailResult>((r) => { release = r; });
+    mail.mockImplementationOnce(() => held);
     const reply = forgot(EMAILS.adminA).then((r) => r);
     try {
       await vi.waitFor(() => expect(mail).toHaveBeenCalledTimes(1), { timeout: 10000 });
@@ -115,7 +116,7 @@ describe('Q248 the background work', () => {
       clearTimeout(timer);
       expect(winner).toEqual({ kind: 'reply', status: 200 });
     } finally {
-      release({ success: true });
+      release({ success: true, data: { data: { id: 'q248-held' }, error: null } });
       await reply;
     }
     // The success path ends right after the send resolves; let it settle.

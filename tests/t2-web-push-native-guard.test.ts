@@ -35,8 +35,12 @@ import { setLoggingOut } from "../client/src/lib/pushToken";
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const requestPermission = vi.fn(async () => "granted");
 
+// The stub stored on globalThis.Notification and window.Notification; tests
+// change its permission the way a browser would after the prompt.
+let notificationStub: { permission: NotificationPermission; requestPermission: typeof requestPermission };
 function stubNotification(permission: NotificationPermission) {
   const N = { permission, requestPermission };
+  notificationStub = N;
   vi.stubGlobal("Notification", N);
   vi.stubGlobal("window", { Notification: N });
 }
@@ -145,7 +149,7 @@ describe("use-web-push (web and native push never both run; prompt only from a t
     stubNotification("default");
     useWebPush({ id: "u-tap", role: "parent" });
     askWebPushPermission.mockImplementationOnce(async () => {
-      (globalThis as any).Notification.permission = "granted";
+      notificationStub.permission = "granted";
       return "web-token-tap";
     });
     await turnOnWebPush();
@@ -161,7 +165,7 @@ describe("use-web-push (web and native push never both run; prompt only from a t
     stubNotification("default");
     useWebPush({ id: "u-block", role: "parent" });
     askWebPushPermission.mockImplementationOnce(async () => {
-      (globalThis as any).Notification.permission = "denied";
+      notificationStub.permission = "denied";
       return null;
     });
     await turnOnWebPush();

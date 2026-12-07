@@ -4,6 +4,7 @@
   "exclude": ["node_modules", "build", "dist"],
   "compilerOptions": {
     "incremental": false,
+    "tsBuildInfoFile": "./node_modules/typescript/tsbuildinfo-tests",
     "noEmit": true,
     "types": ["node", "vite/client", "vitest/globals"]
   }

@@ -16,6 +16,10 @@ import { pgError } from '../../server/dbErrors';
 import { useIntegrationHarness, type Agent } from './harness';
 import { insertUser, SEED_PASSWORD } from './seed';
 
+// generateUniqueCode is private on DatabaseStorage; this narrow view lets the
+// tests spy on it without making it public (Q264).
+const codeGen = storage as unknown as { generateUniqueCode: (prefix?: string) => string };
+
 const h = useIntegrationHarness();
 const URL = '/api/link-child';
 const INVALID = { message: 'Invalid or expired code' };
@@ -205,8 +209,8 @@ describe('Q237 (c) the clash retry matches the code constraint by name (storage 
   it('a 23505 on the code constraint is retried: the first code exists, the second try returns a fresh code', async () => {
     const kid = await newStudent(h.ids.companyA);
     await insertCode('TNT-Q237CLSH', kid, h.ids.companyA);
-    const real = (storage as any).generateUniqueCode.bind(storage);
-    const spy = vi.spyOn(storage as any, 'generateUniqueCode')
+    const real = codeGen.generateUniqueCode.bind(storage);
+    const spy = vi.spyOn(codeGen, 'generateUniqueCode')
       .mockImplementationOnce(() => 'TNT-Q237CLSH')
       .mockImplementation(() => real());
     const row = await storage.generateLinkCode(kid, h.ids.adminA);
@@ -216,7 +220,7 @@ describe('Q237 (c) the clash retry matches the code constraint by name (storage 
 
   it('a 23505 on any other constraint is thrown at once, with one try (red if the retry goes back to "any 23505 that isn\'t the pkey")', async () => {
     const kid = await newStudent(h.ids.companyA);
-    const spy = vi.spyOn(storage as any, 'generateUniqueCode');
+    const spy = vi.spyOn(codeGen, 'generateUniqueCode');
     const ROLLBACK = new Error('q237 rollback');
     let caught: unknown;
     // A temporary unique index, inside a transaction that is always rolled
@@ -243,7 +247,7 @@ describe('Q237 (d) regenerate is one transaction', () => {
   it('the insert fails (every try clashes) → 500, and the old code is still active (red if the revoke runs outside the transaction)', async () => {
     const kid = await newStudent(h.ids.companyA);
     const oldId = await insertCode('TNT-Q237OLD2', kid, h.ids.companyA);
-    vi.spyOn(storage as any, 'generateUniqueCode').mockImplementation(() => 'TNT-Q237OLD2');
+    vi.spyOn(codeGen, 'generateUniqueCode').mockImplementation(() => 'TNT-Q237OLD2');
     const res = await adminA.post(`/api/students/${kid}/regenerate-code`).send({});
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ message: 'Failed to regenerate link code' });

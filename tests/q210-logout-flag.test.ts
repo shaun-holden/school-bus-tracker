@@ -4,6 +4,7 @@
 // the real login mutation options from useAuth() in a real QueryClient (the
 // Q61b pattern), plus source scans.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { authMutationOpts } from './helpers/auth-mutations';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -67,8 +68,8 @@ async function runLogin(result: 'ok' | 'fail') {
   expect(loginOpts, 'the login mutation options').toBeDefined();
   if (result === 'ok') apiRequestMock.mockResolvedValueOnce({ id: 'u1' });
   else apiRequestMock.mockRejectedValueOnce(new Error('401: {"message":"Invalid email or password"}'));
-  const observer = new MutationObserver(client, loginOpts as never);
-  await observer.mutate({ email: 'parent@example.test', password: 'pw' } as never).catch(() => {});
+  const observer = new MutationObserver(client, authMutationOpts(loginOpts, '/api/auth/login'));
+  await observer.mutate({ email: 'parent@example.test', password: 'pw' }).catch(() => {});
   return { invalidate };
 }
 
