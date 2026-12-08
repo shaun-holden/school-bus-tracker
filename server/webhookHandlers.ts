@@ -1,9 +1,9 @@
 import { getUncachableStripeClient } from './stripeClient';
 import { storage } from './storage';
 import { db } from './db';
-import { companies, PLAN_CONFIGS, PlanType } from '@shared/schema';
+import { companies, PlanType } from '@shared/schema';
 import { eq } from 'drizzle-orm';
-import { isLiveSubscription, invoiceSubscriptionId, mapSubscriptionStatus, subscriptionPeriodEnd, safeErrorFields } from './billingRules';
+import { isLiveSubscription, invoiceSubscriptionId, mapSubscriptionStatus, subscriptionPeriodEnd, safeErrorFields, canMarkPastDue, planFieldsFor } from './billingRules';
 
 // Map Stripe product metadata to plan types
 function getPlanTypeFromMetadata(metadata: any): PlanType {
@@ -12,10 +12,6 @@ function getPlanTypeFromMetadata(metadata: any): PlanType {
     return planType;
   }
   return 'starter'; // Default to starter
-}
-
-function getPlanConfigForType(planType: PlanType) {
-  return PLAN_CONFIGS[planType];
 }
 
 export class WebhookHandlers {
@@ -120,21 +116,18 @@ export class WebhookHandlers {
       }
     }
 
-    const planConfig = getPlanConfigForType(planType);
     // Q212: a trial is stored as trialing, a canceled subscription as
     // canceled. Only an unknown or missing status falls back to 'active'.
     const billingStatus = mapSubscriptionStatus(subscription?.status) ?? 'active';
     const periodEnd = subscriptionPeriodEnd(subscription);
+    // Q282: a canceled subscription never grants the paid plan's limits and flags.
+    const planFields = planFieldsFor(billingStatus, planType);
 
     const updates: any = {
       stripeCustomerId: customerId,
       stripeSubscriptionId: subscriptionId,
       billingStatus,
-      planType,
-      staffUserLimit: planConfig.staffUserLimit,
-      parentUserLimit: planConfig.parentUserLimit,
-      parentPortalEnabled: planConfig.parentPortalEnabled,
-      gpsEnabled: planConfig.gpsEnabled,
+      ...planFields,
       trialEndsAt: subscription?.trial_end ? new Date(subscription.trial_end * 1000) : null,
       currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
     };
@@ -155,7 +148,7 @@ export class WebhookHandlers {
       });
       return;
     }
-    console.log(`Updated company ${companyId} with Stripe subscription and plan: ${planType}`);
+    console.log(`Updated company ${companyId} with Stripe subscription and plan: ${planFields.planType}`);
   }
 
   private static async handleSubscriptionUpdated(subscription: any) {
@@ -198,29 +191,35 @@ export class WebhookHandlers {
     }
     const periodEnd = subscriptionPeriodEnd(fullSubscription);
 
-    const planConfig = getPlanConfigForType(planType);
+    // Q282: a canceled copy (e.g. a late "updated" after "deleted") writes the
+    // no-plan level, never the paid plan's flags. An unknown status keeps the
+    // stored one, so it is judged by that.
+    const planFields = planFieldsFor(billingStatus ?? company.billingStatus, planType);
 
     await db.update(companies).set({
       ...(billingStatus !== null ? { billingStatus } : {}),
-      planType,
-      staffUserLimit: planConfig.staffUserLimit,
-      parentUserLimit: planConfig.parentUserLimit,
-      parentPortalEnabled: planConfig.parentPortalEnabled,
-      gpsEnabled: planConfig.gpsEnabled,
+      ...planFields,
       currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : null,
       trialEndsAt: fullSubscription?.trial_end ? new Date(fullSubscription.trial_end * 1000) : null,
       updatedAt: new Date(),
     }).where(eq(companies.id, company.id));
     
-    console.log(`Updated company ${company.id} subscription with plan: ${planType}`);
+    console.log(`Updated company ${company.id} subscription with plan: ${planFields.planType}`);
   }
 
   private static async handleSubscriptionDeleted(subscription: any) {
     const company = await storage.getCompanyByStripeSubscriptionId(subscription.id);
     if (!company) return;
 
+    // Q282: a cancelled school drops to the no-plan level at once (staff
+    // cap 3, no parent portal, no GPS flag). The customer and subscription
+    // ids stay: a re-subscribe reuses the customer, and checkout completed
+    // compares against the stored subscription id. No other row is touched.
     await db.update(companies).set({
       billingStatus: 'canceled',
+      ...planFieldsFor('canceled', 'starter'),
+      trialEndsAt: null,
+      currentPeriodEnd: null,
       updatedAt: new Date(),
     }).where(eq(companies.id, company.id));
   }
@@ -246,6 +245,17 @@ export class WebhookHandlers {
     // Q208: only the school's stored subscription changes its billing status;
     // an extra subscription on the same customer, or none, changes nothing.
     if (!WebhookHandlers.isStoredSubscriptionInvoice(company, invoice)) return;
+    // Q217: only an active or trialing school becomes past_due. A late
+    // payment_failed must never turn canceled (or none) into a live status,
+    // which would block checkout with 409, nor move unpaid back to past_due.
+    if (!canMarkPastDue(company.billingStatus)) {
+      console.log('[billing] payment failed, billing status unchanged', {
+        companyId: company.id,
+        invoiceId: invoice?.id ?? null,
+        storedStatus: company.billingStatus,
+      });
+      return;
+    }
 
     await db.update(companies).set({
       billingStatus: 'past_due',

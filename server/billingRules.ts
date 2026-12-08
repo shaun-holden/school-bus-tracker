@@ -1,6 +1,8 @@
 // Q208: billing rules shared by the checkout handler (routes.ts) and the
-// Stripe webhook (webhookHandlers.ts). Pure, no imports, so the unit test
-// can load it without the server, the DB or Stripe.
+// Stripe webhook (webhookHandlers.ts). Pure: no server import (Q282: only the
+// shared plan table, a constant), so the unit test can load it without the
+// server, the DB or Stripe.
+import { PLAN_CONFIGS } from '../shared/schema';
 
 /** The billing statuses under which a Stripe subscription still exists and can bill. */
 export const LIVE_BILLING_STATUSES = ['trialing', 'active', 'past_due', 'unpaid'] as const;
@@ -124,4 +126,56 @@ export function safeErrorFields(err: unknown): { name?: string; type?: string; c
  */
 export function isStripeTestKey(key: unknown): boolean {
   return typeof key === 'string' && (key.startsWith('sk_test_') || key.startsWith('rk_test_'));
+}
+
+/**
+ * Q217: a failed payment marks the school past_due only from a status where
+ * the subscription was paying: active or trialing. Anything else is left as
+ * it is: past_due already, unpaid (Stripe's later stage; past_due would be a
+ * step back), and canceled / none / null (a late payment_failed after the
+ * subscription was deleted must never make a cancelled school look live, or
+ * checkout answers 409 and the school can't buy again).
+ */
+export function canMarkPastDue(status: string | null | undefined): boolean {
+  return status === 'active' || status === 'trialing';
+}
+
+/** Q282: the five plan columns a subscription sets on the company row. */
+export interface PlanFields {
+  planType: PlanTypeName;
+  staffUserLimit: number | null;
+  parentUserLimit: number | null;
+  parentPortalEnabled: boolean;
+  gpsEnabled: boolean;
+}
+
+/**
+ * Q282: the no-plan level, what a never-paid school has: the column defaults
+ * of companies in shared/schema.ts (a unit test checks they still match).
+ * planType stays 'starter' because the enum has no "none".
+ */
+export const NO_PLAN_CONFIG: Readonly<PlanFields> = Object.freeze({
+  planType: 'starter',
+  staffUserLimit: 3,
+  parentUserLimit: 0,
+  parentPortalEnabled: false,
+  gpsEnabled: false,
+});
+
+/**
+ * Q282: the plan columns to write for a billing status and plan. A canceled
+ * subscription gets the no-plan level, so no webhook (deleted, a late
+ * updated, or a checkout whose retrieved subscription is canceled) ever
+ * writes a paid plan's limits and flags for a cancelled school.
+ */
+export function planFieldsFor(billingStatus: string | null | undefined, planType: PlanTypeName): PlanFields {
+  if (billingStatus === 'canceled') return { ...NO_PLAN_CONFIG };
+  const c = PLAN_CONFIGS[planType];
+  return {
+    planType,
+    staffUserLimit: c.staffUserLimit,
+    parentUserLimit: c.parentUserLimit,
+    parentPortalEnabled: c.parentPortalEnabled,
+    gpsEnabled: c.gpsEnabled,
+  };
 }
