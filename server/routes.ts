@@ -425,7 +425,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = registerDeviceTokenSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid device token", errors: parsed.error.errors });
+        return res.status(400).json({ message: "Invalid device token", details: safeIssues(parsed.error.issues) });
       }
       const { token, platform } = parsed.data;
 
@@ -447,7 +447,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = registerDeviceTokenSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid device token", errors: parsed.error.errors });
+        return res.status(400).json({ message: "Invalid device token", details: safeIssues(parsed.error.issues) });
       }
 
       // Only the caller's own row; 200 even if nothing matched (never reveal existence).
@@ -885,7 +885,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error creating driver:", errorCode(error));
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid driver data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid driver data", details: safeIssues(error.issues) });
       }
       res.status(500).json({ message: "Failed to create driver" });
     }
@@ -1007,7 +1007,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Error updating driver:", errorCode(error));
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid driver data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid driver data", details: safeIssues(error.issues) });
       }
       // Handle duplicate email constraint violation
       const pg = pgError(error);
@@ -1490,7 +1490,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (error instanceof z.ZodError) {
         // Log only the issue paths, never the submitted values
         console.error("Invalid bus update, fields:", error.issues.map(issue => issue.path.join('.')));
-        return res.status(400).json({ message: "Invalid bus data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid bus data", details: safeIssues(error.issues) });
       }
       console.error("Error updating bus:", errorCode(error));
       res.status(500).json({ message: "Failed to update bus" });
@@ -2185,7 +2185,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(updated);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid school data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid school data", details: safeIssues(error.issues) });
       }
       console.error("Error updating school:", errorCode(error));
       res.status(500).json({ message: "Failed to update school" });
@@ -2581,7 +2581,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       const parsed = locationSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid location data", errors: parsed.error.errors });
+        return res.status(400).json({ message: "Invalid location data", details: safeIssues(parsed.error.issues) });
       }
 
       const existingBus = await storage.getBusById(busId);
@@ -2637,7 +2637,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(issue);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        return res.status(400).json({ message: "Invalid vehicle issue", errors: error.errors });
+        return res.status(400).json({ message: "Invalid vehicle issue", details: safeIssues(error.issues) });
       }
       console.error("Error creating vehicle issue:", errorCode(error));
       res.status(500).json({ message: "Failed to create vehicle issue" });
@@ -2702,7 +2702,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (error instanceof z.ZodError) {
         // Log only the issue paths, never the submitted values
         console.error("Invalid driver task, fields:", error.errors.map(e => e.path.join('.')));
-        return res.status(400).json({ message: "Invalid driver task", errors: error.errors });
+        return res.status(400).json({ message: "Invalid driver task", details: safeIssues(error.issues) });
       }
       console.error("Error creating driver task:", errorCode(error));
       res.status(500).json({ message: "Failed to create driver task" });
@@ -3228,7 +3228,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Error creating student", pgError(error)?.code);
       if (error?.name === 'ZodError') {
-        return res.status(400).json({ message: "Invalid student data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid student data", details: safeIssues(error.issues) });
       }
       res.status(500).json({ message: "Failed to create student" });
     }
@@ -3352,7 +3352,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Never the raw error: a DB error carries the bound values (names, grade).
       console.error("Error updating student", pgError(error)?.code);
       if (error?.name === 'ZodError') {
-        return res.status(400).json({ message: "Invalid student data", errors: error.errors });
+        return res.status(400).json({ message: "Invalid student data", details: safeIssues(error.issues) });
       }
       res.status(500).json({ message: "Failed to update student" });
     }

@@ -1,0 +1,55 @@
+// Q278 guard: no reply in server/ sends Zod's raw issues. Each `.json(...)`
+// call is read whole (balanced parentheses, so multi-line calls count) and
+// must not hold a key whose value is a bare `<x>.errors` or `<x>.issues`
+// (`errors: error.errors`, `details: parsed.error.issues`, ...). Wrapping it
+// as `safeIssues(<x>.issues)` is the allowed form.
+import { describe, it, expect } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const SERVER = resolve(__dirname, '../server');
+const RAW_ISSUES_KEY = /\b\w+\s*:\s*[\w$.?!]+\.(errors|issues)\b(?!\s*\()/;
+
+/** Every `.json(...)` call's argument text, with its line number. */
+function jsonCalls(src: string): Array<{ line: number; text: string }> {
+  const out: Array<{ line: number; text: string }> = [];
+  const re = /\.json\(/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src))) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    for (; i < src.length && depth > 0; i++) {
+      if (src[i] === '(') depth++;
+      else if (src[i] === ')') depth--;
+    }
+    out.push({ line: src.slice(0, m.index).split('\n').length, text: src.slice(m.index, i) });
+  }
+  return out;
+}
+
+function rawIssueReplies(src: string): string[] {
+  return jsonCalls(src)
+    .filter((c) => RAW_ISSUES_KEY.test(c.text))
+    .map((c) => `${c.line}: ${c.text.replace(/\s+/g, ' ').slice(0, 160)}`);
+}
+
+describe('Q278 guard: no raw Zod issues in any server/ reply', () => {
+  it('self-test: a raw `errors: error.errors` (one line or split) and a raw `details: parsed.error.issues` are caught; `details: safeIssues(error.issues)` is not', () => {
+    expect(rawIssueReplies('return res.status(400).json({ message: "x", errors: error.errors });')).toHaveLength(1);
+    expect(rawIssueReplies('res.status(400).json({\n  message: "x",\n  errors: parsed.error.errors,\n});')).toHaveLength(1);
+    expect(rawIssueReplies('res.status(400).json({ message: "x", details: parsed.error.issues })')).toHaveLength(1);
+    expect(rawIssueReplies('return res.status(400).json({ message: "x", details: safeIssues(error.issues) });')).toEqual([]);
+    expect(rawIssueReplies('res.json({ ok: true }); const n = error.issues.length;')).toEqual([]);
+  });
+
+  it('every server/ file: no `.json(...)` reply sends `<x>.errors` or `<x>.issues` raw (red if a raw Zod reply comes back)', () => {
+    const files = readdirSync(SERVER, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
+    expect(files).toContain('routes.ts');
+    expect(files).toContain('customAuth.ts');
+    const found: string[] = [];
+    for (const f of files) {
+      for (const hit of rawIssueReplies(readFileSync(join(SERVER, f), 'utf8'))) found.push(`server/${f}:${hit}`);
+    }
+    expect(found).toEqual([]);
+  });
+});
