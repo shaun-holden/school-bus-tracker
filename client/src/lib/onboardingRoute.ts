@@ -59,13 +59,51 @@ export interface PlansPageUser {
   companyIsActive?: boolean | null;
 }
 
-/** '/' = leave the plans page for home; null = stay (signed out, or a not-yet-active school's admin). */
-export function plansPageTarget(user: PlansPageUser | null | undefined): '/' | null {
+function isSchoolAdminRole(role: string | null | undefined): boolean {
+  return role === 'admin' || role === 'driver_admin';
+}
+
+/**
+ * Q286: true for an admin (admin or driver_admin) of an approved+active
+ * school: the one case where the plans page needs /api/business/status to
+ * decide (its `enabled:` flag).
+ */
+export function plansPageNeedsStatus(user: PlansPageUser | null | undefined): boolean {
+  if (!user || !isSchoolAdminRole(user.role)) return false;
+  return user.companyStatus === 'approved' && user.companyIsActive !== false;
+}
+
+/**
+ * '/' = leave the plans page for home; null = stay (signed out, a
+ * not-yet-active school's admin, or (Q286) an active school's admin whose
+ * billing is not live, e.g. canceled or none, so a cancelled school can buy
+ * again). A missing status (not loaded, or the request failed) → '/'
+ * (fail safe); the page shows its spinner while the status is loading.
+ */
+export function plansPageTarget(
+  user: PlansPageUser | null | undefined,
+  status?: PendingStatus | null,
+): '/' | null {
   if (!user) return null;
-  const isAdmin = user.role === 'admin' || user.role === 'driver_admin';
   const isCompanyActive = user.companyStatus === 'approved' && user.companyIsActive !== false;
-  if (isAdmin && !isCompanyActive) return null;
+  if (isSchoolAdminRole(user.role) && !isCompanyActive) return null;
+  if (plansPageNeedsStatus(user) && status && typeof status.billingStatus === 'string' && !isLiveStatus(status)) {
+    return null;
+  }
   return '/';
+}
+
+/**
+ * Q286: the admin dashboard's "subscription has ended" notice: only for an
+ * admin or driver_admin (never a master admin, impersonating or not: the
+ * role stays master_admin) whose school's billing is 'canceled'. A school
+ * approved by hand with billing 'none' (pilot schools) never sees it.
+ */
+export function showRebuyNotice(
+  role: string | null | undefined,
+  status: PendingStatus | null | undefined,
+): boolean {
+  return isSchoolAdminRole(role) && status?.billingStatus === 'canceled';
 }
 
 /** Q246 (CWE-601, checklist S-21): the only paths the sign-in page may go to after ?redirect=. An exact list, no prefix rule. */

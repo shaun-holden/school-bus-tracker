@@ -19,6 +19,8 @@ import { BusTrackingMap, BusTrackingLegend } from "@/components/shared/BusTracki
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient, API_TIMEOUT_MESSAGE } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/apiBase";
+import { Link } from "wouter";
+import { showRebuyNotice, type PendingStatus } from "@/lib/onboardingRoute";
 import { formatStoredDate } from "@/lib/localDate";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { useForm } from "react-hook-form";
@@ -2832,6 +2834,16 @@ export default function AdminDashboard() {
   // Hooks must run on every render, so they stay above the loading return (Q32).
   const isImpersonating = !!(user as any)?._masterAdminImpersonating;
 
+  // Q286: a cancelled school's admin gets a way back to the plans page. Same
+  // key as App.tsx and the plans page (shared cache), no polling; never
+  // fetched for a master admin.
+  const isSchoolAdmin = user?.role === 'admin' || user?.role === 'driver_admin';
+  const { data: billingStatus } = useQuery<PendingStatus>({
+    queryKey: ['/api/business/status'],
+    enabled: isSchoolAdmin,
+  });
+  const rebuyNotice = showRebuyNotice(user?.role, billingStatus);
+
   const stopImpersonatingMutation = useMutation({
     mutationFn: () => apiRequest('/api/master-admin/stop-impersonating', 'POST'),
     onSuccess: () => {
@@ -2891,6 +2903,17 @@ export default function AdminDashboard() {
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {rebuyNotice && (
+          <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900" role="status" data-testid="notice-subscription-ended">
+            <span className="text-sm">
+              Your subscription has ended. Your school is on the free Starter level (3 staff, no parent portal).
+            </span>
+            <Button asChild size="sm" data-testid="button-choose-plan">
+              <Link href="/onboarding/plans">Choose a plan</Link>
+            </Button>
+          </div>
+        )}
+
         {/* Quick Stats */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           <Card>

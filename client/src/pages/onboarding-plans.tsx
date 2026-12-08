@@ -4,7 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/use-auth";
 import { logoutThenRedirect } from "@/lib/pushToken";
 import { Link, Redirect } from "wouter";
-import { plansPageTarget } from "@/lib/onboardingRoute";
+import { plansPageNeedsStatus, plansPageTarget, type PendingStatus } from "@/lib/onboardingRoute";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +38,17 @@ export default function OnboardingPlans() {
   const { data: plans = [], isLoading } = useQuery<SubscriptionPlan[]>({
     queryKey: ['/api/subscription-plans'],
   });
+
+  // Q286: an active school's admin stays here only when its billing is not
+  // live (a cancelled school buying again), so fetch the school's status for
+  // them only (same key as App.tsx and the dashboard notice: shared cache).
+  const needsStatus = plansPageNeedsStatus(user);
+  const { data: billing, isLoading: statusLoading, isError: statusError } = useQuery<PendingStatus>({
+    queryKey: ['/api/business/status'],
+    enabled: needsStatus,
+  });
+  // A failed status request sends them home (fail safe).
+  const statusForRule = needsStatus && !statusError ? billing : null;
 
   const checkoutMutation = useMutation({
     mutationFn: (priceId: string) =>
@@ -88,9 +99,20 @@ export default function OnboardingPlans() {
     checkoutMutation.mutate(priceId);
   };
 
+  // Q286: while an active school's admin's status loads, show the spinner:
+  // never redirect before it arrives, never show plans to someone sent home.
+  if (needsStatus && statusLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center safe-area-page">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-500" />
+      </div>
+    );
+  }
+
   // Q246: only a signed-out visitor or a not-yet-active school's admin stays
-  // here; everyone else goes home. After every hook, never above one.
-  if (plansPageTarget(user) === '/') {
+  // here; (Q286) also an active school's admin whose billing is not live.
+  // Everyone else goes home. After every hook, never above one.
+  if (plansPageTarget(user, statusForRule) === '/') {
     return <Redirect to="/" replace />;
   }
 

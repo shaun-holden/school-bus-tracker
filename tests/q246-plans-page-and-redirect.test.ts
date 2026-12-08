@@ -82,14 +82,15 @@ describe('Q246 source pins', () => {
     expect((src.match(/setLocation\(redirectTo\)/g) ?? []).length).toBe(2);
   });
 
-  it("onboarding-plans.tsx: plansPageTarget(user) === '/' renders <Redirect to=\"/\" replace />", () => {
+  it("onboarding-plans.tsx: plansPageTarget(user, statusForRule) === '/' renders <Redirect to=\"/\" replace />", () => {
     const src = read('client/src/pages/onboarding-plans.tsx');
-    expect(src).toMatch(/plansPageTarget\(user\) === '\/'\)\s*\{\s*\n(?:[^\n]*\n){0,3}?[^\n]*<Redirect to="\/" replace \/>/);
+    // Q286: the rule also takes the school's billing status.
+    expect(src).toMatch(/plansPageTarget\(user, statusForRule\) === '\/'\)\s*\{\s*\n(?:[^\n]*\n){0,3}?[^\n]*<Redirect to="\/" replace \/>/);
   });
 
   it('onboarding-plans.tsx: the redirect comes after every hook (useQuery, useMutation)', () => {
     const src = read('client/src/pages/onboarding-plans.tsx');
-    const gate = src.indexOf("plansPageTarget(user) === '/'");
+    const gate = src.indexOf("plansPageTarget(user, statusForRule) === '/'");
     expect(gate).toBeGreaterThan(src.indexOf('useQuery<'));
     expect(gate).toBeGreaterThan(src.indexOf('useMutation('));
   });

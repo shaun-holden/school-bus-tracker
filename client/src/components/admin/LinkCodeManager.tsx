@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2, Copy, RefreshCw, Trash2, Link, Users, Key, Clock, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
 import { format } from "date-fns";
 import { splitLinkCodes } from "@/lib/linkCodes";
+import { friendlyErrorText } from "@/lib/errorText";
 
 interface Student {
   id: string;
@@ -80,7 +81,8 @@ export function LinkCodeManager({ student, onClose }: LinkCodeManagerProps) {
     onError: (error: any) => {
       toast({ 
         title: "Failed to generate link code", 
-        description: error.message,
+        // Q286: the server's message (e.g. a refused code), not "403: {json}".
+        description: friendlyErrorText(error),
         variant: "destructive" 
       });
     },
@@ -97,7 +99,7 @@ export function LinkCodeManager({ student, onClose }: LinkCodeManagerProps) {
     onError: (error: any) => {
       toast({ 
         title: "Failed to regenerate link code", 
-        description: error.message,
+        description: friendlyErrorText(error),
         variant: "destructive" 
       });
     },
