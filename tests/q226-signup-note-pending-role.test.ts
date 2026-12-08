@@ -233,7 +233,7 @@ describe('Q226 (b) source pins', () => {
     const regAt = src.indexOf('const registerMutation = useMutation({');
     expect(regAt).toBeGreaterThan(-1);
     const reg = src.slice(regAt, src.indexOf('\n  });\n', regAt));
-    expect(reg).toMatch(/onSuccess: \([^)]*\) => \{[\s\S]*?clearLogoutFailed\(\);\s*queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
+    expect(reg).toMatch(/onSuccess: async \([^)]*\) => \{[\s\S]*?clearLogoutFailed\(\);\s*(?:\/\/[^\n]*\n\s*)?return queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
     const outAt = src.indexOf('const logoutMutation = useMutation({');
     expect(outAt).toBeGreaterThan(-1);
     const out = src.slice(outAt, src.indexOf('\n  });\n', outAt));

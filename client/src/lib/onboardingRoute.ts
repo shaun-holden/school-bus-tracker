@@ -10,6 +10,15 @@ export const PAID_FLAG_KEY = 'sbt.onboardingPaidAt';
 /** How long the paid flag covers the lag before Stripe's webhook lands. */
 export const PAID_FLAG_MAX_MS = 10 * 60 * 1000;
 
+/** Q238: drop the paid flag on sign-in, sign-up, sign-out and delete-account, so it never carries over to the next school on this browser. */
+export function clearPaidFlag(): void {
+  try {
+    sessionStorage.removeItem(PAID_FLAG_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
 export interface PendingStatus {
   status?: string | null;
   billingStatus?: string | null;

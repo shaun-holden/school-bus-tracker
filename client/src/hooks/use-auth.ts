@@ -5,6 +5,7 @@ import { PushNotifications } from "@capacitor/push-notifications";
 import { clearPushToken, getPushToken, logoutBody, runWhileLoggingOut, setPushToken } from "@/lib/pushToken";
 import { LOGOUT_FAILED_KEY } from "@/lib/logoutFlag";
 import { clearPendingRole, clearJustSignedUp, markJustSignedUp } from "@/lib/pendingRole";
+import { clearPaidFlag } from "@/lib/onboardingRoute";
 import { toast } from "@/hooks/use-toast";
 import type { User } from "@shared/schema";
 
@@ -145,6 +146,16 @@ function removeOtherUsersData(client: QueryClient) {
   });
 }
 
+// Q238: drop every other finished sign-in, sign-up or other mutation (and its
+// variables, e.g. a previous sign-in's password) from the mutation cache. The
+// mutation running this onSuccess is still "pending", so it stays.
+function removeFinishedMutations(client: QueryClient) {
+  const cache = client.getMutationCache();
+  for (const m of cache.getAll()) {
+    if (m.state.status === "success" || m.state.status === "error") cache.remove(m);
+  }
+}
+
 export function useAuth() {
   const queryClient = useQueryClient();
 
@@ -160,16 +171,22 @@ export function useAuth() {
     mutationFn: async (credentials: LoginCredentials) => {
       return await apiRequest("/api/auth/login", "POST", credentials);
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       // Q231: signing in to an existing account drops any landing-page pick,
       // so it is never applied to that account.
       clearPendingRole();
       clearJustSignedUp();
+      // Q238: a previous school's "just paid" flag never carries over.
+      clearPaidFlag();
+      // Q238: stop the previous user's in-flight queries, so their answers never land.
+      await queryClient.cancelQueries();
       // Q235: drop the previous user's cached data before the user refetch.
       removeOtherUsersData(queryClient);
+      removeFinishedMutations(queryClient);
       // Q210: a successful sign-in ends any old "sign-out didn't finish" note, before the user refetch, so the next user never sees it.
       clearLogoutFailed();
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      // Q238: returned, so loginAsync resolves only after the new user is fetched.
+      return queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
     },
   });
 
@@ -177,15 +194,20 @@ export function useAuth() {
     mutationFn: async (credentials: RegisterCredentials) => {
       return await apiRequest("/api/auth/register", "POST", credentials);
     },
-    onSuccess: (data: { id?: unknown } | null | undefined) => {
+    onSuccess: async (data: { id?: unknown } | null | undefined) => {
       // Q231/Q235: only a successful sign-up lets App.tsx apply the landing-page
       // pick, once, and only to the account it just created (its id).
       if (typeof data?.id === "string" && data.id) markJustSignedUp(data.id);
+      // Q238: as for sign-in: drop the paid flag, stop in-flight queries.
+      clearPaidFlag();
+      await queryClient.cancelQueries();
       removeOtherUsersData(queryClient);
+      removeFinishedMutations(queryClient);
       // Q226: a successful sign-up ends any old "sign-out didn't finish" note
       // too (as Q210 does for sign-in), before the user refetch.
       clearLogoutFailed();
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      // Q238: returned, so registerAsync resolves only after the new user is fetched.
+      return queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
     },
   });
 
@@ -206,6 +228,8 @@ export function useAuth() {
           await clearNativePushAfterLogout(token, loggedOut);
           // Q226/Q231: the role pick and the sign-up marker on this device never
           // carry over to the next person, whether or not the logout request worked.
+          // Q238: nor does the paid flag.
+          clearPaidFlag();
           clearPendingRole();
           clearJustSignedUp();
         }
@@ -227,7 +251,7 @@ export function useAuth() {
         // The server already turned this phone's token off; unregister so the OS
         // stops delivering, then clear the tray, the in-memory token,
         // the Bluetooth check-in id, the pending role (Q226)
-        // and the sign-up marker (Q231).
+        // and the sign-up marker (Q231), and the paid flag (Q238).
         await unregisterNativePush();
         if (Capacitor.isNativePlatform()) {
           try {
@@ -242,6 +266,7 @@ export function useAuth() {
         } catch {
           // storage unavailable
         }
+        clearPaidFlag();
         clearPendingRole();
         clearJustSignedUp();
         return res;

@@ -127,7 +127,7 @@ describe('Q210 (a) a successful sign-in clears the failed sign-out note', () => 
     const loginEnd = src.indexOf('\n  });\n', loginAt);
     expect(loginEnd).toBeGreaterThan(loginAt);
     const login = src.slice(loginAt, loginEnd);
-    expect(login).toMatch(/onSuccess: \(\) => \{[\s\S]*?clearLogoutFailed\(\);\s*queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
+    expect(login).toMatch(/onSuccess: async \(\) => \{[\s\S]*?clearLogoutFailed\(\);\s*(?:\/\/[^\n]*\n\s*)?return queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
     expect(src).toMatch(/function clearLogoutFailed\(\) \{\s*try \{\s*sessionStorage\.removeItem\(LOGOUT_FAILED_KEY\);\s*\} catch \{/);
   });
 });
