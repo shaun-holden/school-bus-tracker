@@ -26,6 +26,7 @@ import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenan
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 import { safeIssues } from "./zodIssues";
 import { parentStudentView } from "./parentStudentView";
+import { parentAttendanceView, parentBusView, parentCheckInView } from "./parentCheckInView";
 import { gpsSimulatorEnabled } from "./gpsSimulator";
 
 // Re-fetch the CALLER (never another user). Keeps the fresh DB row (current
@@ -1626,7 +1627,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             school: school ? { id: school.id, name: school.name } : null,
             route: route ? { id: route.id, name: route.name } : null,
             stop: stop ? { id: stop.id, name: stop.name } : null,
-            bus: bus ? { id: bus.id, busNumber: bus.busNumber, status: bus.status } : null,
+            bus: bus ? parentBusView(bus) : null,
           };
         });
       } else if (isAdminRole(user.role)) {
@@ -5872,7 +5873,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = effectiveCompanyId ? await storage.getCompanyById(effectiveCompanyId) : null;
       const tz = company?.timezone || 'UTC';
       const checkIn = await storage.enableStudentCheckIn(studentId, userId, deviceId, effectiveCompanyId || undefined, tz);
-      res.json(checkIn);
+      // Q280: never the raw row (parentId, driverId, deviceId).
+      res.json(parentCheckInView(checkIn, userId));
     } catch (error) {
       console.error("Error enabling check-in", pgError(error)?.code);
       res.status(500).json({ message: "Failed to enable check-in" });
@@ -5940,7 +5942,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const tz = company?.timezone || 'UTC';
         const allCheckIns = await storage.getTodayCheckInsForStudents(allChildrenIds, tz);
         
-        res.json(allCheckIns);
+        // Q280: never the raw rows (a co-guardian's parentId, the driverId, deviceId).
+        res.json(allCheckIns.map((c) => parentCheckInView(c, userId)));
         return;
       } catch {
         // If no check-ins or error, return empty array
@@ -5977,7 +5980,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const tz = company?.timezone || 'UTC';
       const attendance = await storage.getTodaysAttendanceForStudents(allChildrenIds, tz);
       
-      res.json(attendance);
+      // Q280: never the raw rows (driverId, notes).
+      res.json(attendance.map(parentAttendanceView));
     } catch (error) {
       console.error("Error fetching children attendance", pgError(error)?.code);
       res.status(500).json({ message: "Failed to fetch attendance" });
@@ -6027,7 +6031,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           effectiveCompanyId || undefined,
           tz
         );
-        res.json({ success: true, checkIn, message: "Student marked as riding today" });
+        res.json({ success: true, checkIn: parentCheckInView(checkIn, userId), message: "Student marked as riding today" });
       } else {
         // Mark as not riding - disable any existing check-in
         await storage.disableStudentCheckIn(studentId, tz);
