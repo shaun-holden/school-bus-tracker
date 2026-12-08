@@ -191,7 +191,7 @@ describe('Q235 source pins', () => {
     };
     for (const decl of ['const loginMutation = useMutation({', 'const registerMutation = useMutation({']) {
       const b = block(decl);
-      expect(b, decl).toMatch(/onSuccess: \([^)]*\) => \{[\s\S]*?removeOtherUsersData\(queryClient\);[\s\S]*?clearLogoutFailed\(\);\s*queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
+      expect(b, decl).toMatch(/onSuccess: async \([^)]*\) => \{[\s\S]*?removeOtherUsersData\(queryClient\);[\s\S]*?clearLogoutFailed\(\);\s*(?:\/\/[^\n]*\n\s*)?return queryClient\.invalidateQueries\(\{ queryKey: \["\/api\/auth\/user"\] \}\);/);
       expect(b, decl).not.toMatch(/onError/);
     }
     expect(src.match(/removeOtherUsersData\(queryClient\)/g)).toHaveLength(2);

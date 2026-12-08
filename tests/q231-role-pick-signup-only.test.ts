@@ -286,9 +286,9 @@ describe('Q231 source pins', () => {
       return src.slice(at, src.indexOf('\n  });\n', at));
     };
     expect(block('const registerMutation = useMutation({'))
-      .toMatch(/onSuccess: \([^)]*\) => \{[\s\S]*?markJustSignedUp\(data\.id\);[\s\S]*?queryClient\.invalidateQueries/);
+      .toMatch(/onSuccess: async \([^)]*\) => \{[\s\S]*?markJustSignedUp\(data\.id\);[\s\S]*?return queryClient\.invalidateQueries/);
     expect(block('const loginMutation = useMutation({'))
-      .toMatch(/onSuccess: \(\) => \{[\s\S]*?clearPendingRole\(\);\s*clearJustSignedUp\(\);[\s\S]*?queryClient\.invalidateQueries/);
+      .toMatch(/onSuccess: async \(\) => \{[\s\S]*?clearPendingRole\(\);\s*clearJustSignedUp\(\);[\s\S]*?return queryClient\.invalidateQueries/);
     expect(block('const logoutMutation = useMutation({'))
       .toMatch(/\} finally \{\s*await clearNativePushAfterLogout\(token, loggedOut\);[\s\S]*?clearPendingRole\(\);\s*clearJustSignedUp\(\);\s*\}/);
     expect(block('const deleteAccountMutation = useMutation({'))
