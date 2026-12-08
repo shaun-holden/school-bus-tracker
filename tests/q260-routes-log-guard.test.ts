@@ -79,11 +79,15 @@ const JSON_DUMP = /JSON\.stringify\(/;
 // Q263: { key: NAME } (an object property whose value is a whole error).
 const PROP_VALUE = new RegExp(`[{,]\\s*[\\w$]+\\s*:\\s*${NAME}\\s*[,}]`);
 // Q263: \`\${NAME}\` or \`\${NAME.x}\` where x is not code or name.
-const TEMPLATE = new RegExp(`\\$\\{\\s*${NAME}\\s*(?:\\}|\\??\\.\\s*(?!(?:code|name)\\b))`);
+// Q273: also `${NAME ?? ''}` / `${NAME || ''}`.
+const TEMPLATE = new RegExp(`\\$\\{\\s*${NAME}\\s*(?:\\}|\\?\\?|\\|\\||\\??\\.\\s*(?!(?:code|name)\\b))`);
 // Q263: String(NAME), NAME.toString(), { ...NAME }.
-const STRING_OF = new RegExp(`(?<![\\w$.])String\\s*\\(\\s*${NAME}\\s*\\)`);
+// Q273: also String(NAME ?? '') / String(NAME || '').
+const STRING_OF = new RegExp(`(?<![\\w$.])String\\s*\\(\\s*${NAME}\\s*(?:\\)|\\?\\?|\\|\\|)`);
 const TO_STRING = new RegExp(`(?<![\\w$.])${NAME}\\s*\\??\\.\\s*toString\\s*\\(`);
 const SPREAD = new RegExp(`\\.\\.\\.\\s*${NAME}(?![\\w$])`);
+// Q273-4: a school's or person's name, email or phone (log the id instead).
+const NAME_FIELD = /(?<![\w$.])(?:school|student|driver|parent|user|company|child|caller)\s*\??\.\s*(?:name|firstName|lastName|email|phone|phoneNumber)\b/;
 
 // Blanks the text inside '…', "…" and the literal parts of `…` (a ${…}
 // expression is kept), so a word inside plain log text never counts.
@@ -120,6 +124,7 @@ function breaks(raw: string): string | null {
   if (STRING_OF.test(arg)) return 'String(error)';
   if (TO_STRING.test(arg)) return 'error.toString()';
   if (SPREAD.test(arg)) return '{ ...error } spread';
+  if (NAME_FIELD.test(arg)) return 'a name, email or phone (log the id)';
   return null;
 }
 
@@ -171,7 +176,7 @@ describe('Q260 server/routes.ts error logs', () => {
 });
 
 describe('Q261 server logs (routes.ts, app.ts, customAuth.ts, storage.ts)', () => {
-  it('no argument of any console call is a whole error (error, err, e, ex, cause, *Error, *Err), a { error } shorthand, an error .message/.stack, req.body or JSON.stringify(…), except the allow-listed Q254/Q212 lines', () => {
+  it('no argument of any console call is a whole error (error, err, e, ex, cause, *Error, *Err), a { error } shorthand, an error .message/.stack, req.body, JSON.stringify(…) or a school or person name, email or phone (Q273: log the id), except the allow-listed Q254/Q212 lines', () => {
     const offenders: string[] = [];
     for (const f of FILES) {
       for (const c of callsByFile[f]) {
@@ -209,12 +214,17 @@ describe('Q261 server logs (routes.ts, app.ts, customAuth.ts, storage.ts)', () =
       // Q263 forms
       'dbError.detail', 'e?.detail', '{ err: error }', '{ error: err }', '{ code: 1, cause: e }', '`x ${err}`', '`x ${error.foo}`', '`x ${e?.message}`',
       'String(err)', 'String( dbError )', 'err.toString()', 'e?.toString()', '{ ...err }', '{ code: 1, ...error }',
+      // Q273 forms
+      "String(err ?? '')", "String(error || '')", "`x ${err ?? ''}`", "`x ${e || ''}`", 'err?.toString()', '`x ${err?.toString()}`',
+      'school.name', 'student?.firstName', '`stop for ${school.name}`', '{ email: user.email }',
     ]) {
       expect(breaks(bad), bad).not.toBeNull();
     }
     for (const ok of [
       "'text'", "'req.body is not a Buffer'", '`body ${bus.id}`', 'errorCode(error)', 'bus.id', 'insertResult.length', '{ code: errorCode(error) }', 'pgError(error)?.code',
       'err.code', 'err.name', 'e?.code', '`x ${err.code}`', '`x ${e?.name}`', '{ code: err.code }', '{ name: err?.name }', 'String(bus.id)', 'bus.id.toString()', '{ ...existing }', "'String(err) in text'",
+      // Q273 forms
+      "String(err?.code ?? '')", "`x ${err?.code ?? ''}`", "String(bus.id ?? '')", 'err?.code?.toString()', 'school.id', "'school.name in text'", 'err.name', 'route.name',
     ]) {
       expect(breaks(ok), ok).toBeNull();
     }

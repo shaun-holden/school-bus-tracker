@@ -53,7 +53,7 @@ Terms: `isMasterAdminUser` (power checks only), `isUnscopedMaster` (the tenant b
 
 | ID | Check | Sev | Source |
 |---|---|---|---|
-| S-18 | Every write (POST / PUT / PATCH) parses its body with a Zod schema, and a `ZodError` returns 400 in the established `{ message, errors }` shape. | high | [S8 CWE-20] [S2 API3] |
+| S-18 | Every write (POST / PUT / PATCH) parses its body with a Zod schema, and a `ZodError` returns 400 in the established `{ message, details }` shape, `details` from `safeIssues` (field path + a fixed message only, never Zod's own messages). | high | [S8 CWE-20] [S2 API3] |
 | S-19 | Queries use Drizzle builders or tagged `sql\`\`` with bound values: no `sql.raw()`, no string-built SQL, and unbindable identifiers (sort column, direction, timezone) are allow-listed. | critical | [S1 A05] [S8 CWE-89] |
 | S-20 | Bodies stay JSON-only with a bounded size (the default 100 kB or an explicit `limit`). | medium | [S3] [S2 API4] |
 | S-21 | User text is never rendered with `dangerouslySetInnerHTML`, and `href`s / redirects built from data are allow-listed. | high | [S8 CWE-79] [S9] |

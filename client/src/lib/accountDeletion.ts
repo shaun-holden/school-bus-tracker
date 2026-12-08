@@ -42,7 +42,7 @@ export function deleteAccountErrorText(err: unknown): string {
   }
 
   if (status === 400 && code === "BAD_PASSWORD") return "That password isn't right.";
-  // A 400 without a code is the Zod shape { message, errors }: empty or too long a password.
+  // A 400 without a code is the Zod shape { message, details } (fixed messages): empty or too long a password.
   if (status === 400 && code === undefined) return "Enter your password.";
   if (status === 401) return "Your session ended, sign in again.";
   // Only the route's own refusal; another 403 (e.g. the Origin guard) is not about the role.

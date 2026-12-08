@@ -75,7 +75,7 @@ describe('register', () => {
     expect(active.map((r) => r.token)).toContain(hex(110));
   });
 
-  it('a bad iOS token or an extra field → 400 with errors, no row (red if the iOS hex check is loosened / .strict() dropped)', async () => {
+  it('a bad iOS token or an extra field → 400 with details, no row (red if the iOS hex check is loosened / .strict() dropped)', async () => {
     const bad = await parentA.post(URL).send({ token: 'not-hex-at-all', platform: 'ios' });
     expect(bad.status).toBe(400);
     expect(bad.body.details).toBeTruthy();
