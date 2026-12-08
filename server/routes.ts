@@ -25,6 +25,7 @@ import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPa
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 import { safeIssues } from "./zodIssues";
+import { parentStudentView } from "./parentStudentView";
 import { gpsSimulatorEnabled } from "./gpsSimulator";
 
 // Re-fetch the CALLER (never another user). Keeps the fresh DB row (current
@@ -1621,7 +1622,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const bus = routeBus && routeBus.companyId === student.companyId ? routeBus : undefined;
 
           return {
-            ...student,
+            ...parentStudentView(student),
             school: school ? { id: school.id, name: school.name } : null,
             route: route ? { id: route.id, name: route.name } : null,
             stop: stop ? { id: stop.id, name: stop.name } : null,
@@ -3261,7 +3262,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!updatedByParent) {
           return res.status(404).json({ message: "Student not found" });
         }
-        return res.json(updatedByParent);
+        return res.json(parentStudentView(updatedByParent));
       } else if (!isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized access" });
       } else {
@@ -3442,7 +3443,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!linkedStudent) {
           return res.status(404).json({ message: "Student not found" });
         }
-        return res.json(linkedStudent);
+        return res.json(parentStudentView(linkedStudent));
       }
 
       const student = await storage.getStudentById(id);
@@ -5171,7 +5172,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         success: true,
         message: "Successfully linked to child",
-        student
+        student: student && parentStudentView(student)
       });
     } catch (error) {
       console.error("Error linking child", pgError(error)?.code);
@@ -5193,7 +5194,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const linkedStudents = await getParentChildren(user);
-      res.json(linkedStudents);
+      res.json(linkedStudents.map(parentStudentView));
     } catch (error) {
       console.error("Error fetching linked children", pgError(error)?.code);
       res.status(500).json({ message: "Failed to fetch linked children" });
