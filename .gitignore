@@ -32,3 +32,8 @@ fastlane/play-store-*.json
 *.aab
 # .NET settings files (the team kit's READER deny list names them; this project has none)
 appsettings*.json
+# Every .env variant (production, staging, migration, backup-*); the example files stay trackable
+.env.*
+!.env.example
+# Local migration rollback files
+.migration-*-rollback.json
