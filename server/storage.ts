@@ -2522,8 +2522,14 @@ export class DatabaseStorage implements IStorage {
 
   // Q237: revoke and insert in one transaction, so a failed insert leaves
   // the old code active.
+  // Q241: a per-student transaction lock first, so two regenerates at once
+  // run one after the other: the second revokes the first one's new code and
+  // exactly one code stays active.
   async regenerateLinkCode(studentId: string, createdById: string, companyId: string | null): Promise<LinkCode> {
+    const lockKey = `link-code-regenerate:${studentId}`;
     return await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+
       await tx.update(linkCodes)
         .set({ status: 'revoked' })
         .where(and(
