@@ -78,7 +78,7 @@ describe('register', () => {
   it('a bad iOS token or an extra field → 400 with errors, no row (red if the iOS hex check is loosened / .strict() dropped)', async () => {
     const bad = await parentA.post(URL).send({ token: 'not-hex-at-all', platform: 'ios' });
     expect(bad.status).toBe(400);
-    expect(bad.body.errors).toBeTruthy();
+    expect(bad.body.details).toBeTruthy();
     const extra = await parentA.post(URL).send({ token: hex(3), platform: 'ios', userId: h.ids.driverA });
     expect(extra.status).toBe(400);
     expect(await rowsFor(h.ids.parentA, 'not-hex-at-all')).toHaveLength(0);

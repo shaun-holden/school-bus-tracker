@@ -15,6 +15,7 @@ import { sessionDecision, isCompanyGateAllowed } from "./authGate";
 import { sendPasswordResetEmail } from "./emailService";
 import { errorCode, pgError } from "./dbErrors";
 import { appBaseUrl } from "./appUrl";
+import { safeIssues } from "./zodIssues";
 
 // Rate limiters for auth endpoints
 
@@ -388,7 +389,7 @@ export async function setupCustomAuth(app: Express) {
     try {
       const parsed = deleteAccountBodySchema.safeParse(req.body ?? {});
       if (!parsed.success) {
-        return res.status(400).json({ message: "Invalid request", errors: parsed.error.errors });
+        return res.status(400).json({ message: "Invalid request", details: safeIssues(parsed.error.issues) });
       }
 
       const sessionUser = req.user as Express.User;
