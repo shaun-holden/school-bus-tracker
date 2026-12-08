@@ -68,7 +68,7 @@ describe('deleteAccountErrorText', () => {
 
   it.each([
     ['400 BAD_PASSWORD', err(400, { code: 'BAD_PASSWORD', message: 'Password is incorrect' }), "That password isn't right."],
-    ['400 without a code (Zod shape)', err(400, { message: 'Invalid input', errors: [] }), 'Enter your password.'],
+    ['400 without a code (Zod shape)', err(400, { message: 'Invalid input', details: [{ path: ['password'], message: 'Too short or too small' }] }), 'Enter your password.'],
     ['401', err(401, { message: 'Unauthorized' }), 'Your session ended, sign in again.'],
     ['403 CONTACT_SUPPORT', err(403, { code: 'CONTACT_SUPPORT', message: 'x' }), CONTACT_SUPPORT_TEXT],
     ['403 without a code (Origin guard) → friendlyErrorText, not the support text', err(403, { message: 'Cross-site request blocked' }), 'Cross-site request blocked'],

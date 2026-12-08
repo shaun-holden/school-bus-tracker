@@ -66,11 +66,11 @@ describe('Q261 app.ts global error handler', () => {
     for (const l of logged) expect(l).not.toContain('a@b.example');
   });
 
-  it('2. below 500 the message stays: a thrown error with status 400 → 400 with its message (today\'s behaviour)', async () => {
+  it('2. below 500 a fixed text (Q281): a thrown error with status 400 and no body-parser type → 400 "Bad request", never its message', async () => {
     captureErrors();
     const res = await throwingApp(Object.assign(new Error('q261 bad input'), { status: 400 })).get('/throw');
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'q261 bad input' });
+    expect(res.body).toEqual({ message: 'Bad request' });
     expect(errSpy).toHaveBeenCalledWith('Unhandled error:', 'Error');
   });
 
