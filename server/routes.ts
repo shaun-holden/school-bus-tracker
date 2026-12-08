@@ -1863,7 +1863,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               };
               
               await storage.createRouteStop(routeStop);
-              console.log('Created route stop for school:', school.name);
+              console.log('Created route stop for school:', school.id);
             }
           } catch (stopError) {
             console.error('Error creating route stop for school:', errorCode(stopError));
@@ -1968,7 +1968,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               };
               
               await storage.createRouteStop(routeStop);
-              console.log('Updated route stops for school:', school.name);
+              console.log('Updated route stops for school:', school.id);
             }
           } catch (stopError) {
             console.error('Error updating route stops for school:', errorCode(stopError));
@@ -3227,7 +3227,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(201).json(student);
     } catch (error: any) {
       console.error("Error creating student", pgError(error)?.code);
-      if (error?.name === 'ZodError') {
+      if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid student data", details: safeIssues(error.issues) });
       }
       res.status(500).json({ message: "Failed to create student" });
@@ -3351,7 +3351,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       // Never the raw error: a DB error carries the bound values (names, grade).
       console.error("Error updating student", pgError(error)?.code);
-      if (error?.name === 'ZodError') {
+      if (error instanceof z.ZodError) {
         return res.status(400).json({ message: "Invalid student data", details: safeIssues(error.issues) });
       }
       res.status(500).json({ message: "Failed to update student" });

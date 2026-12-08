@@ -10,6 +10,14 @@ import { allowedOrigins } from './origins';
 import { securityHeaders } from './securityHeaders';
 import { errorCode, isDbQueryError, pgError } from './dbErrors';
 
+// Q281: the reply for an error below 500, chosen by the body-parser error type
+// only. Never err.message: a JSON syntax error quotes the caller's body.
+export function clientErrorMessage(type: unknown): string {
+  if (type === 'entity.parse.failed') return 'Malformed JSON';
+  if (type === 'entity.too.large') return 'Request body too large';
+  return 'Bad request';
+}
+
 // Builds the Express app with every middleware and route in production order,
 // without seeding, without the client (dev or static) handlers, and without
 // listening. server/index.ts adds those; the integration harness uses this
@@ -167,10 +175,10 @@ export async function createApp(
     }
 
     const status = err.status || err.statusCode || 500;
-    // Q261: a 5xx never echoes the error's message (it can carry internals);
-    // below 500 (a bad JSON body 400, a too-large body 413) it is the client's
-    // own problem and the message stays.
-    const message = status >= 500 ? "Internal Server Error" : (err.message || "Internal Server Error");
+    // Q261: a 5xx never echoes the error's message (it can carry internals).
+    // Q281: below 500 it is a FIXED text too: a body-parser JSON syntax error's
+    // message can quote a piece of the caller's body.
+    const message = status >= 500 ? "Internal Server Error" : clientErrorMessage(err?.type);
 
     console.error('Unhandled error:', errorCode(err));
     res.status(status).json({ message });

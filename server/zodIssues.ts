@@ -13,6 +13,8 @@ const FIXED: Record<string, string> = {
   too_small: 'Too short or too small',
   too_big: 'Too long or too large',
   invalid_enum_value: 'Not an allowed value',
+  // Q273: Zod 4's name for the enum issue; same text, so an upgrade changes nothing.
+  invalid_value: 'Not an allowed value',
   invalid_literal: 'Not an allowed value',
   invalid_string: 'Wrong format',
 };
