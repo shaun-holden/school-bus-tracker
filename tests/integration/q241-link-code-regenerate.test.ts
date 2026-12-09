@@ -45,7 +45,16 @@ function gate(): Gate {
   const promise = new Promise<void>((r) => { open = r; });
   return { promise, open };
 }
-const timeout = (ms: number) => new Promise<'timeout'>((r) => setTimeout(() => r('timeout'), ms));
+// Q290: a timer that can be cleared, so a finished race leaves no open handle.
+function timeout(ms: number): { promise: Promise<'timeout'>; clear: () => void } {
+  let id: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<'timeout'>((r) => { id = setTimeout(() => r('timeout'), ms); });
+  return { promise, clear: () => clearTimeout(id) };
+}
+// Q290: B normally finishes in milliseconds; 8 s is a wide margin for a slow
+// runner and still well inside the integration test timeout (20 s). With one
+// shared lock key B would wait for A forever (A is held open), so it times out.
+const B_LIMIT_MS = 8000;
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -89,14 +98,16 @@ describe('Q241 regenerate leaves exactly one active code', () => {
       return real(...args);
     });
     const runA = regenerate(studentA);
+    const limit = timeout(B_LIMIT_MS);
     try {
       await reached.promise;
       // B must finish while A still holds its lock.
-      const resultB = await Promise.race([regenerate(studentB), timeout(3000)]);
+      const resultB = await Promise.race([regenerate(studentB), limit.promise]);
       expect(resultB, 'B finished while A was in progress').not.toBe('timeout');
       if (resultB === 'timeout') return;
       expect(resultB.studentId).toBe(studentB);
     } finally {
+      limit.clear();
       release.open();
       await runA.catch(() => undefined);
     }
