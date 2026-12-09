@@ -12,7 +12,7 @@
 // driver) with studentA3, and driverX (company A, assignedRouteId = routeB).
 import { describe, it, expect, beforeAll } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { directMessages, parentChildLinks, students, systemNotifications, users } from '@shared/schema';
+import { directMessages, parentChildLinks, routes, students, systemNotifications, users } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
 import { seedQ8Extras, insertUser, EMAILS, Q8_EMAILS, SEED_PASSWORD, type Q8Ids } from './seed';
 
@@ -66,6 +66,19 @@ beforeAll(async () => {
     .values({ companyId: h.ids.companyA, firstName: 'Q71-AonB', lastName: 'Seed', parentId: q8.parentA3, schoolId: h.ids.schoolA, routeId: h.ids.routeB })
     .returning({ id: students.id });
   studentAonB = aOnB.id;
+  // Q305: a message goes only to a contact, so parentA3 must be one of
+  // driverX's contacts for the send to reach the studentId check: a company-A
+  // route driven by driverX with a child linked to parentA3. driverX's
+  // assignedRouteId stays company B's routeB.
+  const [xRoute] = await h.db
+    .insert(routes)
+    .values({ companyId: h.ids.companyA, name: 'Q305-X-Route', driverId: q8.driverX, schoolId: h.ids.schoolA, busNumber: 'A-305' })
+    .returning({ id: routes.id });
+  const [xKid] = await h.db
+    .insert(students)
+    .values({ companyId: h.ids.companyA, firstName: 'Q305-XKid', lastName: 'Seed', parentId: q8.parentA3, schoolId: h.ids.schoolA, routeId: xRoute.id })
+    .returning({ id: students.id });
+  await h.db.insert(parentChildLinks).values({ parentId: q8.parentA3, studentId: xKid.id });
 
   // 7 logins (MAX_LOGINS_PER_FILE is 8).
   parentA = await h.loginAs('parentA');

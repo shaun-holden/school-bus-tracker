@@ -5213,6 +5213,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ============ DIRECT MESSAGING ROUTES ============
 
+  // Q305: the people `user` may message in `companyId` (its effective
+  // company). One list for both GET /api/messages/contacts and the send check
+  // in POST /api/messages, so the two can't drift. A master has none (Q20/Q62);
+  // a parent only while its school's parent portal is on, and only the drivers
+  // of its linked children's routes; a driver or Driver + Admin only the
+  // parents on its routes (getParentsForDriver). No company → [].
+  type MessagingContact = { id: string; name: string; role: string };
+  async function messagingContacts(
+    user: NonNullable<Awaited<ReturnType<typeof getCaller>>>,
+    companyId: string | null | undefined,
+  ): Promise<MessagingContact[]> {
+    if (isMasterAdminUser(user) || !companyId) return [];
+    if (user.role === 'parent') {
+      const company = await storage.getCompanyById(companyId);
+      if (!company?.parentPortalEnabled) return [];
+      const drivers = await storage.getDriversForParent(user.id, companyId);
+      return drivers.map(d => ({
+        id: d.id,
+        name: `${d.firstName || ''} ${d.lastName || ''}`.trim() || 'Driver', // never an email (Q65)
+        role: 'driver',
+      }));
+    }
+    if (isMessagingDriverRole(user.role)) {
+      // Q300: a Driver + Admin lists exactly a driver's parents (its own routes).
+      const parents = await storage.getParentsForDriver(user.id, companyId);
+      return parents.map(p => ({
+        id: p.id,
+        name: `${p.firstName || ''} ${p.lastName || ''}`.trim() || 'Parent', // never an email (Q65)
+        role: 'parent',
+      }));
+    }
+    return [];
+  }
+
   // Get list of available contacts for messaging
   app.get('/api/messages/contacts', isAuthenticated, async (req: any, res) => {
     try {
@@ -5236,43 +5270,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json([]);
       }
 
-      // Check if parent portal is enabled for parent users
       let effectiveCompanyId = user.companyId;
-      if (user.role === 'parent') {
-        // If parent has no companyId, try to infer from linked children
-        // Q257: no preference here; several schools → null → [] below.
-        if (!effectiveCompanyId) {
-          effectiveCompanyId = inferParentCompanyId(await storage.getLinkedStudentsByParentId(userId));
-        }
-        if (!effectiveCompanyId) {
-          return res.json([]);
-        }
-        const company = await storage.getCompanyById(effectiveCompanyId);
-        if (!company?.parentPortalEnabled) {
-          return res.json([]);
-        }
+      // If parent has no companyId, try to infer from linked children.
+      // Q257: no preference here; several schools → null → [].
+      if (user.role === 'parent' && !effectiveCompanyId) {
+        effectiveCompanyId = inferParentCompanyId(await storage.getLinkedStudentsByParentId(userId));
       }
 
-      let contacts: { id: string; name: string; role: string }[] = [];
-
-      if (user.role === 'parent') {
-        const drivers = await storage.getDriversForParent(userId, effectiveCompanyId || undefined);
-        contacts = drivers.map(d => ({
-          id: d.id,
-          name: `${d.firstName || ''} ${d.lastName || ''}`.trim() || 'Driver', // never an email (Q65)
-          role: 'driver'
-        }));
-      } else if (isMessagingDriverRole(user.role)) {
-        // Q300: a Driver + Admin lists exactly a driver's parents (its own routes).
-        const parents = user.companyId ? await storage.getParentsForDriver(userId, user.companyId) : [];
-        contacts = parents.map(p => ({
-          id: p.id,
-          name: `${p.firstName || ''} ${p.lastName || ''}`.trim() || 'Parent', // never an email (Q65)
-          role: 'parent'
-        }));
-      }
-
-      res.json(contacts);
+      // Q305: the same list the send handler checks recipients against.
+      res.json(await messagingContacts(user, effectiveCompanyId));
     } catch (error) {
       console.error("Error fetching contacts", pgError(error)?.code);
       res.status(500).json({ message: "Failed to fetch contacts" });
@@ -5422,6 +5428,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ? await storage.isParentLinkedToCompany(recipientId, effectiveCompanyId)
         : recipient.companyId === effectiveCompanyId;
       if (!recipientInCompany) {
+        return res.status(404).json({ message: "Recipient not found" });
+      }
+      // Q305: the recipient must be one of the sender's contacts (the same
+      // list as GET /api/messages/contacts, in this effective company), so a
+      // crafted id can't reach another route's parent, an admin or another
+      // driver. Same 404 as a missing user; checked before any write or push.
+      // An old thread with someone who is no longer a contact can be read
+      // but not answered.
+      const contacts = await messagingContacts(user, effectiveCompanyId);
+      if (!contacts.some(c => c.id === recipientId)) {
         return res.status(404).json({ message: "Recipient not found" });
       }
 

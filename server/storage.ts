@@ -2937,6 +2937,20 @@ export class DatabaseStorage implements IStorage {
     if (!companyId) return [];
     const driverRoutes = await this.getRoutesByDriverId(driverId);
     const routeIds = driverRoutes.filter(r => r.companyId === companyId).map(r => r.id);
+    // Q305 / Q71: the driver's assigned route counts too (the send handler's
+    // studentId rule already accepts it), still only inside companyId.
+    const [driver] = await db
+      .select({ assignedRouteId: users.assignedRouteId })
+      .from(users)
+      .where(eq(users.id, driverId));
+    const assigned = driver?.assignedRouteId;
+    if (assigned && !routeIds.includes(assigned)) {
+      const [route] = await db
+        .select({ id: routes.id })
+        .from(routes)
+        .where(and(eq(routes.id, assigned), eq(routes.companyId, companyId)));
+      if (route) routeIds.push(route.id);
+    }
     if (routeIds.length === 0) return [];
 
     // Q89: the same parent fence as getParentRecipientsForRouteEvent.
