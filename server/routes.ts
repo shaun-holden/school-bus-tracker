@@ -22,7 +22,7 @@ import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload } from "./pushEvents";
-import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging } from "./tenant";
+import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging, isMessagingDriverRole } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 import { safeIssues } from "./zodIssues";
 import { parentStudentView } from "./parentStudentView";
@@ -5262,7 +5262,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           name: `${d.firstName || ''} ${d.lastName || ''}`.trim() || 'Driver', // never an email (Q65)
           role: 'driver'
         }));
-      } else if (user.role === 'driver') {
+      } else if (isMessagingDriverRole(user.role)) {
+        // Q300: a Driver + Admin lists exactly a driver's parents (its own routes).
         const parents = user.companyId ? await storage.getParentsForDriver(userId, user.companyId) : [];
         contacts = parents.map(p => ({
           id: p.id,
@@ -5436,9 +5437,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (user.role === 'parent') {
           senderLinkedStudents ??= await storage.getLinkedStudentsByParentId(userId);
           related = senderLinkedStudents.some(s => s.id === student.id);
-        } else if (user.role === 'driver' && student.routeId) {
+        } else if (isMessagingDriverRole(user.role) && student.routeId) {
           // Q71: the driver's assigned route counts too (like the driver
-          // system-notification rule), still inside the company.
+          // system-notification rule), still inside the company. Q300: a
+          // Driver + Admin follows the same rule (its own routes only).
           if (student.routeId === user.assignedRouteId) {
             related = await isRouteInCompany(student.routeId, effectiveCompanyId);
           } else {
@@ -5466,7 +5468,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const senderName = ('_masterAdminImpersonating' in user && user._masterAdminImpersonating === true) ? 'School staff'
         : user.firstName
         ? `${user.firstName}${user.lastName ? ` ${user.lastName.charAt(0)}.` : ''}`
-        : user.role === 'driver' ? 'Your driver'
+        : isMessagingDriverRole(user.role) ? 'Your driver'
         : user.role === 'parent' ? 'A parent'
         : 'School staff';
       // A push failure must not fail the request: the message is already saved.

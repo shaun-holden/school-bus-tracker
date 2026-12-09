@@ -17,7 +17,6 @@ let master: Agent;
 let parentA: Agent;
 let driverA: Agent;
 let adminA: Agent;
-let driverAdminA: Agent;
 let noNameDriver: string;
 
 const send = () => vi.mocked(pushService.sendToUsers);
@@ -35,13 +34,12 @@ beforeAll(async () => {
   const [m] = await h.db.select().from(users).where(eq(users.id, h.ids.master));
   expect(m.firstName).toBeTruthy();
 
-  // 5 logins (MAX_LOGINS_PER_FILE is 8).
+  // 4 logins (MAX_LOGINS_PER_FILE is 8).
   master = await h.loginAs('master');
   expect((await master.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({})).status).toBe(200);
   parentA = await h.loginAs('parentA');
   driverA = await h.loginAs('driverA');
   adminA = await h.loginAs('adminA');
-  driverAdminA = await h.loginAs('driverAdminA');
 });
 
 beforeEach(() => {
@@ -64,9 +62,11 @@ describe('Q62 sending', () => {
     expect(send()).toHaveBeenCalledTimes(1);
   });
 
-  for (const who of ['adminA', 'driverAdminA'] as const) {
+  // Q300: a Driver + Admin now messages like a driver (tests/integration/q300-*),
+  // so only a plain admin stays refused here.
+  for (const who of ['adminA'] as const) {
     it(`${who} → POST /api/messages to parentA is 403 "Only parents and drivers can send messages", no message row (red if canAccessMessaging is removed from POST /api/messages)`, async () => {
-      const agent = who === 'adminA' ? adminA : driverAdminA;
+      const agent = adminA;
       const rows = async () => (await h.db.select().from(directMessages).where(eq(directMessages.senderId, h.ids[who]))).length;
       const before = await rows();
       const res = await agent.post('/api/messages').send({ recipientId: h.ids.parentA, content: `${who} to parent` });

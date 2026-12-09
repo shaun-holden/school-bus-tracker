@@ -2881,13 +2881,15 @@ export class DatabaseStorage implements IStorage {
   // push for an event in companyId. One query, distinct ids:
   //  - no company / no ids -> []; inner join on the companyId PARAMETER, so a
   //    missing company returns [].
-  //  - user active (coalesce true); role parent or driver only (never admin,
-  //    driver_admin or master_admin).
+  //  - user active (coalesce true); role parent, driver or driver_admin only
+  //    (Q300: a Driver + Admin is kept exactly like a driver; never admin or
+  //    master_admin).
   //  - company approved and active (coalesce true).
-  //  - 2A: parents only while the company's parent portal is on; drivers
-  //    unaffected.
-  //  - tenant: user of this company, OR a null-company parent with a linked
-  //    child (a parentChildLinks row) in this company (links only, Q192).
+  //  - 2A: parents only while the company's parent portal is on; drivers and
+  //    a Driver + Admin unaffected.
+  //  - tenant: user of this company (every driver / driver_admin must be),
+  //    OR a null-company parent with a linked child (a parentChildLinks row)
+  //    in this company (links only, Q192).
   async filterPushRecipients(userIds: string[], companyId: string | null | undefined): Promise<string[]> {
     if (!companyId) return [];
     const ids = Array.from(new Set(userIds));
@@ -2918,7 +2920,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         inArray(users.id, ids),
         sql`coalesce(${users.isActive}, true) = true`,
-        inArray(users.role, ['parent', 'driver']),
+        inArray(users.role, ['parent', 'driver', 'driver_admin']),
         eq(companies.status, 'approved'),
         sql`coalesce(${companies.isActive}, true) = true`,
         or(ne(users.role, 'parent'), sql`coalesce(${companies.parentPortalEnabled}, false) = true`),
