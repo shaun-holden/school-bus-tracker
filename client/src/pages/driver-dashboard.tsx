@@ -16,7 +16,8 @@ import AppNavigation from "@/components/shared/Navigation";
 import { MessagingPortal } from "@/components/shared/MessagingPortal";
 import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
 import { parseInitialTab } from "@/lib/pushRoutes";
-import { useSearch } from "wouter";
+import { Link, useSearch } from "wouter";
+import { showViewSwitch } from "@/lib/driverView";
 import { Geolocation } from "@capacitor/geolocation";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -1164,6 +1165,15 @@ export default function DriverDashboard() {
               <p className="text-blue-100 text-sm sm:text-base">Comprehensive bus fleet and student management</p>
             </div>
             <div className="flex items-center space-x-3">
+              {/* Q294: a Driver + Admin can switch back to the admin dashboard. */}
+              {showViewSwitch(user) && (
+                <Button asChild size="sm" variant="secondary" data-testid="button-admin-view">
+                  <Link href="/">
+                    <Settings className="w-4 h-4 mr-2" />
+                    Admin view
+                  </Link>
+                </Button>
+              )}
               {isOnDuty && (
                 <Button
                   onClick={() => arriveHomebaseMutation.mutate()}
