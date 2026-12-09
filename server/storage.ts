@@ -2560,11 +2560,29 @@ export class DatabaseStorage implements IStorage {
     return await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
 
+      // Q290: tenant-scoped in storage too (the route already checked the
+      // student's company). With a companyId, only that company's codes are
+      // revoked, plus a legacy code with no companyId (a master's code before
+      // Q228) when the student itself is in that company. A null companyId
+      // (the student has no school) keeps today's behaviour: by studentId.
       await tx.update(linkCodes)
         .set({ status: 'revoked' })
         .where(and(
           eq(linkCodes.studentId, studentId),
-          eq(linkCodes.status, 'active')
+          eq(linkCodes.status, 'active'),
+          companyId
+            ? or(
+                eq(linkCodes.companyId, companyId),
+                and(
+                  isNull(linkCodes.companyId),
+                  exists(
+                    tx.select({ one: sql`1` })
+                      .from(students)
+                      .where(and(eq(students.id, studentId), eq(students.companyId, companyId))),
+                  ),
+                ),
+              )
+            : undefined,
         ));
 
       return await this.generateLinkCode(studentId, createdById, undefined, undefined, companyId || undefined, tx);
@@ -3606,7 +3624,8 @@ export class DatabaseStorage implements IStorage {
 
   // Device token operations (push notifications)
   // One transaction, serialized per token by an advisory lock:
-  //  a. lock on hashtext(token);
+  //  a. lock on hashtext('device-token:' || token) (Q290: prefixed like the
+  //     other advisory locks, so it never shares a key with them);
   //  b. deactivate this token/platform for every OTHER user (device changed hands);
   //  c. reactivate the caller's existing row, or insert one;
   //  d. cap the caller at 10 active rows (oldest updated_at first, NULLs oldest),
@@ -3614,7 +3633,8 @@ export class DatabaseStorage implements IStorage {
   async registerDeviceToken(userId: string, token: string, platform: string): Promise<DeviceToken> {
     const MAX_ACTIVE_TOKENS_PER_USER = 10;
     return await db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${token}))`);
+      const lockKey = `device-token:${token}`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
 
       await tx.update(deviceTokens)
         .set({ isActive: false, updatedAt: sql`now()` })
