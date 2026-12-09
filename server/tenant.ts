@@ -63,14 +63,22 @@ export function isParentRole(roleOrUser: any): boolean {
   return role === 'parent' || role === 'master_admin' || roleOrUser._masterAdminImpersonating === true;
 }
 
-// Messaging is for parents and drivers. A master admin has no messaging,
-// except while impersonating a school (Q19). A bare role string can't carry
-// the impersonation flag, so 'master_admin' as a string is always false.
+// Q300: the roles that message parents as "the driver": a plain driver and a
+// Driver + Admin (same reach: parents on its own routes). Never isDriverRole,
+// which also lets a master through (a master has no messaging, Q20/Q62).
+export function isMessagingDriverRole(role: string | undefined | null): boolean {
+  return role === 'driver' || role === 'driver_admin';
+}
+
+// Messaging is for parents, drivers and a Driver + Admin (Q300); a plain
+// admin has none. A master admin has no messaging, except while
+// impersonating a school (Q19). A bare role string can't carry the
+// impersonation flag, so 'master_admin' as a string is always false.
 export function canAccessMessaging(roleOrUser: any): boolean {
   if (typeof roleOrUser === 'string' || roleOrUser == null) {
-    return roleOrUser === 'parent' || roleOrUser === 'driver';
+    return roleOrUser === 'parent' || isMessagingDriverRole(roleOrUser);
   }
   const role = roleOrUser.role;
-  if (role === 'parent' || role === 'driver') return true;
+  if (role === 'parent' || isMessagingDriverRole(role)) return true;
   return role === 'master_admin' && roleOrUser._masterAdminImpersonating === true;
 }

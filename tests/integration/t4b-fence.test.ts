@@ -1,5 +1,5 @@
 // T4b: storage.filterPushRecipients(userIds, companyId), the push fence every
-// event goes through. Kept: active parent/driver users of an approved, active
+// event goes through. Kept: active parent/driver/driver_admin (Q300) users of an approved, active
 // company; a parent only when that company's parent portal is on (decision
 // 2A); a NULL-company parent only when linked (a link row; students.parentId
 // grants nothing, Q192) to a student of that company. Real Postgres; foreign rows seeded and
@@ -68,8 +68,8 @@ describe('T4b filterPushRecipients', () => {
     expect(await keep([inactiveParentA, h.ids.parentA])).toEqual([h.ids.parentA]);
   });
 
-  it('adminA and driver_admin A are dropped (red if the role filter is dropped)', async () => {
-    expect(await keep([h.ids.adminA, h.ids.driverAdminA, h.ids.driverA])).toEqual([h.ids.driverA]);
+  it('adminA is dropped and driver_admin A is kept like a driver (Q300; red if the role filter is dropped or loses driver_admin)', async () => {
+    expect((await keep([h.ids.adminA, h.ids.driverAdminA, h.ids.driverA])).sort()).toEqual([h.ids.driverAdminA, h.ids.driverA].sort());
   });
 
   it('a null or empty companyId returns [] without running a query (red if the null-companyId short-circuit is removed; the inner join alone would also give [])', async () => {

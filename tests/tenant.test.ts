@@ -194,19 +194,22 @@ describe('tenant - canAccessMessaging', () => {
     expect(canAccessMessaging('master_admin')).toBe(false);
   });
 
-  it('string form: admin, driver_admin and unknown roles fail', () => {
+  it('string form: driver_admin passes (Q300: messages like a driver)', () => {
+    expect(canAccessMessaging('driver_admin')).toBe(true);
+  });
+
+  it('string form: admin and unknown roles fail', () => {
     expect(canAccessMessaging('admin')).toBe(false);
-    expect(canAccessMessaging('driver_admin')).toBe(false);
     expect(canAccessMessaging('unknown')).toBe(false);
     expect(canAccessMessaging(null)).toBe(false);
     expect(canAccessMessaging(undefined)).toBe(false);
   });
 
-  it('object form: parent and driver pass; admin and driver_admin fail', () => {
+  it('object form: parent, driver and driver_admin (Q300) pass; admin fails', () => {
     expect(canAccessMessaging({ role: 'parent' })).toBe(true);
     expect(canAccessMessaging({ role: 'driver' })).toBe(true);
+    expect(canAccessMessaging({ role: 'driver_admin' })).toBe(true);
     expect(canAccessMessaging({ role: 'admin' })).toBe(false);
-    expect(canAccessMessaging({ role: 'driver_admin' })).toBe(false);
   });
 
   it('object form: a master admin passes only while impersonating (Q19)', () => {
@@ -217,7 +220,6 @@ describe('tenant - canAccessMessaging', () => {
 
   it('object form: a non-master carrying the impersonation flag fails', () => {
     expect(canAccessMessaging({ role: 'admin', _masterAdminImpersonating: true })).toBe(false);
-    expect(canAccessMessaging({ role: 'driver_admin', _masterAdminImpersonating: true })).toBe(false);
     expect(canAccessMessaging({ _masterAdminImpersonating: true })).toBe(false);
   });
 });
