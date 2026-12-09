@@ -7,7 +7,7 @@
 // message push now goes through the fence like every other event).
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { companies } from '@shared/schema';
+import { companies, parentChildLinks, routes, students } from '@shared/schema';
 import { pushService } from '../../server/pushService';
 import { useIntegrationHarness, type Agent } from './harness';
 import { insertUser, SEED_PASSWORD } from './seed';
@@ -35,6 +35,9 @@ beforeAll(async () => {
     { email: NO_NAME_EMAIL, firstName: null, lastName: null, role: 'parent', companyId: h.ids.companyA },
     { password: true },
   );
+  // Q305: a message goes only to a contact, so the no-name parent has a child
+  // on driverA's routeA (studentA).
+  await h.db.insert(parentChildLinks).values({ parentId: noNameParentId, studentId: h.ids.studentA });
   // 4 logins (MAX_LOGINS_PER_FILE is 8).
   const agent = h.anon();
   expect((await h.loginAttempt(NO_NAME_EMAIL, SEED_PASSWORD, agent)).status).toBe(200);
@@ -72,12 +75,16 @@ describe('T4a message push sender', () => {
 });
 
 describe('T4b message push through the fence', () => {
-  it('decision 2A: with the parent portal off, a driver who gets a message from another driver is still pushed (the portal rule only drops parents)', async () => {
+  // Q305: a driver is never another driver's contact, and a parent has no
+  // contacts with the portal off, so no message can reach a driver while the
+  // portal is off. The fence's own 2A rule (drivers kept, parents dropped) is
+  // still pinned in t4b-fence.test.ts.
+  it('decision 2A + Q305: with the parent portal off, driver → another driver is refused (404, no push): drivers are not each other\'s contacts', async () => {
     await h.db.update(companies).set({ parentPortalEnabled: false }).where(eq(companies.id, h.ids.companyA));
     try {
       const res = await driverA.post('/api/messages').send({ recipientId: h.ids.driverA2, content: 'Shift swap?' });
-      expect(res.status).toBe(200);
-      expect(onlyPush().ids).toEqual([h.ids.driverA2]);
+      expect(res.status).toBe(404);
+      expect(pushMock()).not.toHaveBeenCalled();
     } finally {
       await h.db.update(companies).set({ parentPortalEnabled: true }).where(eq(companies.id, h.ids.companyA));
     }
@@ -88,6 +95,17 @@ describe('T4b message push through the fence', () => {
       { email: 't4b-inactive-driver@sbt.test', firstName: 'A-Gone', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, isActive: false },
       { password: false },
     );
+    // Q305: the inactive driver drives a route with parentA's child on it, so
+    // it is one of parentA's contacts and the send reaches the push fence.
+    const [r] = await h.db
+      .insert(routes)
+      .values({ companyId: h.ids.companyA, name: 'T4b-Gone-Route', driverId: inactive, schoolId: h.ids.schoolA, busNumber: 'A-404' })
+      .returning({ id: routes.id });
+    const [kid] = await h.db
+      .insert(students)
+      .values({ companyId: h.ids.companyA, firstName: 'T4b-GoneKid', lastName: 'Seed', parentId: h.ids.parentA, schoolId: h.ids.schoolA, routeId: r.id })
+      .returning({ id: students.id });
+    await h.db.insert(parentChildLinks).values({ parentId: h.ids.parentA, studentId: kid.id });
     const res = await parentA.post('/api/messages').send({ recipientId: inactive, content: 'Hello?' });
     expect(res.status).toBe(200);
     expect(pushMock()).not.toHaveBeenCalled();
