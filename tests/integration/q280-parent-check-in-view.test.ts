@@ -46,6 +46,10 @@ beforeAll(async () => {
     busId: h.ids.busA,
     deviceId: DEVICE,
     status: 'boarded',
+    // The app's own writes pass new Date() (drizzle writes UTC wall time); the
+    // column default is the DB session's local time, which falls on another
+    // tenant day late in the evening (Q295 run, 03:00 EST).
+    checkInDate: new Date(),
     boardedAt: new Date(),
   });
   await h.db.insert(studentAttendance).values({
@@ -54,6 +58,7 @@ beforeAll(async () => {
     driverId,
     routeId: h.ids.routeA,
     status: 'present',
+    attendanceDate: new Date(),
     notes: 'q280 driver note',
   });
   const [own] = await h.db
