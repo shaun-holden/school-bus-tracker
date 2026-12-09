@@ -61,8 +61,9 @@ beforeAll(async () => {
   const assigned = await routeWithLinkedChild('Q305-Assigned', null, parentAssigned);
   studentAssigned = assigned.studentId;
   // A company-A driver who drives nothing and is only ASSIGNED routeAssigned.
+  // Q305b: on duty (an off-duty driver's assignedRouteId grants nothing).
   assignedDriverId = await insertUser(
-    { email: ASSIGNED_EMAIL, firstName: 'Q305-Assigned', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, assignedRouteId: assigned.routeId },
+    { email: ASSIGNED_EMAIL, firstName: 'Q305-Assigned', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, assignedRouteId: assigned.routeId, isOnDuty: true },
     { password: true },
   );
 

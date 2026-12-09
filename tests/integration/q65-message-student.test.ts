@@ -54,9 +54,10 @@ beforeAll(async () => {
   await h.db.insert(parentChildLinks).values({ parentId: h.ids.parentNull, studentId: h.ids.studentA }).onConflictDoNothing();
 
   // Q71: a company-A driver only ASSIGNED to routeA2 (routeA2 has no driverId;
-  // studentA3 is on it).
+  // studentA3 is on it). Q305b: on duty (an off-duty driver's assignedRouteId
+  // grants no contacts).
   assignedDriverId = await insertUser(
-    { email: ASSIGNED_DRIVER_EMAIL, firstName: 'Q71-Assigned', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, assignedRouteId: q8.routeA2 },
+    { email: ASSIGNED_DRIVER_EMAIL, firstName: 'Q71-Assigned', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, assignedRouteId: q8.routeA2, isOnDuty: true },
     { password: true },
   );
   // Q71: a company-A student on company B's routeB (bad data). driverX
