@@ -21,6 +21,7 @@ import { apiRequest, queryClient, API_TIMEOUT_MESSAGE } from "@/lib/queryClient"
 import { apiUrl } from "@/lib/apiBase";
 import { Link } from "wouter";
 import { showRebuyNotice, type PendingStatus } from "@/lib/onboardingRoute";
+import { showViewSwitch } from "@/lib/driverView";
 import { formatStoredDate } from "@/lib/localDate";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { useForm } from "react-hook-form";
@@ -2893,6 +2894,15 @@ export default function AdminDashboard() {
               <p className="text-blue-100">Comprehensive fleet and operations management</p>
             </div>
             <div className="flex items-center space-x-4">
+              {/* Q294: a Driver + Admin can switch to the driver screen. */}
+              {showViewSwitch(user) && (
+                <Button asChild size="sm" variant="secondary" data-testid="button-driver-view">
+                  <Link href="/driver">
+                    <Car className="w-4 h-4 mr-1" />
+                    Driver view
+                  </Link>
+                </Button>
+              )}
               <Badge variant="secondary" className="bg-green-500">
                 <CheckCircle className="w-4 h-4 mr-1" />
                 System Online

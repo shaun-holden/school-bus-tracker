@@ -11,6 +11,7 @@ import { useWebPush } from "@/hooks/use-web-push";
 import { useNativePush } from "@/hooks/use-native-push";
 import { pushRoutes, backButtonAction } from "@/lib/pushRoutes";
 import { pendingAdminTarget, isLiveStatus, PAID_FLAG_KEY } from "@/lib/onboardingRoute";
+import { canOpenDriverView } from "@/lib/driverView";
 import { pendingRoleToApply, clearPendingRole, clearJustSignedUp } from "@/lib/pendingRole";
 import { initPushTap, subscribePushTap, takePendingPushTap, hasPendingPushTap } from "@/lib/pushTap";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -205,6 +206,8 @@ function Router() {
           {(user?.role === 'master_admin' || ((user?.role === 'admin' || user?.role === 'driver_admin') && isCompanyActive)) && <Route path="/" component={AdminDashboard} />}
           {/* Master admin can view any dashboard */}
           {user?.role === 'master_admin' && <Route path="/driver" component={DriverDashboard} />}
+          {/* Q294: a Driver + Admin of an active school also has the driver view */}
+          {canOpenDriverView(user) && <Route path="/driver" component={DriverDashboard} />}
           {user?.role === 'master_admin' && <Route path="/parent" component={ParentDashboard} />}
           {user?.role === 'master_admin' && <Route path="/parent/notifications" component={ParentNotifications} />}
           {user?.role === 'master_admin' && <Route path="/admin" component={AdminDashboard} />}
