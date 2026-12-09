@@ -97,6 +97,7 @@ describe('Q297 (3) one refresh per pull (createPullGesture)', () => {
 describe('Q297 (2) hook and page wiring (source pins: the suite renders no pages)', () => {
   const hook = read('client/src/hooks/use-pull-to-refresh.ts');
   const page = read('client/src/pages/parent-dashboard.tsx');
+  const indicator = read('client/src/components/parent/PullToRefreshIndicator.tsx');
 
   it('the hook listens to touch events only (no mouse/pointer: desktop does nothing), all passive, and removes them on unmount', () => {
     for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
@@ -109,12 +110,12 @@ describe('Q297 (2) hook and page wiring (source pins: the suite renders no pages
     expect(hook).toContain('createPullGesture(');
   });
 
-  it('the parent dashboard refetches its active queries on a pull and shows the indicator', () => {
-    expect(page).toContain('usePullToRefresh(() => queryClient.refetchQueries({ type: \'active\' }))');
-    expect(page).toContain('data-testid="pull-to-refresh-indicator"');
-    expect(page).toContain('Release to refresh');
-    // The hook runs before the page's early returns (React hook order).
-    expect(page.indexOf('usePullToRefresh(')).toBeLessThan(page.indexOf('if (isLoading || studentsLoading)'));
+  it('the parent dashboard refetches its active queries on a pull and shows the indicator (Q297b: through PullToRefreshIndicator)', () => {
+    expect(page).toContain("const refreshPage = () => queryClient.refetchQueries({ type: 'active' });");
+    expect(page).toContain('<PullToRefreshIndicator onRefresh={refreshPage} />');
+    expect(indicator).toContain('usePullToRefresh(onRefresh, stripRef)');
+    expect(indicator).toContain('data-testid="pull-to-refresh-indicator"');
+    expect(indicator).toContain('Release to refresh');
   });
 
   it('only the parent dashboard uses it for now', () => {
