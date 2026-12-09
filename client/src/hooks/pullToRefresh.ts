@@ -40,7 +40,8 @@ export interface PullState {
 }
 
 export interface PullGesture {
-  start(x: number, y: number, scrollTop: number): void;
+  /** `target`: where the touch began; a map or a scrolled inner area blocks the pull. */
+  start(x: number, y: number, scrollTop: number, target?: PullTargetNode | null): void;
   move(x: number, y: number): PullState;
   /** Ends the gesture; returns the refresh promise when it refreshed, else null. */
   end(): Promise<void> | null;
@@ -52,6 +53,7 @@ export function createPullGesture(
   onRefresh: () => Promise<unknown> | void,
   onChange: (s: PullState) => void = () => {},
   threshold: number = PULL_THRESHOLD_PX,
+  overflowOf: OverflowOf = domOverflowOf,
 ): PullGesture {
   let begin: PullStart | null = null;
   let last = { x: 0, y: 0 };
@@ -65,8 +67,12 @@ export function createPullGesture(
   };
 
   return {
-    start(x, y, scrollTop) {
+    start(x, y, scrollTop, target) {
       if (current.refreshing) return;
+      if (pullBlockedByTarget(target, overflowOf)) {
+        begin = null;
+        return;
+      }
       begin = { x, y, scrollTop };
       last = { x, y };
     },
@@ -106,5 +112,58 @@ export function createPullGesture(
     state() {
       return current;
     },
+  };
+}
+
+// Q297b (I2): a touch that starts on the bus map or inside an inner scroll
+// area that isn't at its own top is that element's drag, not a page pull.
+// Structural types so the rule is tested without a DOM: a real Element fits.
+export interface PullTargetNode {
+  parentElement: PullTargetNode | null;
+  scrollTop?: number;
+  classList?: { contains(name: string): boolean };
+  hasAttribute?(name: string): boolean;
+}
+
+/** The element's computed overflow-y ('' when there is no DOM). */
+export type OverflowOf = (el: PullTargetNode) => string;
+
+export const domOverflowOf: OverflowOf = (el) =>
+  typeof getComputedStyle === "function" ? getComputedStyle(el as unknown as Element).overflowY : "";
+
+const MAX_ANCESTORS = 64;
+
+/** True when a touch starting at `target` must not start a pull. */
+export function pullBlockedByTarget(target: PullTargetNode | null | undefined, overflowOf: OverflowOf = domOverflowOf): boolean {
+  let el: PullTargetNode | null | undefined = target;
+  for (let i = 0; el && i < MAX_ANCESTORS; i++, el = el.parentElement) {
+    if (el.classList?.contains("leaflet-container")) return true;
+    const overflowY = overflowOf(el);
+    const scroller =
+      overflowY === "auto" || overflowY === "scroll" || el.hasAttribute?.("data-radix-scroll-area-viewport") === true;
+    if (scroller && (el.scrollTop ?? 0) > 0) return true;
+  }
+  return false;
+}
+
+// Q297b (I1): only the phase is React state; the strip height follows the
+// finger through a ref, so a move re-renders nothing.
+export type PullPhase = "idle" | "pulling" | "ready" | "refreshing";
+
+export function pullPhase(s: PullState): PullPhase {
+  if (s.refreshing) return "refreshing";
+  if (s.ready) return "ready";
+  return s.distance > 0 ? "pulling" : "idle";
+}
+
+/** Wraps an onChange so `onPhase` fires only when the phase changes. */
+export function createPhaseTracker(onPhase: (p: PullPhase) => void): (s: PullState) => void {
+  let last: PullPhase = "idle";
+  return (s) => {
+    const p = pullPhase(s);
+    if (p !== last) {
+      last = p;
+      onPhase(p);
+    }
   };
 }
