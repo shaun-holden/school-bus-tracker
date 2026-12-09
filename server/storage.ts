@@ -415,6 +415,16 @@ type ParentChildScope = {
   companyIds: string[];
 };
 
+// Q295: deactivateDriver (archive) appends `_deleted_<ms>` to the email so the
+// address can be reused. A row carrying it is an archived account, whatever
+// its isActive says.
+export const ARCHIVED_EMAIL_SUFFIX = /_deleted_\d+$/;
+const ARCHIVED_EMAIL_SQL = '_deleted_[0-9]+$';
+/** The address before archiving, or null when the email carries no archive suffix. */
+export function emailBeforeArchive(email: string | null): string | null {
+  return email && ARCHIVED_EMAIL_SUFFIX.test(email) ? email.replace(ARCHIVED_EMAIL_SUFFIX, '') : null;
+}
+
 export class DatabaseStorage implements IStorage {
   // User operations
   async getUser(id: string): Promise<User | undefined> {
@@ -480,7 +490,9 @@ export class DatabaseStorage implements IStorage {
         and(
           or(eq(users.role, 'driver'), eq(users.role, 'driver_admin')),
           eq(users.companyId, companyId),
-          eq(users.isActive, true)
+          eq(users.isActive, true),
+          // Q295: never an archived (suffixed) email, even if isActive was turned back on.
+          sql`coalesce(${users.email}, '') !~ ${ARCHIVED_EMAIL_SQL}`
         )
       )
       .orderBy(asc(users.lastName), asc(users.firstName));
@@ -494,7 +506,8 @@ export class DatabaseStorage implements IStorage {
         and(
           or(eq(users.role, 'driver'), eq(users.role, 'driver_admin')),
           eq(users.companyId, companyId),
-          eq(users.isActive, false)
+          // Q295: an archived (suffixed) email is listed here even if isActive is true.
+          or(eq(users.isActive, false), sql`coalesce(${users.email}, '') ~ ${ARCHIVED_EMAIL_SQL}`)
         )
       )
       .orderBy(asc(users.lastName), asc(users.firstName));
@@ -563,15 +576,32 @@ export class DatabaseStorage implements IStorage {
       return undefined;
     }
 
+    // Q295: archiving appended `_deleted_<ms>` to the email (and removed the
+    // password). Reactivating used to leave that email, so the driver was
+    // listed Active yet could never sign in or get a reset link. Restore the
+    // original address; the driver then sets a password with "Forgot
+    // password". If another account now holds that address, refuse (the
+    // route answers its not-found 404) and the driver stays archived.
+    const originalEmail = emailBeforeArchive(driver.email);
+    if (originalEmail !== null) {
+      const [taken] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(sql`lower(${users.email}) = lower(${originalEmail})`, ne(users.id, driverId)))
+        .limit(1);
+      if (taken) return undefined;
+    }
+
     const [updatedDriver] = await db
       .update(users)
-      .set({ 
+      .set({
         isActive: true,
-        updatedAt: new Date() 
+        ...(originalEmail !== null ? { email: originalEmail } : {}),
+        updatedAt: new Date()
       })
       .where(eq(users.id, driverId))
       .returning();
-    
+
     return updatedDriver;
   }
 
