@@ -28,6 +28,7 @@ import { safeIssues } from "./zodIssues";
 import { parentStudentView } from "./parentStudentView";
 import { parentAttendanceView, parentBusView, parentCheckInView } from "./parentCheckInView";
 import { gpsSimulatorEnabled } from "./gpsSimulator";
+import { setupLinkForReply } from "./stagingInviteLinks";
 
 // Re-fetch the CALLER (never another user). Keeps the fresh DB row (current
 // role and isActive) and re-applies the impersonation overlay for a master
@@ -854,6 +855,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const driver = await storage.createDriver(processedData);
 
       // Automatically send invitation email if driver has an email address
+      // Q296: the setup link, for the reply on staging only (never logged).
+      let driverSetupUrl: string | null = null;
       if (driver.email && user.companyId) {
         try {
           const company = await storage.getCompanyById(user.companyId);
@@ -866,13 +869,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           // Create invitation record
           await storage.createDriverInvitation(driver.id, driver.email, user.companyId, tokenHash, expiresAt);
+          driverSetupUrl = buildPasswordSetupUrl(token);
 
           // Send invitation email
           await sendDriverInvitationEmail(
             driver.email,
             `${driver.firstName || ''} ${driver.lastName || ''}`.trim() || 'Driver',
             companyName,
-            buildPasswordSetupUrl(token)
+            driverSetupUrl
           );
 
           console.log(`Driver invitation email sent for driver ${driver.id}`);
@@ -882,7 +886,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      res.json(driver);
+      res.json({ ...driver, ...setupLinkForReply(req.get('host'), driverSetupUrl) });
     } catch (error) {
       console.error("Error creating driver:", errorCode(error));
       if (error instanceof z.ZodError) {
@@ -929,6 +933,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       // Send invitation email
+      // Q296: the setup link, for the reply on staging only (never logged).
+      let inviteSetupUrl: string | null = null;
       try {
         const company = requestingUser.companyId ? await storage.getCompanyById(requestingUser.companyId) : null;
         const companyName = company?.name || "School Bus Service";
@@ -939,13 +945,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         await storage.createDriverInvitation(newEmployee.id, email, requestingUser.companyId!, tokenHash, expiresAt);
 
         const setupUrl = buildPasswordSetupUrl(token);
+        inviteSetupUrl = setupUrl;
 
         await sendEmployeeInvitationEmail(email, `${firstName} ${lastName}`.trim(), role, companyName, setupUrl);
       } catch (emailError) {
         console.error("Error sending employee invitation email:", errorCode(emailError));
       }
 
-      res.json(newEmployee);
+      res.json({ ...newEmployee, ...setupLinkForReply(req.get('host'), inviteSetupUrl) });
     } catch (error) {
       console.error("Error inviting employee:", errorCode(error));
       res.status(500).json({ message: "Failed to invite employee" });
@@ -1067,16 +1074,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Create invitation record
       await storage.createDriverInvitation(id, driver.email, driverCompanyId, tokenHash, expiresAt);
+      const setupUrl = buildPasswordSetupUrl(token);
 
       // Send invitation email
       await sendDriverInvitationEmail(
         driver.email,
         `${driver.firstName || ''} ${driver.lastName || ''}`.trim() || 'Driver',
         companyName,
-        buildPasswordSetupUrl(token)
+        setupUrl
       );
 
-      res.json({ message: "Invitation sent successfully" });
+      // Q296: plus the setup link on staging only (never logged).
+      res.json({ message: "Invitation sent successfully", ...setupLinkForReply(req.get('host'), setupUrl) });
     } catch (error) {
       console.error("Error sending driver invitation:", errorCode(error));
       res.status(500).json({ message: "Failed to send invitation" });

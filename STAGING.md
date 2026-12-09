@@ -41,6 +41,7 @@ Railway settings live in the dashboard only. There is no `railway.json` and no `
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID`, `APNS_ENVIRONMENT` (`sandbox` or `production`), `FIREBASE_SERVICE_ACCOUNT`, `VITE_FIREBASE_*` | set, except `APNS_ENVIRONMENT`: **to be set** to `production` in push T5 (not set yet) | **unset** (push off). **To be set** in push T5, with `APNS_ENVIRONMENT` = `sandbox` |
 | `PRODUCTION_SERVER_URL`, `REPL_ID` | unset | unset |
 | `GPS_SIMULATOR_ENABLED` | **unset** (simulator off) | `true` (admin "Test: Simulate Bus Location" card + `PUT /api/buses/:busId/location`) |
+| `STAGING_INVITE_LINKS` | **unset** (no setup link in replies; a request to the live domain never gets one even if set) | `true` (Q296: Invite Employee, Add Driver and Send Invitation also return the password-setup link, shown in the invite dialog, because staging email is off) |
 
 **On staging, Stripe is in test mode, and email and push are off.** No real person gets mail or a push from staging.
 
@@ -178,6 +179,8 @@ Districts A and B each also get:
 - 2 buses (`A-01`/`A-02`, `B-01`/`B-02`);
 - 3 students;
 - 1 active link code (`STA-000001` / `STB-000001`, valid 365 days). Each reseed resets it to active and 0 uses.
+
+Inviting on staging (Q296): with `STAGING_INVITE_LINKS=true`, Invite Employee shows "Staging only: share this setup link" with a **Copy link** button; open the link in a private window to set the new employee's password (it expires in 24 h).
 
 ## Point the iOS app at staging
 
