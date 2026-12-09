@@ -12,11 +12,13 @@ import { BluetoothCheckIn } from "@/components/parent/BluetoothCheckIn";
 import { NotificationCenter } from "@/components/parent/NotificationCenter";
 import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
 import { useQuery } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
+import { usePullToRefresh } from "@/hooks/use-pull-to-refresh";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Bell, AlertTriangle, MapPin } from "lucide-react";
+import { Bell, AlertTriangle, MapPin, ArrowDown, Loader2 } from "lucide-react";
 import { Link } from "wouter";
 
 export default function ParentDashboard() {
@@ -50,6 +52,11 @@ export default function ParentDashboard() {
     // Reader only: NotificationCenter owns the polling interval for this key.
   });
 
+  // Q297: pull down at the top of the page refetches every query this page
+  // has mounted (students, alerts, buses, attendance, check-ins, stop
+  // progress, messages); the spinner stays until they settle.
+  const pull = usePullToRefresh(() => queryClient.refetchQueries({ type: 'active' }));
+
   if (error && isUnauthorizedError(error as Error)) {
     toast({
       title: "Unauthorized",
@@ -73,6 +80,24 @@ export default function ParentDashboard() {
   return (
     <div className="font-inter bg-background text-gray-800 min-h-screen safe-area-page-below-nav">
       <Navigation />
+
+      {(pull.distance > 0 || pull.refreshing) && (
+        <div
+          className="flex items-center justify-center gap-2 overflow-hidden text-sm text-gray-600"
+          // In the page flow under the sticky nav (which already pads the top
+          // inset): it opens as the finger pulls, and stays open while refreshing.
+          style={{ height: pull.refreshing ? 40 : Math.min(pull.distance, 120) / 2 }}
+          role="status"
+          aria-live="polite"
+          data-testid="pull-to-refresh-indicator"
+        >
+          {pull.refreshing ? (
+            <><Loader2 className="w-4 h-4 animate-spin" /> Refreshing…</>
+          ) : (
+            <><ArrowDown className={`w-4 h-4 transition-transform ${pull.ready ? 'rotate-180' : ''}`} /> {pull.ready ? 'Release to refresh' : 'Pull to refresh'}</>
+          )}
+        </div>
+      )}
       
       <RoleHeader
         user={user}
