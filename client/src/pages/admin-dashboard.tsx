@@ -1278,6 +1278,8 @@ export default function AdminDashboard() {
   const [isDriverDialogOpen, setIsDriverDialogOpen] = useState(false);
   const [editingDriver, setEditingDriver] = useState<any>(null);
   const [isInviteEmployeeDialogOpen, setIsInviteEmployeeDialogOpen] = useState(false);
+  // Q296: the setup link the server sends back on staging only (STAGING_INVITE_LINKS).
+  const [inviteSetupLink, setInviteSetupLink] = useState<string | null>(null);
   const [showSuccessDialog, setShowSuccessDialog] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
   const [showStudentSuccessDialog, setShowStudentSuccessDialog] = useState(false);
@@ -2106,10 +2108,16 @@ export default function AdminDashboard() {
     mutationFn: async (data: z.infer<typeof inviteEmployeeSchema>) => {
       return await apiRequest("/api/employees/invite", "POST", data);
     },
-    onSuccess: () => {
+    onSuccess: (data: { setupLink?: unknown } | null | undefined) => {
       queryClient.invalidateQueries({ queryKey: ["/api/drivers"] });
       queryClient.invalidateQueries({ queryKey: ["/api/drivers/active"] });
       inviteEmployeeForm.reset();
+      // Q296: on staging the reply carries the setup link; keep the dialog
+      // open and show it to copy. Otherwise as before.
+      if (typeof data?.setupLink === "string" && data.setupLink) {
+        setInviteSetupLink(data.setupLink);
+        return;
+      }
       setIsInviteEmployeeDialogOpen(false);
       toast({
         title: "Invitation Sent",
@@ -4753,7 +4761,13 @@ export default function AdminDashboard() {
                   <div className="flex justify-between items-center">
                     <CardTitle>Driver Management</CardTitle>
                     <div className="flex gap-2">
-                      <Dialog open={isInviteEmployeeDialogOpen} onOpenChange={setIsInviteEmployeeDialogOpen}>
+                      <Dialog
+                        open={isInviteEmployeeDialogOpen}
+                        onOpenChange={(open) => {
+                          setIsInviteEmployeeDialogOpen(open);
+                          if (!open) setInviteSetupLink(null);
+                        }}
+                      >
                         <DialogTrigger asChild>
                           <Button variant="outline" data-testid="button-invite-employee">
                             <Send className="w-4 h-4 mr-2" />
@@ -4767,6 +4781,29 @@ export default function AdminDashboard() {
                               Enter the employee's details and choose their role. They will receive an email to set up their password.
                             </DialogDescription>
                           </DialogHeader>
+                          {inviteSetupLink && (
+                            <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3" data-testid="invite-setup-link">
+                              <Label htmlFor="invite-setup-link-input" className="text-amber-900">Staging only: share this setup link</Label>
+                              <div className="flex gap-2">
+                                <Input id="invite-setup-link-input" readOnly value={inviteSetupLink} onFocus={(e) => e.currentTarget.select()} />
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  data-testid="button-copy-setup-link"
+                                  onClick={async () => {
+                                    try {
+                                      await navigator.clipboard.writeText(inviteSetupLink);
+                                      toast({ title: "Link copied" });
+                                    } catch {
+                                      toast({ title: "Couldn't copy the link. Select it and copy it by hand.", variant: "destructive" });
+                                    }
+                                  }}
+                                >
+                                  Copy link
+                                </Button>
+                              </div>
+                            </div>
+                          )}
                           <Form {...inviteEmployeeForm}>
                             <form onSubmit={inviteEmployeeForm.handleSubmit((data) => inviteEmployeeMutation.mutate(data))} className="space-y-4">
                               <div className="grid grid-cols-2 gap-3">
