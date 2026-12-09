@@ -2813,15 +2813,45 @@ export class DatabaseStorage implements IStorage {
       : routesData;
 
     const driverIds = [...new Set(filteredRoutes.map(r => r.driverId).filter(Boolean))];
-    if (driverIds.length === 0) return [];
 
-    const drivers = await db
+    const routeDrivers = driverIds.length === 0 ? [] : await db
       .select()
       .from(users)
       .where(sql`${users.id} IN (${sql.join(driverIds.map(id => sql`${id}`), sql`, `)})`);
 
     // Filter drivers by company if specified
-    return companyId ? drivers.filter(d => d.companyId === companyId) : drivers;
+    const drivers = companyId ? routeDrivers.filter(d => d.companyId === companyId) : routeDrivers;
+
+    // Q305b: a substitute driver working one of these routes today (its
+    // assignedRouteId, Q91) is a contact too, so the parent can reply to it.
+    // The same rule as the driver side (getParentsForDriver): only while it is
+    // on duty on an active route (an off-duty leftover assignedRouteId grants
+    // nothing, Q114/Q123); role driver or driver_admin only (isMessagingDriverRole,
+    // never a master); active; driver and route both in companyId. One query
+    // for all the routes. No companyId → no assigned drivers (the only caller,
+    // messagingContacts, always passes one).
+    if (!companyId || filteredRoutes.length === 0) return drivers;
+    const assignedDrivers = await db
+      .select({ user: users })
+      .from(users)
+      .innerJoin(routes, eq(routes.id, users.assignedRouteId))
+      .where(and(
+        inArray(users.assignedRouteId, filteredRoutes.map(r => r.id)),
+        inArray(users.role, ['driver', 'driver_admin']),
+        sql`coalesce(${users.isActive}, true)`,
+        eq(users.isOnDuty, true),
+        eq(users.companyId, companyId),
+        eq(routes.companyId, companyId),
+        sql`${routes.isActive} IS DISTINCT FROM false`,
+      ));
+    const seen = new Set(drivers.map(d => d.id));
+    for (const { user } of assignedDrivers) {
+      if (!seen.has(user.id)) {
+        seen.add(user.id);
+        drivers.push(user);
+      }
+    }
+    return drivers;
   }
 
   // Push recipients for an admin alert (parentNotifications row). Mirrors who
@@ -2939,16 +2969,22 @@ export class DatabaseStorage implements IStorage {
     const routeIds = driverRoutes.filter(r => r.companyId === companyId).map(r => r.id);
     // Q305 / Q71: the driver's assigned route counts too (the send handler's
     // studentId rule already accepts it), still only inside companyId.
+    // Q305b (S1, S2): only while the driver is on duty and the route is
+    // active, the same rule as the parent side (getDriversForParent).
     const [driver] = await db
-      .select({ assignedRouteId: users.assignedRouteId })
+      .select({ assignedRouteId: users.assignedRouteId, isOnDuty: users.isOnDuty })
       .from(users)
       .where(eq(users.id, driverId));
-    const assigned = driver?.assignedRouteId;
+    const assigned = driver?.isOnDuty === true ? driver.assignedRouteId : null;
     if (assigned && !routeIds.includes(assigned)) {
       const [route] = await db
         .select({ id: routes.id })
         .from(routes)
-        .where(and(eq(routes.id, assigned), eq(routes.companyId, companyId)));
+        .where(and(
+          eq(routes.id, assigned),
+          eq(routes.companyId, companyId),
+          sql`${routes.isActive} IS DISTINCT FROM false`,
+        ));
       if (route) routeIds.push(route.id);
     }
     if (routeIds.length === 0) return [];
