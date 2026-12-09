@@ -171,6 +171,10 @@ export function useAuth() {
     mutationFn: async (credentials: LoginCredentials) => {
       return await apiRequest("/api/auth/login", "POST", credentials);
     },
+    // Q285: the variables hold the password; gcTime 0 drops the settled
+    // mutation as soon as its last observer goes (the sign-in page unmounts),
+    // not after the default 5 minutes (as delete-account does).
+    gcTime: 0,
     onSuccess: async () => {
       // Q231: signing in to an existing account drops any landing-page pick,
       // so it is never applied to that account.
@@ -194,6 +198,8 @@ export function useAuth() {
     mutationFn: async (credentials: RegisterCredentials) => {
       return await apiRequest("/api/auth/register", "POST", credentials);
     },
+    // Q285: as for sign-in, the password never lingers in the mutation cache.
+    gcTime: 0,
     onSuccess: async (data: { id?: unknown } | null | undefined) => {
       // Q231/Q235: only a successful sign-up lets App.tsx apply the landing-page
       // pick, once, and only to the account it just created (its id).
