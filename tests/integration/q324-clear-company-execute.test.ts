@@ -1,7 +1,7 @@
 // Q324: scripts/clear-company-data.ts --execute on school A (without
 // --clear-billing). A's data goes; the companies row, A's admin (who can still
 // log in) and A's config rows stay; every other row is unchanged.
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -9,6 +9,14 @@ import { clearCompanyData, KEPT_CONFIG_TABLES, type ClearResult } from '../../sc
 import { useIntegrationHarness } from './harness';
 import { EMAILS } from './seed';
 import { seedQ324, snapshotAll, schemaTables, seededPii, BILLING, type Q324Ids, type Snapshot } from './q324-seed';
+
+// Q324b: no --clear-billing in this file, so the billing client must never be used.
+const stripeFake = vi.hoisted(() => ({ retrieve: vi.fn(async () => { throw new Error('unexpected billing lookup'); }) }));
+vi.mock('../../server/stripeClient', () => ({
+  getUncachableStripeClient: vi.fn(async () => ({ subscriptions: { retrieve: stripeFake.retrieve } })),
+  getStripePublishableKey: vi.fn(async () => 'pk_test_fake_q324'),
+  getStripeSecretKey: vi.fn(async () => 'sk_test_fake_q324'),
+}));
 
 const h = useIntegrationHarness();
 let q: Q324Ids;
@@ -48,6 +56,9 @@ describe('Q324 clear-company-data --execute on A', () => {
     expect(res.lines).toContain('students: deleted 1');
     expect(res.lines).toContain('users: deleted 6');
     expect(res.lines).toContain('admin users kept: 1');
+    expect(res.lines).toContain('kept admins able to log in: 1');
+    expect(res.lines).toContain('deleted driver_admins: 1');
+    expect(stripeFake.retrieve).not.toHaveBeenCalled();
     expect(res.lines).toContain('billing cleared: no');
   });
 

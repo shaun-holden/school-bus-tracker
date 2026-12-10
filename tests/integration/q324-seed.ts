@@ -42,6 +42,8 @@ export const Q324_EMAILS = {
   sharedParent: 'q324-shared-parent@sbt.test',
   onlyAParent: 'q324-only-a-parent@sbt.test',
   driverE: 'q324-driver-e@sbt.test',
+  inactiveAdminF: 'q324-inactive-admin-f@sbt.test',
+  noPasswordAdminG: 'q324-nopw-admin-g@sbt.test',
 } as const;
 
 export const BILLING = {
@@ -54,6 +56,10 @@ export interface Q324Ids {
   onlyAParent: string;
   legacyAttendanceA: string;
   companyE: string;
+  /** Q324b: only admin is inactive (has a password). */
+  companyF: string;
+  /** Q324b: only admin has no password row (is active). */
+  companyG: string;
   /** Every row id seeded here for A (by table), for the "gone" checks. */
   aRows: Record<string, string[]>;
   bRows: Record<string, string[]>;
@@ -156,7 +162,19 @@ export async function seedQ324(ids: SeedIds): Promise<Q324Ids> {
     .returning({ id: companies.id });
   await insertUser({ email: Q324_EMAILS.driverE, firstName: 'E-Driver', lastName: 'Q324', role: 'driver', companyId: e.id }, { password: false });
 
-  return { sharedParent, onlyAParent, legacyAttendanceA: legacy.id, companyE: e.id, aRows, bRows };
+  // Q324b: schools whose only admin cannot log in.
+  const [f] = await db
+    .insert(companies)
+    .values({ name: 'F-Company', slug: 'co-f-q324', status: 'approved', isActive: true })
+    .returning({ id: companies.id });
+  await insertUser({ email: Q324_EMAILS.inactiveAdminF, firstName: 'F-Admin', lastName: 'Q324', role: 'admin', companyId: f.id, isActive: false }, { password: true });
+  const [g] = await db
+    .insert(companies)
+    .values({ name: 'G-Company', slug: 'co-g-q324', status: 'approved', isActive: true })
+    .returning({ id: companies.id });
+  await insertUser({ email: Q324_EMAILS.noPasswordAdminG, firstName: 'G-Admin', lastName: 'Q324', role: 'admin', companyId: g.id }, { password: false });
+
+  return { sharedParent, onlyAParent, legacyAttendanceA: legacy.id, companyE: e.id, companyF: f.id, companyG: g.id, aRows, bRows };
 }
 
 /** Every table in shared/schema.ts: SQL name → its column names. */

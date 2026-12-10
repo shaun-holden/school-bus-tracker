@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { writeFileSync } from "node:fs";
+import { closeSync, openSync, rmSync, writeFileSync } from "node:fs";
 import type { Pool, PoolClient } from "pg";
 import { is } from "drizzle-orm";
 import { PgTable, getTableConfig } from "drizzle-orm/pg-core";
@@ -14,7 +14,11 @@ import { planFieldsFor } from "../server/billingRules";
 //   npx tsx scripts/clear-company-data.ts --company-id <id> --confirm-name "<exact school name>"
 // Add --execute to commit, --clear-billing to reset the school's billing to
 // what the subscription-deleted webhook writes, --report <file> to also write
-// the output lines to a file.
+// the output lines to a file (a NEW file in an existing folder, created
+// before the transaction starts; Q324b).
+// --clear-billing first asks the billing provider about the stored
+// subscription and refuses unless it no longer exists or has ended (Q324b).
+// The school must keep an ACTIVE admin with a password (Q324b).
 //
 // Output is counts only: never a name, email, phone or any id but the school's.
 // Like scripts/seed-sample-company.ts (Q312), the arguments are checked before
@@ -253,6 +257,64 @@ export interface ClearResult {
   committed: boolean;
 }
 
+export const LIVE_SUBSCRIPTION_REFUSAL = "A subscription is still live for this school: cancel it first.";
+
+/** Billing statuses after which the provider no longer charges the subscription. */
+const ENDED_SUBSCRIPTION_STATUSES = ["canceled", "incomplete_expired"];
+
+export type BillingCheck = "none" | "missing" | "canceled";
+
+/**
+ * Q324b: --clear-billing must never unlink a subscription the provider still
+ * bills (charges would go on and its webhooks would stop matching the school).
+ * Looked up through the server's own billing client, imported only here, after
+ * the arguments passed. Anything but "does not exist" or an ended status is a
+ * refusal; a lookup error is logged by name and code only.
+ */
+export async function checkSubscriptionEnded(subscriptionId: string | null): Promise<BillingCheck> {
+  if (!subscriptionId) return "none";
+  try {
+    const { getUncachableStripeClient } = await import("../server/stripeClient");
+    const stripe = await getUncachableStripeClient();
+    const sub = await stripe.subscriptions.retrieve(subscriptionId);
+    if (ENDED_SUBSCRIPTION_STATUSES.includes(sub.status)) return "canceled";
+  } catch (err) {
+    if ((err as { code?: unknown } | null)?.code === "resource_missing") return "missing";
+    console.error(`Billing lookup failed: ${errorSummary(err)}`);
+  }
+  throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
+}
+
+/** Thrown when the transaction ended but the report file could not be written. */
+export class ReportWriteError extends Error {
+  constructor(readonly committed: boolean, readonly writeError: unknown) {
+    super(reportFailureLine(committed, writeError));
+    this.name = "ReportWriteError";
+  }
+}
+
+/** Says plainly whether the database changes were kept (never "rolled back" after a commit). */
+export function reportFailureLine(committed: boolean, err: unknown): string {
+  return committed
+    ? `The report file could not be written (${errorSummary(err)}). The changes WERE COMMITTED: the counts above are what was deleted.`
+    : `The report file could not be written (${errorSummary(err)}). This was a dry run: nothing was changed.`;
+}
+
+/**
+ * Q324b (I1): the report file is created empty BEFORE the transaction, with an
+ * exclusive open: its folder must exist, and nothing (no file, no symlink) may
+ * be at that path yet. Otherwise refuse.
+ */
+function createReportFile(path: string): void {
+  try {
+    closeSync(openSync(path, "wx"));
+  } catch (err) {
+    throw new Refusal(
+      `--report cannot be used (${errorSummary(err)}): give a new file name, not an existing file or link, in a folder that exists. Nothing was changed.`,
+    );
+  }
+}
+
 /** Runs the whole clear in one transaction; rolls back unless opts.execute. Throws Refusal or the error. */
 export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: ClearDeps = {}): Promise<ClearResult> {
   checkCoverage();
@@ -264,6 +326,37 @@ export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: Cle
     log(line);
   };
 
+  // Before BEGIN: the school, its name, the billing provider, the report file.
+  const { rows: pre } = await pool.query<{ name: string; sub: string | null }>(
+    "SELECT name, stripe_subscription_id AS sub FROM companies WHERE id = $1",
+    [id],
+  );
+  if (pre.length === 0) throw new Refusal("No school has that id. Nothing was changed.");
+  if (pre[0].name !== opts.confirmName) {
+    throw new Refusal("--confirm-name does not match the school's name exactly. Nothing was changed.");
+  }
+  const billingCheck = opts.clearBilling ? await checkSubscriptionEnded(pre[0].sub) : null;
+  if (opts.reportPath) createReportFile(opts.reportPath);
+
+  try {
+    return await clearInTransaction(pool, opts, deps, id, lines, out, pre[0].sub, billingCheck);
+  } catch (err) {
+    // Nothing was written to the report yet: remove the empty file.
+    if (opts.reportPath && !(err instanceof ReportWriteError)) rmSync(opts.reportPath, { force: true });
+    throw err;
+  }
+}
+
+async function clearInTransaction(
+  pool: Pool,
+  opts: ClearOptions,
+  deps: ClearDeps,
+  id: string,
+  lines: string[],
+  out: (line: string) => void,
+  checkedSub: string | null,
+  billingCheck: BillingCheck | null,
+): Promise<ClearResult> {
   const client: PoolClient = await pool.connect();
   // $1 is the school's id; a statement without it must get no parameters.
   const run = <T extends Record<string, unknown> = Record<string, unknown>>(sql: string) =>
@@ -272,21 +365,35 @@ export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: Cle
   try {
     await client.query("BEGIN");
     try {
-      const { rows: found } = await client.query<{ name: string }>("SELECT name FROM companies WHERE id = $1 FOR UPDATE", [id]);
+      const { rows: found } = await client.query<{ name: string; sub: string | null }>(
+        "SELECT name, stripe_subscription_id AS sub FROM companies WHERE id = $1 FOR UPDATE",
+        [id],
+      );
       if (found.length === 0) throw new Refusal("No school has that id. Nothing was changed.");
       if (found[0].name !== opts.confirmName) {
         throw new Refusal("--confirm-name does not match the school's name exactly. Nothing was changed.");
       }
-      const { rows: adminRows } = await client.query<{ n: number }>(
-        "SELECT count(*)::int AS n FROM users WHERE company_id = $1 AND role = 'admin'",
-        [id],
+      // The subscription checked with the provider is still the one stored.
+      if (opts.clearBilling && found[0].sub !== checkedSub) {
+        throw new Refusal("The school's subscription changed during the run: run it again. Nothing was changed.");
+      }
+      const { rows: adminRows } = await run<{ n: number; login: number }>(
+        `SELECT count(*)::int AS n,
+                (count(*) FILTER (WHERE coalesce(u.is_active, true)
+                  AND EXISTS (SELECT 1 FROM password_credentials p WHERE p.user_id = u.id)))::int AS login
+           FROM users u WHERE u.company_id = $1 AND u.role = 'admin'`,
       );
       const keptAdmins = adminRows[0].n;
-      if (keptAdmins === 0) {
-        throw new Refusal("The school has no user with role admin, so nobody could log in afterwards. Nothing was changed.");
+      // Q324b (I2): a way in = an ACTIVE role-admin user WITH a password.
+      const loginAdmins = adminRows[0].login;
+      if (loginAdmins === 0) {
+        throw new Refusal(
+          "The school has no active admin with a password, so nobody could log in afterwards. Nothing was changed.",
+        );
       }
 
       out(`school ${id}: ${opts.execute ? "EXECUTE" : "DRY RUN"}`);
+      if (billingCheck) out(`billing check: ${billingCheck}`);
 
       for (const set of SET_ORDER) {
         await client.query(`CREATE TEMP TABLE ${tempTable(set)} (id varchar PRIMARY KEY) ON COMMIT DROP`);
@@ -296,6 +403,9 @@ export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: Cle
       // Shared no-company parents: tied here but kept (counted before any delete).
       const { rows: sharedRows } = await run<{ n: number }>(
         `SELECT count(*)::int AS n FROM users u WHERE ${NO_COMPANY_PARENT_TIED_HERE} AND NOT (${inSet("u.id", "users")})`,
+      );
+      const { rows: driverAdminRows } = await run<{ n: number }>(
+        `SELECT count(*)::int AS n FROM users u WHERE ${inSet("u.id", "users")} AND u.role = 'driver_admin'`,
       );
 
       // Refuse when a surviving row (another school's) points at a doomed row.
@@ -321,6 +431,8 @@ export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: Cle
       }
 
       out(`admin users kept: ${keptAdmins}`);
+      out(`kept admins able to log in: ${loginAdmins}`);
+      out(`deleted driver_admins: ${driverAdminRows[0].n}`);
       for (const table of KEPT_CONFIG_TABLES) {
         const { rows } = await client.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table} WHERE company_id = $1`, [id]);
         out(`${table}: kept ${rows[0].n}`);
@@ -356,7 +468,16 @@ export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: Cle
     client.release();
   }
 
-  if (opts.reportPath) writeFileSync(opts.reportPath, lines.join("\n") + "\n", { encoding: "utf8" });
+  if (opts.reportPath) {
+    try {
+      // The file was created empty before BEGIN; fill it now.
+      writeFileSync(opts.reportPath, lines.join("\n") + "\n", { encoding: "utf8", flag: "r+" });
+    } catch (err) {
+      const failure = new ReportWriteError(committed, err);
+      console.error(failure.message);
+      throw failure;
+    }
+  }
   return { lines, committed };
 }
 
@@ -385,6 +506,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<void
     if (err instanceof Refusal) {
       console.error(`Refused: ${err.message}`);
       code = 2;
+    } else if (err instanceof ReportWriteError) {
+      code = 1; // its line, saying whether the run committed, is already printed
     } else {
       console.error(`Failed, rolled back: ${errorSummary(err)}`);
       code = 1;
