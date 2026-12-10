@@ -19,8 +19,8 @@ import { parseInitialTab } from "@/lib/pushRoutes";
 import { Link, useSearch } from "wouter";
 import { showViewSwitch } from "@/lib/driverView";
 import { Geolocation } from "@capacitor/geolocation";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useQuery, useMutation, type QueryFunctionContext } from "@tanstack/react-query";
+import { apiRequest, queryClient, getQueryFn } from "@/lib/queryClient";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -35,6 +35,20 @@ import { driverCheckInSchema, type DriverCheckIn } from "@shared/schema";
 import { Loader2, Send } from "lucide-react";
 import { formatStoredDate } from "@/lib/localDate";
 import { dropoffState, dropoffErrorText } from "@/lib/dropoff";
+
+// Q301: the driver screen asks for its own route's attendance and tasks
+// (?view=driver), so a Driver + Admin gets a driver's data here while the
+// admin dashboard keeps company-wide data. The key keeps the plain path
+// first, so invalidateQueries({ queryKey: [path] }) still refreshes it
+// (prefix match); the URL is built here rather than by joining the key.
+const DRIVER_VIEW_PARAM = "view=driver";
+function driverViewQuery(path: "/api/student-attendance" | "/api/driver-tasks") {
+  return {
+    queryKey: [path, { view: "driver" }] as const,
+    queryFn: (ctx: QueryFunctionContext) =>
+      getQueryFn<unknown>({ on401: "returnNull" })({ ...ctx, queryKey: [`${path}?${DRIVER_VIEW_PARAM}`] }),
+  };
+}
 
 // Schema for driver route broadcast
 const driverBroadcastSchema = z.object({
@@ -573,7 +587,7 @@ export default function DriverDashboard() {
 
   // Query for today's student attendance - always enabled when on duty
   const { data: studentAttendanceData } = useQuery({
-    queryKey: ["/api/student-attendance"],
+    ...driverViewQuery("/api/student-attendance"),
     enabled: !!user && isOnDuty,
     retry: false,
     refetchInterval: 15000,
@@ -587,7 +601,7 @@ export default function DriverDashboard() {
   });
 
   const { data: driverTasks } = useQuery({
-    queryKey: ["/api/driver-tasks"],
+    ...driverViewQuery("/api/driver-tasks"),
     enabled: !!user,
     retry: false,
     refetchInterval: 30000,
@@ -2522,20 +2536,7 @@ export default function DriverDashboard() {
                                         Managed
                                       </span>
                                     </div>
-                                    <div className="text-sm text-gray-500 flex items-center gap-2">
-                                      <span>{driver.email}</span>
-                                      {driver.phone && (
-                                        <>
-                                          <span>•</span>
-                                          <span>{driver.phone}</span>
-                                        </>
-                                      )}
-                                    </div>
-                                    {driver.licenseNumber && (
-                                      <div className="text-xs text-gray-400">
-                                        License: {driver.licenseNumber} ({driver.licenseState})
-                                      </div>
-                                    )}
+                                    {/* Q301: names and on-duty only; the check-in list carries no contact details. */}
                                   </div>
                                   <div className="text-right">
                                     <div className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${

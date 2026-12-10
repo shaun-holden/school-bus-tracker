@@ -781,6 +781,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Q301: the driver screen asks for its own route's data with ?view=driver
+  // (GET /api/student-attendance, GET /api/driver-tasks). A plain driver always
+  // gets the driver branch; a Driver + Admin only with the marker (without it,
+  // the admin dashboard keeps company-wide data); every other role ignores it.
+  function wantsDriverView(user: { role?: string | null }, query: unknown): boolean {
+    if (user.role === 'driver') return true;
+    const view = (query as { view?: unknown } | undefined)?.view;
+    return user.role === 'driver_admin' && view === 'driver';
+  }
+
   // Driver profiles for check-in (accessible by drivers during check-in process, scoped by company)
   app.get('/api/driver-profiles-checkin', isAuthenticated, async (req: any, res) => {
     try {
@@ -800,15 +810,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const drivers = await storage.getActiveDrivers(user.companyId);
       
-      // Return driver profiles with necessary info for check-in selection
+      // Q301: names and on-duty only. A driver checks in only itself, so it
+      // never needs colleagues' email, phone or licence.
       const driverProfiles = drivers.map(driver => ({
         id: driver.id,
         firstName: driver.firstName,
         lastName: driver.lastName,
-        email: driver.email,
-        phone: driver.phone,
-        licenseNumber: driver.licenseNumber,
-        licenseState: driver.licenseState,
         isOnDuty: driver.isOnDuty || false,
       }));
       
@@ -2665,7 +2672,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       let tasks;
-      if (user.role === 'driver') {
+      if (wantsDriverView(user, req.query)) {
         if (!user.companyId) return res.json([]);
         tasks = await storage.getTasksByDriverId(userId, user.companyId);
       } else if (isAdminRole(user.role)) {
@@ -3994,7 +4001,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - driver or admin required" });
       }
 
-      if (user.role === 'driver') {
+      if (wantsDriverView(user, req.query)) {
         const routeId = user.assignedRouteId;
         // Q123: off duty (even with a stale assignedRouteId) reads nothing.
         if (!user.isOnDuty || !routeId) {
