@@ -39,6 +39,7 @@ import { ShiftReports } from "@/components/admin/ShiftReports";
 import { MasterAdminPanel } from "@/components/admin/MasterAdminPanel";
 import { JourneyReports } from "@/components/admin/JourneyReports";
 import { LinkCodeButton } from "@/components/admin/LinkCodeManager";
+import { ParentAccounts } from "@/components/admin/ParentAccounts";
 
 // Form schema for adding buses
 const addBusSchema = z.object({
@@ -2997,6 +2998,7 @@ export default function AdminDashboard() {
             </TabsTrigger>
             <TabsTrigger value="routes">Routes</TabsTrigger>
             <TabsTrigger value="students">Students</TabsTrigger>
+            <TabsTrigger value="parents">Parents</TabsTrigger>
             <TabsTrigger value="drivers">Drivers</TabsTrigger>
             <TabsTrigger value="active-drivers" className="flex items-center">
               <CheckCircle className="w-4 h-4 mr-1" />
@@ -4691,6 +4693,10 @@ export default function AdminDashboard() {
                 </CardContent>
               </Card>
             </div>
+          </TabsContent>
+
+          <TabsContent value="parents">
+            <ParentAccounts />
           </TabsContent>
 
           <TabsContent value="drivers">
