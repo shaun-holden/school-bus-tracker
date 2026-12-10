@@ -170,7 +170,7 @@ describe('Q260 server/routes.ts error logs', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('the parser sees every console call (215 today, so a removed log fails here too)', () => {
+  it('the parser sees every console call (218 today, so a removed log fails here too)', () => {
     expect(callsByFile['routes.ts']).toHaveLength(COUNTS['routes.ts']);
   });
 });

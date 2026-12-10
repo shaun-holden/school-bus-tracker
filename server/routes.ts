@@ -773,50 +773,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Q318: an admin removes a parent account of their school, with the same
-  // scrub as the parent's own delete-account (storage.deleteOwnAccount).
+  // scrub as the parent's own delete-account, but no child is ever deleted
+  // (Q318b). Every check runs inside storage.removeParentAccountByAdmin's
+  // transaction, with the parent's users row locked.
   app.post('/api/admin/parents/:id/remove', isAuthenticated, async (req: any, res) => {
     try {
       const user = await getCaller(req);
-      if (!user || !isAdminRole(user.role)) {
+      // The school's own admin does this: never a master, impersonating or not.
+      if (!user || isMasterAdminUser(user)) {
+        return res.status(403).json({ message: "Parent accounts are removed by the school's own admin" });
+      }
+      // Full admin only (a Driver + Admin may list, not remove).
+      if (user.role !== 'admin') {
         return res.status(403).json({ message: "Unauthorized - admin required" });
       }
-      // The school's own admin does this, never a master while impersonating.
-      if ((user as any)._masterAdminImpersonating === true) {
-        return res.status(403).json({ message: "Parent accounts are removed by the school's own admin, not while impersonating" });
-      }
-      const scope = companyScope(user);
-      if (scope === undefined) {
-        return res.status(403).json({ message: "Open a school to remove its parents" });
-      }
       const notFound = () => res.status(404).json({ message: "Parent not found" });
-      if (scope === null) return notFound();
+      if (!user.companyId) return notFound();
 
-      const target = await storage.getUser(req.params.id);
-      if (!target) return notFound();
-      if (target.role !== 'parent') return notFound();
-      if (target.isActive === false) return notFound();
-
-      const linkedCompanyIds = await storage.getLinkedStudentCompanyIds(target.id);
-      // School membership (masks existence): companyId is this school, or no
-      // company and a link to a child of this school.
-      const inSchool = target.companyId === scope
-        || (target.companyId === null && linkedCompanyIds.includes(scope));
-      if (!inSchool) return notFound();
-
-      // Another school relies on this account: never wipe it from here.
-      // (companyId is already this school or NULL, so only the links can
-      // point at another school.)
-      if (linkedCompanyIds.some(c => c !== scope)) {
+      const result = await storage.removeParentAccountByAdmin(String(req.params.id), user.companyId);
+      if (result === 'other_school') {
         return res.status(409).json({
           code: 'OTHER_SCHOOL',
           message: "This parent is also linked to another school, so their account can't be removed here.",
         });
       }
+      if (result !== 'removed') return notFound();
 
-      const result = await storage.deleteOwnAccount(target.id);
-      if (result !== 'deleted') return notFound();
-
-      console.log('Parent account removed by admin', { parentId: target.id, adminId: user.id, companyId: scope });
+      console.log('Parent account removed by admin', { parentId: req.params.id, adminId: user.id, companyId: user.companyId });
       res.json({ removed: true });
     } catch (error) {
       console.error("Error removing parent account", errorCode(error));

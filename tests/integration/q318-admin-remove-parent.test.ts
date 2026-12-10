@@ -1,10 +1,13 @@
 // Q318: an admin removes a parent account of their own school
 // (POST /api/admin/parents/:id/remove, the same scrub as delete-account), and
-// lists the school's parents (GET /api/admin/parents). Real HTTP + real
-// Postgres. 7 logins (MAX_LOGINS_PER_FILE is 8).
+// lists the school's parents (GET /api/admin/parents). Q318b: the admin path
+// never deletes a child, only role admin may remove, and every check runs
+// inside the locked transaction. Real HTTP + real Postgres. 7 logins
+// (MAX_LOGINS_PER_FILE is 8).
 import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { users, parentChildLinks, deviceTokens, passwordCredentials } from '@shared/schema';
+import { users, students, parentChildLinks, deviceTokens, passwordCredentials } from '@shared/schema';
+import { storage } from '../../server/storage';
 import { useIntegrationHarness, type Agent } from './harness';
 import { insertUser, SEED_PASSWORD } from './seed';
 
@@ -18,6 +21,7 @@ interface ParentRow {
   lastName: string | null;
   email: string | null;
   linkedChildren: number;
+  otherSchool: boolean;
 }
 
 const P1_EMAIL = 'q318-p1@sbt.test';
@@ -29,6 +33,8 @@ let pNullB: string; // no company, linked only to studentB
 let pNullAB: string; // no company, linked to studentA and studentB
 let pAlinkedB: string; // company A, linked to studentA and studentB
 let pInactiveA: string; // company A, already inactive
+let pWithNoSchoolKid: string; // company A, parent of a no-school child (no other parent)
+let noSchoolKid: string;
 
 const userRow = async (id: string) => (await h.db.select().from(users).where(eq(users.id, id)))[0];
 const linksOf = (id: string) => h.db.select().from(parentChildLinks).where(eq(parentChildLinks.parentId, id));
@@ -52,6 +58,11 @@ beforeAll(async () => {
   pNullAB = await parent('q318-null-ab@sbt.test', 'NullAB', null);
   pAlinkedB = await parent('q318-a-linked-b@sbt.test', 'ALinkedB', h.ids.companyA);
   pInactiveA = await parent('q318-inactive-a@sbt.test', 'InactiveA', h.ids.companyA, false);
+  pWithNoSchoolKid = await parent('q318b-no-school-kid@sbt.test', 'NoSchoolKid', h.ids.companyA);
+  const [kid] = await h.db.insert(students)
+    .values({ companyId: null, firstName: 'Q318b-NoSchool', lastName: 'Seed', parentId: pWithNoSchoolKid })
+    .returning({ id: students.id });
+  noSchoolKid = kid.id;
 
   await h.db.insert(parentChildLinks).values([
     { parentId: p1, studentId: h.ids.studentA },
@@ -61,6 +72,7 @@ beforeAll(async () => {
     { parentId: pNullAB, studentId: h.ids.studentB },
     { parentId: pAlinkedB, studentId: h.ids.studentA },
     { parentId: pAlinkedB, studentId: h.ids.studentB },
+    { parentId: pWithNoSchoolKid, studentId: noSchoolKid },
   ]);
   await h.db.insert(deviceTokens).values({ userId: p1, token: 'q'.repeat(64), platform: 'ios', isActive: true });
 
@@ -74,13 +86,22 @@ describe('Q318 list', () => {
     const rows = res.body as ParentRow[];
     const byId = new Map(rows.map(r => [r.id, r]));
     for (const id of [h.ids.parentA, p1, pNullA, pNullAB, pAlinkedB]) expect(byId.has(id)).toBe(true);
-    expect(byId.get(p1)).toEqual({ id: p1, firstName: 'P1', lastName: 'Q318', email: P1_EMAIL, linkedChildren: 1 });
+    expect(byId.get(p1)).toEqual({ id: p1, firstName: 'P1', lastName: 'Q318', email: P1_EMAIL, linkedChildren: 1, otherSchool: false });
     // Linked to A's and B's child: only A's child counts.
     expect(byId.get(pAlinkedB)?.linkedChildren).toBe(1);
     expect(byId.get(pNullAB)?.linkedChildren).toBe(1);
     // Every row is a parent: no staff in the list.
     for (const id of [h.ids.adminA, h.ids.driverA, h.ids.driverAdminA]) expect(byId.has(id)).toBe(false);
     expect(byId.has(pInactiveA)).toBe(false);
+  });
+
+  it('otherSchool is true only for the parents linked to a child of another school (B is never named)', async () => {
+    const rows = (await adminA.get(LIST)).body as ParentRow[];
+    for (const r of rows) {
+      expect(r.otherSchool).toBe(r.id === pNullAB || r.id === pAlinkedB);
+      expect(Object.keys(r).sort()).toEqual(['email', 'firstName', 'id', 'lastName', 'linkedChildren', 'otherSchool']);
+    }
+    expect(rows.filter(r => r.otherSchool).length).toBe(2);
   });
 
   it("X-1: A's list never holds school B's parents (red if the or(companyId = A, NULL + linked to A) filter in getParentAccountsForCompany is removed)", async () => {
@@ -138,7 +159,7 @@ describe('Q318 remove', () => {
     expect(await listIds(adminA)).not.toContain(pNullA);
   });
 
-  it("X-1: A's admin cannot remove school B's parents → 404, nothing changed (red if `if (!inSchool) return notFound()` is removed)", async () => {
+  it("X-1: A's admin cannot remove school B's parents → 404, nothing changed (red if `if (!inSchool) return 'not_found'` in removeParentAccountByAdmin is removed)", async () => {
     for (const id of [h.ids.parentB, pNullB]) {
       const res = await adminA.post(removeUrl(id)).send({});
       expect(res.status).toBe(404);
@@ -147,7 +168,12 @@ describe('Q318 remove', () => {
       expect((await linksOf(id)).length).toBe(1);
       expect((await credsOf(id)).length).toBe(1);
     }
-    expect((await adminA.post(removeUrl('00000000-0000-0000-0000-000000000000')).send({})).status).toBe(404);
+    const bBody = (await adminA.post(removeUrl(h.ids.parentB)).send({})).body;
+    for (const random of ['00000000-0000-0000-0000-000000000000', 'q318b-no-such-id']) {
+      const res = await adminA.post(removeUrl(random)).send({});
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual(bBody);
+    }
   });
 
   it('a parent linked to children of A and B → 409 OTHER_SCHOOL and nothing changed (red if the OTHER_SCHOOL check is removed)', async () => {
@@ -164,14 +190,39 @@ describe('Q318 remove', () => {
     expect(ids).toContain(pNullAB);
     expect(ids).toContain(pAlinkedB);
   });
+
+  it('removeParentAccountByAdmin itself refuses an A+B parent inside the lock → other_school, nothing changed (red if its in-lock OTHER_SCHOOL check is removed)', async () => {
+    for (const id of [pNullAB, pAlinkedB]) {
+      const before = await userRow(id);
+      expect(await storage.removeParentAccountByAdmin(id, h.ids.companyA)).toBe('other_school');
+      expect(await userRow(id)).toEqual(before);
+      expect((await linksOf(id)).length).toBe(2);
+    }
+  });
+
+  it('an admin removing a parent never deletes a child: the no-school child (no other parent) stays; only the parent is scrubbed (red if step 2 runs on the admin path)', async () => {
+    expect((await adminA.post(removeUrl(pWithNoSchoolKid)).send({})).status).toBe(200);
+    const [kid] = await h.db.select().from(students).where(eq(students.id, noSchoolKid));
+    expect(kid).toBeDefined();
+    expect(kid.firstName).toBe('Q318b-NoSchool');
+    expect(await linksOf(pWithNoSchoolKid)).toEqual([]);
+    const row = await userRow(pWithNoSchoolKid);
+    expect(row.isActive).toBe(false);
+    expect(row.email).toBe(`deleted-${pWithNoSchoolKid}@deleted.invalid`);
+  });
 });
 
 describe('Q318 roles', () => {
-  it("a driver_admin of A may list A's parents", async () => {
+  it("a driver_admin of A may list A's parents, but remove → 403 and nothing changes (red if driver_admin is allowed to remove)", async () => {
     const driverAdminA = await h.loginAs('driverAdminA');
     const ids = await listIds(driverAdminA);
     expect(ids).toContain(h.ids.parentA);
     expect(ids).not.toContain(h.ids.parentB);
+    const before = await userRow(h.ids.parentA);
+    expect((await driverAdminA.post(removeUrl(h.ids.parentA)).send({})).status).toBe(403);
+    expect(await userRow(h.ids.parentA)).toEqual(before);
+    expect((await linksOf(h.ids.parentA)).length).toBe(1);
+    expect(await listIds(driverAdminA)).toContain(h.ids.parentA);
   });
 
   it('a parent or driver caller → 403 on both routes', async () => {
@@ -183,7 +234,7 @@ describe('Q318 roles', () => {
     expect((await userRow(h.ids.parentA)).isActive).not.toBe(false);
   });
 
-  it('an unscoped master → 403 on both routes; an impersonating master → 403 on remove (red if the impersonation refusal is removed)', async () => {
+  it('an unscoped master → 403 on both routes; an impersonating master → 403 on remove (refused twice over: isMasterAdminUser and the admin-only role check)', async () => {
     const master = await h.loginAs('master');
     expect((await master.get(LIST)).status).toBe(403);
     expect((await master.post(removeUrl(h.ids.parentA)).send({})).status).toBe(403);

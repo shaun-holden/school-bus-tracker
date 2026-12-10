@@ -14,16 +14,19 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
-// Q318: the school's parent accounts, each with "Remove account" (the same
-// scrub as the parent's own delete-account).
+// Q318: the school's parent accounts. "Remove account" (the same scrub as
+// the parent's own delete-account, but no child is deleted) shows only for a
+// full admin (Q318b), and is disabled for a parent linked to another school.
 interface ParentAccount {
   id: string;
   firstName: string | null;
   lastName: string | null;
   email: string | null;
   linkedChildren: number;
+  otherSchool: boolean;
 }
 
 const PARENTS_KEY = ["/api/admin/parents"] as const;
@@ -44,6 +47,8 @@ function serverMessage(error: Error): string {
 
 export function ParentAccounts() {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const canRemove = user?.role === "admin";
   const [pending, setPending] = useState<ParentAccount | null>(null);
 
   const { data: parents = [], isLoading, error } = useQuery<ParentAccount[]>({
@@ -52,7 +57,7 @@ export function ParentAccounts() {
 
   const removeMutation = useMutation({
     mutationFn: async (parentId: string) => {
-      return await apiRequest(`/api/admin/parents/${parentId}/remove`, "POST");
+      return await apiRequest(`/api/admin/parents/${encodeURIComponent(parentId)}/remove`, "POST");
     },
     onSuccess: () => {
       toast({ title: "Account removed", description: "The parent's account has been removed." });
@@ -88,7 +93,7 @@ export function ParentAccounts() {
                 <TableHead>Name</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Linked children</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                {canRemove && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -97,17 +102,25 @@ export function ParentAccounts() {
                   <TableCell>{fullName(p)}</TableCell>
                   <TableCell>{p.email ?? "—"}</TableCell>
                   <TableCell>{p.linkedChildren}</TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => setPending(p)}
-                      disabled={removeMutation.isPending}
-                      data-testid={`button-remove-parent-${p.id}`}
-                    >
-                      Remove account
-                    </Button>
-                  </TableCell>
+                  {canRemove && (
+                    <TableCell className="text-right">
+                      {p.otherSchool ? (
+                        <span className="text-sm text-muted-foreground" data-testid={`text-other-school-${p.id}`}>
+                          Linked to another school: can't be removed here
+                        </span>
+                      ) : (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => setPending(p)}
+                          disabled={removeMutation.isPending}
+                          data-testid={`button-remove-parent-${p.id}`}
+                        >
+                          Remove account
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
