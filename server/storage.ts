@@ -132,6 +132,9 @@ class LinkCodeParentRefused extends Error {}
 // Trimmed parent row for admin-facing linked-parent lists (SEC-12).
 export type LinkedParentSummary = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'>;
 
+// Q318: one row of the admin Parents list.
+export type ParentAccountRow = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'> & { linkedChildren: number };
+
 export interface IStorage {
   // User operations (required for Replit Auth)
   getUser(id: string): Promise<User | undefined>;
@@ -395,6 +398,8 @@ export interface IStorage {
   deactivateWebDeviceTokensForUser(userId: string): Promise<void>;
   deactivateDeviceTokensForUser(userId: string): Promise<void>;
   deleteOwnAccount(userId: string): Promise<'deleted' | 'not_found' | 'on_duty'>;
+  getParentAccountsForCompany(companyId: string): Promise<ParentAccountRow[]>;
+  getLinkedStudentCompanyIds(parentId: string): Promise<string[]>;
   getDeviceTokensForUser(userId: string): Promise<DeviceToken[]>;
   getDeviceTokensForUsers(userIds: string[]): Promise<DeviceToken[]>;
 }
@@ -3771,6 +3776,51 @@ export class DatabaseStorage implements IStorage {
     await db.update(deviceTokens)
       .set({ isActive: false })
       .where(eq(deviceTokens.userId, userId));
+  }
+
+  // Q318: the school's parent accounts that are not removed yet. A parent
+  // belongs to the school by companyId, or (companyId NULL) by a link to a
+  // child of the school. One query; linkedChildren counts this school's
+  // children only.
+  async getParentAccountsForCompany(companyId: string): Promise<ParentAccountRow[]> {
+    const linkedToSchool = exists(
+      db.select({ one: sql`1` })
+        .from(parentChildLinks)
+        .innerJoin(students, eq(students.id, parentChildLinks.studentId))
+        .where(and(eq(parentChildLinks.parentId, users.id), eq(students.companyId, companyId))),
+    );
+    return await db
+      .select({
+        id: users.id,
+        firstName: users.firstName,
+        lastName: users.lastName,
+        email: users.email,
+        linkedChildren: sql<number>`count(distinct ${students.id})::int`,
+      })
+      .from(users)
+      .leftJoin(parentChildLinks, eq(parentChildLinks.parentId, users.id))
+      .leftJoin(students, and(eq(students.id, parentChildLinks.studentId), eq(students.companyId, companyId)))
+      .where(and(
+        eq(users.role, 'parent'),
+        sql`coalesce(${users.isActive}, true)`,
+        or(
+          eq(users.companyId, companyId),
+          and(isNull(users.companyId), linkedToSchool),
+        ),
+      ))
+      .groupBy(users.id)
+      .orderBy(asc(users.lastName), asc(users.firstName));
+  }
+
+  // Q318: the distinct companies of the students this parent is linked to
+  // (students with no company are left out).
+  async getLinkedStudentCompanyIds(parentId: string): Promise<string[]> {
+    const rows = await db
+      .selectDistinct({ companyId: students.companyId })
+      .from(parentChildLinks)
+      .innerJoin(students, eq(students.id, parentChildLinks.studentId))
+      .where(and(eq(parentChildLinks.parentId, parentId), isNotNull(students.companyId)));
+    return rows.map(r => r.companyId).filter((c): c is string => c !== null);
   }
 
   // Account self-deletion (parent or driver): scrub + deactivate the users row
