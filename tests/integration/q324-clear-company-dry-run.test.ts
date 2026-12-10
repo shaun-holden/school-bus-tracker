@@ -1,0 +1,200 @@
+// Q324: scripts/clear-company-data.ts without --execute, the refusals, the
+// output, and a forced failure. Nothing in this file may change any row.
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import {
+  clearCompanyData,
+  parseClearArgs,
+  main,
+  Refusal,
+  STEPS,
+  errorSummary,
+  type ClearOptions,
+} from '../../scripts/clear-company-data';
+import { eq } from 'drizzle-orm';
+import { attendance } from '@shared/schema';
+import { useIntegrationHarness } from './harness';
+import { seedQ324, snapshotAll, seededPii, type Q324Ids, type Snapshot } from './q324-seed';
+
+const h = useIntegrationHarness();
+let q: Q324Ids;
+let tmp: string;
+let spies: MockInstance[] = [];
+
+beforeAll(async () => {
+  q = await seedQ324(h.ids);
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'q324-'));
+});
+
+afterAll(() => {
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+  spies = [
+    vi.spyOn(console, 'log').mockImplementation(() => {}),
+    vi.spyOn(console, 'error').mockImplementation(() => {}),
+  ];
+});
+
+afterEach(() => {
+  for (const s of spies) s.mockRestore();
+});
+
+const printed = () => spies.flatMap((s) => s.mock.calls.flat().map((a) => String(a))).join('\n');
+
+const optsA = (over: Partial<ClearOptions> = {}): ClearOptions => ({
+  companyId: h.ids.companyA,
+  confirmName: 'A-Company',
+  clearBilling: false,
+  execute: false,
+  ...over,
+});
+
+function expectSame(before: Snapshot, after: Snapshot) {
+  expect(Array.from(after.keys()).sort()).toEqual(Array.from(before.keys()).sort());
+  for (const [table, rows] of Array.from(before)) {
+    expect(after.get(table), `${table} changed`).toEqual(rows);
+  }
+}
+
+describe('Q324 clear-company-data: dry run (red if the dry run commits)', () => {
+  it('prints a count per table, ends "DRY RUN: rolled back", and every row of every table is unchanged', async () => {
+    const before = await snapshotAll();
+    // X-3: the target data is reachable, so a commit would show.
+    expect(before.get('students')!.has(h.ids.studentA)).toBe(true);
+    expect(before.get('attendance')!.has(q.legacyAttendanceA)).toBe(true);
+
+    const res = await clearCompanyData(h.pool, optsA({ clearBilling: true }));
+
+    expect(res.committed).toBe(false);
+    expect(res.lines.at(-1)).toBe('DRY RUN: rolled back');
+    for (const step of STEPS) {
+      expect(res.lines).toContainEqual(expect.stringMatching(new RegExp(`^${step.table}: would delete \\d+$`)));
+    }
+    // The counts are the real ones (seeded A rows are found).
+    expect(res.lines).toContain('students: would delete 1');
+    expect(res.lines).toContain('attendance: would delete 2');
+    expect(res.lines).toContain('admin users kept: 1');
+    expect(res.lines).toContain('company_settings: kept 1');
+    expect(res.lines).toContain('no-company parents kept (linked to another school too; only their links here removed): 1');
+    expect(res.lines).toContain('billing cleared: yes (would)');
+    expect(printed()).toContain('DRY RUN: rolled back');
+
+    expectSame(before, await snapshotAll());
+  });
+});
+
+describe('Q324 clear-company-data: refusals change nothing', () => {
+  it('a wrong name is refused (red if the name check is removed)', async () => {
+    const before = await snapshotAll();
+    await expect(clearCompanyData(h.pool, optsA({ confirmName: 'a-company', execute: true }))).rejects.toBeInstanceOf(Refusal);
+    await expect(clearCompanyData(h.pool, optsA({ confirmName: 'A-Company ', execute: true }))).rejects.toBeInstanceOf(Refusal);
+    expectSame(before, await snapshotAll());
+  });
+
+  it('an unknown id is refused', async () => {
+    const before = await snapshotAll();
+    await expect(
+      clearCompanyData(h.pool, optsA({ companyId: '00000000-0000-0000-0000-000000000000', execute: true })),
+    ).rejects.toBeInstanceOf(Refusal);
+    expectSame(before, await snapshotAll());
+  });
+
+  it('a school with no admin is refused', async () => {
+    const before = await snapshotAll();
+    await expect(
+      clearCompanyData(h.pool, { companyId: q.companyE, confirmName: 'E-Company', clearBilling: false, execute: true }),
+    ).rejects.toThrow(/no user with role admin/);
+    expectSame(before, await snapshotAll());
+  });
+
+  it('a missing or unknown argument is refused before the database is used', async () => {
+    expect(() => parseClearArgs(['--confirm-name', 'A-Company', '--execute'])).toThrow(/--company-id is missing/);
+    expect(() => parseClearArgs(['--company-id', 'x', '--execute'])).toThrow(/--confirm-name is missing/);
+    expect(() => parseClearArgs(['--company-id', 'x', '--confirm-name', 'y', '--force'])).toThrow(Refusal);
+    expect(() => parseClearArgs(['--company-id', 'x', '--confirm-name', 'y', 'extra'])).toThrow(Refusal);
+    expect(() => parseClearArgs(['--company-id', 'x', '--confirm-name', 'y', '--report'])).toThrow(Refusal);
+    expect(parseClearArgs(['--company-id', 'x', '--confirm-name', 'y z'])).toEqual({
+      companyId: 'x', confirmName: 'y z', clearBilling: false, execute: false, reportPath: undefined,
+    });
+
+    const before = await snapshotAll();
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    try {
+      await expect(main(['--confirm-name', 'A-Company', '--execute'])).rejects.toThrow('exit 2');
+    } finally {
+      exit.mockRestore();
+    }
+    expect(printed()).toMatch(/Refused: --company-id is missing/);
+    expectSame(before, await snapshotAll());
+  });
+});
+
+describe('Q324 clear-company-data: output is counts only', () => {
+  it('no seeded email, name or phone appears in stdout or the report file', async () => {
+    const report = path.join(tmp, 'dry-run-report.txt');
+    const res = await clearCompanyData(h.pool, optsA({ reportPath: report, clearBilling: true }));
+    const file = fs.readFileSync(report, 'utf8');
+    expect(file).toBe(res.lines.join('\n') + '\n');
+    expect(file.trimEnd().split('\n').at(-1)).toBe('DRY RUN: rolled back');
+
+    const pii = await seededPii();
+    expect(pii).toContain('A-Company');
+    expect(pii).toContain('parent-a@sbt.test');
+    expect(pii).toContain('555-324-A01');
+    const out = `${printed()}\n${file}`;
+    for (const s of pii) expect(out.includes(s), `output contains seeded value "${s}"`).toBe(false);
+    // The only id printed is the school's own.
+    const ids = out.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? [];
+    expect(new Set(ids)).toEqual(new Set([h.ids.companyA]));
+  });
+
+  it('a refusal prints no name either', async () => {
+    await expect(clearCompanyData(h.pool, optsA({ confirmName: 'Wrong Name Q324' }))).rejects.toThrow(Refusal);
+    await expect(clearCompanyData(h.pool, optsA({ confirmName: 'Wrong Name Q324' }))).rejects.not.toThrow(/Wrong Name|A-Company/);
+  });
+});
+
+describe('Q324 clear-company-data: a failure mid-way rolls everything back', () => {
+  it('an error after the students delete (with --execute) leaves every table unchanged', async () => {
+    const before = await snapshotAll();
+    const boom = Object.assign(new Error('forced'), { code: 'Q324_FORCED' });
+    await expect(
+      clearCompanyData(h.pool, optsA({ execute: true, clearBilling: true }), {
+        afterStep: (table) => {
+          if (table === 'students') throw boom;
+        },
+      }),
+    ).rejects.toBe(boom);
+    expectSame(before, await snapshotAll());
+  });
+
+  it('an error is logged by name and code only, never its message', () => {
+    const err = Object.assign(new Error('parent-a@sbt.test violates a key'), { code: '23503' });
+    expect(errorSummary(err)).toBe('Error (code 23503)');
+    expect(errorSummary('text')).toBe('Error (code none)');
+  });
+});
+
+describe('Q324 clear-company-data: a row of another school pointing at A blocks the run', () => {
+  it('refuses (naming the table and column, not the row) and changes nothing', async () => {
+    const [bad] = await h.db
+      .insert(attendance)
+      .values({ companyId: h.ids.companyB, studentId: h.ids.studentA, routeId: h.ids.routeB, date: new Date('2026-11-03T13:00:00Z') })
+      .returning({ id: attendance.id });
+    try {
+      const before = await snapshotAll();
+      await expect(clearCompanyData(h.pool, optsA({ execute: true }))).rejects.toThrow(
+        /Rows outside this school point at its data: attendance\.student_id \(1\)/,
+      );
+      expectSame(before, await snapshotAll());
+    } finally {
+      await h.db.delete(attendance).where(eq(attendance.id, bad.id));
+    }
+  });
+});
