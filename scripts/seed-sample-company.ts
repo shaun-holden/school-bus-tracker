@@ -1,5 +1,7 @@
-import "dotenv/config";
-import { db, pool } from "../server/db";
+import { pathToFileURL } from "node:url";
+// Q312: the database (and .env) load only when the script runs, so a test can
+// import readSamplePassword without connecting anywhere.
+import type { db as Db } from "../server/db";
 import {
   companies,
   users,
@@ -18,9 +20,25 @@ import crypto from "crypto";
 // Seeds one sample tenant with an admin, a driver, a parent, plus a school,
 // route, bus, and two students linked to the parent.
 // Idempotent: re-running skips records that already exist.
-// Run: npx tsx scripts/seed-sample-company.ts
+// Run: SAMPLE_COMPANY_PASSWORD=<at least 12 characters> npx tsx scripts/seed-sample-company.ts
+//      (required: the sample logins' password; never stored in this file).
 
-const PASSWORD = "localdev123";
+// Q312: the sample logins' password comes from the environment, never the
+// code. Missing or shorter than 12 characters → the script stops before it
+// opens a database connection. The value is never printed.
+export const SAMPLE_PASSWORD_ENV = "SAMPLE_COMPANY_PASSWORD";
+export const SAMPLE_PASSWORD_MIN_LENGTH = 12;
+
+export function readSamplePassword(env: Record<string, string | undefined>): string {
+  const value = env[SAMPLE_PASSWORD_ENV];
+  if (!value) {
+    throw new Error(`${SAMPLE_PASSWORD_ENV} is not set: set it to the sample logins' password (at least ${SAMPLE_PASSWORD_MIN_LENGTH} characters).`);
+  }
+  if (value.length < SAMPLE_PASSWORD_MIN_LENGTH) {
+    throw new Error(`${SAMPLE_PASSWORD_ENV} is too short: it must be at least ${SAMPLE_PASSWORD_MIN_LENGTH} characters.`);
+  }
+  return value;
+}
 
 const COMPANY = {
   name: "Sunnyvale School District",
@@ -33,7 +51,7 @@ const SAMPLE_USERS = [
   { email: "parent@sunnyvale.test", firstName: "Pat", lastName: "Parent", role: "parent" as const, phone: "555-0102" },
 ];
 
-async function seed() {
+async function seed(db: typeof Db, password: string) {
   // 1. Company
   let [company] = await db.select().from(companies).where(eq(companies.slug, COMPANY.slug));
   if (company) {
@@ -62,7 +80,7 @@ async function seed() {
   const companyId = company.id;
 
   // 2. Users + password credentials
-  const passwordHash = await bcrypt.hash(PASSWORD, 12);
+  const passwordHash = await bcrypt.hash(password, 12);
 
   for (const u of SAMPLE_USERS) {
     const [existing] = await db.select().from(users).where(eq(users.email, u.email));
@@ -238,12 +256,31 @@ async function seed() {
       .onConflictDoNothing();
   }
 
-  console.log("\nDone. All sample logins use password:", PASSWORD);
+  console.log(`\nDone. All sample logins use the password from ${SAMPLE_PASSWORD_ENV}.`);
 }
 
-seed()
-  .then(() => pool.end())
-  .catch((err) => {
+export async function main(): Promise<void> {
+  await import("dotenv/config");
+  let password: string;
+  try {
+    password = readSamplePassword(process.env);
+  } catch (err) {
+    // Names the variable, never a value; no connection opened yet.
+    console.error((err as Error).message);
+    process.exit(1);
+  }
+  const { db, pool } = await import("../server/db");
+  try {
+    await seed(db, password);
+    await pool.end();
+  } catch (err) {
     console.error("Seed failed:", err);
-    return pool.end().finally(() => process.exit(1));
-  });
+    await pool.end().finally(() => process.exit(1));
+  }
+}
+
+// Only when run as a script (npx tsx scripts/seed-sample-company.ts), never
+// on import.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  void main();
+}
