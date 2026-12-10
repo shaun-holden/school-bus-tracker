@@ -100,6 +100,7 @@ import {
   type InsertRouteStopCompletion,
 } from "@shared/schema";
 import { db } from "./db";
+import { MESSAGING_DRIVER_ROLES } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 
 /** `db` or a transaction handle from `db.transaction` (Q237). */
@@ -2812,15 +2813,27 @@ export class DatabaseStorage implements IStorage {
       ? routesData.filter(r => r.companyId === companyId)
       : routesData;
 
-    const driverIds = [...new Set(filteredRoutes.map(r => r.driverId).filter(Boolean))];
-
-    const routeDrivers = driverIds.length === 0 ? [] : await db
-      .select()
-      .from(users)
-      .where(sql`${users.id} IN (${sql.join(driverIds.map(id => sql`${id}`), sql`, `)})`);
-
-    // Filter drivers by company if specified
-    const drivers = companyId ? routeDrivers.filter(d => d.companyId === companyId) : routeDrivers;
+    // Q306: a route's listed driver (routes.driverId) is a contact only on
+    // the same terms as the driver side (getParentsForDriver via
+    // getRoutesByDriverId): the route is active, the driver is active, its
+    // role is driver or driver_admin (never an admin or a master), and with a
+    // companyId both driver and route are in it. No duty rule here: the listed
+    // driver of an active route is a contact on or off duty (Q91). One query.
+    const routeDriverRows = filteredRoutes.length === 0 ? [] : await db
+      .select({ user: users })
+      .from(routes)
+      .innerJoin(users, eq(users.id, routes.driverId))
+      .where(and(
+        inArray(routes.id, filteredRoutes.map(r => r.id)),
+        sql`${routes.isActive} IS DISTINCT FROM false`,
+        sql`coalesce(${users.isActive}, true)`,
+        inArray(users.role, [...MESSAGING_DRIVER_ROLES]),
+        companyId ? and(eq(users.companyId, companyId), eq(routes.companyId, companyId)) : undefined,
+      ));
+    const drivers: User[] = [];
+    for (const { user } of routeDriverRows) {
+      if (!drivers.some(d => d.id === user.id)) drivers.push(user);
+    }
 
     // Q305b: a substitute driver working one of these routes today (its
     // assignedRouteId, Q91) is a contact too, so the parent can reply to it.
@@ -2837,7 +2850,7 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(routes, eq(routes.id, users.assignedRouteId))
       .where(and(
         inArray(users.assignedRouteId, filteredRoutes.map(r => r.id)),
-        inArray(users.role, ['driver', 'driver_admin']),
+        inArray(users.role, [...MESSAGING_DRIVER_ROLES]),
         sql`coalesce(${users.isActive}, true)`,
         eq(users.isOnDuty, true),
         eq(users.companyId, companyId),
@@ -2950,7 +2963,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         inArray(users.id, ids),
         sql`coalesce(${users.isActive}, true) = true`,
-        inArray(users.role, ['parent', 'driver', 'driver_admin']),
+        inArray(users.role, ['parent', ...MESSAGING_DRIVER_ROLES]),
         eq(companies.status, 'approved'),
         sql`coalesce(${companies.isActive}, true) = true`,
         or(ne(users.role, 'parent'), sql`coalesce(${companies.parentPortalEnabled}, false) = true`),

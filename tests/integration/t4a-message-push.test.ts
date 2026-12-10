@@ -92,21 +92,14 @@ describe('T4b message push through the fence', () => {
 
   it('an inactive recipient gets no push (red if the message push bypasses pushToRecipients, #17)', async () => {
     const inactive = await insertUser(
-      { email: 't4b-inactive-driver@sbt.test', firstName: 'A-Gone', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, isActive: false },
+      { email: 't4b-inactive-parent@sbt.test', firstName: 'A-Gone', lastName: 'Seed', role: 'parent', companyId: h.ids.companyA, isActive: false },
       { password: false },
     );
-    // Q305: the inactive driver drives a route with parentA's child on it, so
-    // it is one of parentA's contacts and the send reaches the push fence.
-    const [r] = await h.db
-      .insert(routes)
-      .values({ companyId: h.ids.companyA, name: 'T4b-Gone-Route', driverId: inactive, schoolId: h.ids.schoolA, busNumber: 'A-404' })
-      .returning({ id: routes.id });
-    const [kid] = await h.db
-      .insert(students)
-      .values({ companyId: h.ids.companyA, firstName: 'T4b-GoneKid', lastName: 'Seed', parentId: h.ids.parentA, schoolId: h.ids.schoolA, routeId: r.id })
-      .returning({ id: students.id });
-    await h.db.insert(parentChildLinks).values({ parentId: h.ids.parentA, studentId: kid.id });
-    const res = await parentA.post('/api/messages').send({ recipientId: inactive, content: 'Hello?' });
+    // Q305/Q306: an inactive driver is no longer anyone's contact, so the
+    // inactive recipient is a parent linked to studentA on driverA's routeA:
+    // one of driverA's contacts, so the send reaches the push fence.
+    await h.db.insert(parentChildLinks).values({ parentId: inactive, studentId: h.ids.studentA });
+    const res = await driverA.post('/api/messages').send({ recipientId: inactive, content: 'Hello?' });
     expect(res.status).toBe(200);
     expect(pushMock()).not.toHaveBeenCalled();
   });
