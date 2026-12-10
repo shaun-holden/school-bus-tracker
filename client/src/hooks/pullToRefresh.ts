@@ -69,8 +69,13 @@ export function createPullGesture(
   return {
     start(x, y, scrollTop, target) {
       if (current.refreshing) return;
-      if (pullBlockedByTarget(target, overflowOf)) {
+      // Q304: the page is already scrolled, so no pull can start: skip the
+      // ancestor walk (getComputedStyle per level) on this touch.
+      // A blocked start also resets the strip, so a value left by an earlier
+      // gesture that never ended can't leak into this one.
+      if (scrollTop > 0 || pullBlockedByTarget(target, overflowOf)) {
         begin = null;
+        set({ distance: 0, ready: false, refreshing: false });
         return;
       }
       begin = { x, y, scrollTop };

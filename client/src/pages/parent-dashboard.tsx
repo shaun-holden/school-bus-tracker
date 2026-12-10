@@ -14,15 +14,15 @@ import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "@/lib/queryClient";
 import { PullToRefreshIndicator } from "@/components/parent/PullToRefreshIndicator";
-
-// Q297: what a pull refreshes (module-level: no new function per render).
-const refreshPage = () => queryClient.refetchQueries({ type: 'active' });
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Bell, AlertTriangle, MapPin } from "lucide-react";
 import { Link } from "wouter";
+
+// Q297: what a pull refreshes (module-level: no new function per render).
+const refreshPage = () => queryClient.refetchQueries({ type: 'active' });
 
 export default function ParentDashboard() {
   const { toast } = useToast();
