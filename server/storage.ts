@@ -133,7 +133,11 @@ class LinkCodeParentRefused extends Error {}
 export type LinkedParentSummary = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'>;
 
 // Q318: one row of the admin Parents list.
-export type ParentAccountRow = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'> & { linkedChildren: number };
+// otherSchool: linked to a student of another school (never named).
+export type ParentAccountRow = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'> & { linkedChildren: number; otherSchool: boolean };
+
+// A transaction handle (the scrub runs only inside one).
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export interface IStorage {
   // User operations (required for Replit Auth)
@@ -399,7 +403,7 @@ export interface IStorage {
   deactivateDeviceTokensForUser(userId: string): Promise<void>;
   deleteOwnAccount(userId: string): Promise<'deleted' | 'not_found' | 'on_duty'>;
   getParentAccountsForCompany(companyId: string): Promise<ParentAccountRow[]>;
-  getLinkedStudentCompanyIds(parentId: string): Promise<string[]>;
+  removeParentAccountByAdmin(parentId: string, companyId: string): Promise<'removed' | 'not_found' | 'other_school'>;
   getDeviceTokensForUser(userId: string): Promise<DeviceToken[]>;
   getDeviceTokensForUsers(userIds: string[]): Promise<DeviceToken[]>;
 }
@@ -3789,6 +3793,16 @@ export class DatabaseStorage implements IStorage {
         .innerJoin(students, eq(students.id, parentChildLinks.studentId))
         .where(and(eq(parentChildLinks.parentId, users.id), eq(students.companyId, companyId))),
     );
+    const linkedToOtherSchool = exists(
+      db.select({ one: sql`1` })
+        .from(parentChildLinks)
+        .innerJoin(students, eq(students.id, parentChildLinks.studentId))
+        .where(and(
+          eq(parentChildLinks.parentId, users.id),
+          isNotNull(students.companyId),
+          ne(students.companyId, companyId),
+        )),
+    );
     return await db
       .select({
         id: users.id,
@@ -3796,6 +3810,7 @@ export class DatabaseStorage implements IStorage {
         lastName: users.lastName,
         email: users.email,
         linkedChildren: sql<number>`count(distinct ${students.id})::int`,
+        otherSchool: sql<boolean>`${linkedToOtherSchool}`,
       })
       .from(users)
       .leftJoin(parentChildLinks, eq(parentChildLinks.parentId, users.id))
@@ -3814,8 +3829,8 @@ export class DatabaseStorage implements IStorage {
 
   // Q318: the distinct companies of the students this parent is linked to
   // (students with no company are left out).
-  async getLinkedStudentCompanyIds(parentId: string): Promise<string[]> {
-    const rows = await db
+  private async linkedStudentCompanyIds(tx: Tx, parentId: string): Promise<string[]> {
+    const rows = await tx
       .selectDistinct({ companyId: students.companyId })
       .from(parentChildLinks)
       .innerJoin(students, eq(students.id, parentChildLinks.studentId))
@@ -3837,9 +3852,51 @@ export class DatabaseStorage implements IStorage {
         .for('update');
       if (!user) return 'not_found';
       if (user.isOnDuty) return 'on_duty';
-      const originalEmail = user.email;
-      const originalCompanyId = user.companyId;
+      await this.scrubAccountInTx(tx, user.id, user.email, user.companyId, { deleteNoSchoolChildren: true });
+      return 'deleted';
+    });
+  }
 
+  // Q318b: an admin removes a parent account of their school. One
+  // transaction: the users row is locked, every check runs inside the lock,
+  // then the shared scrub runs WITHOUT step 2 (an admin never deletes a child).
+  async removeParentAccountByAdmin(parentId: string, companyId: string): Promise<'removed' | 'not_found' | 'other_school'> {
+    return await db.transaction(async (tx): Promise<'removed' | 'not_found' | 'other_school'> => {
+      const [target] = await tx
+        .select({ id: users.id, email: users.email, companyId: users.companyId, role: users.role, isActive: users.isActive })
+        .from(users)
+        .where(eq(users.id, parentId))
+        .for('update');
+      if (!target) return 'not_found';
+      if (target.role !== 'parent') return 'not_found';
+      if (target.isActive === false) return 'not_found';
+
+      const linkedCompanyIds = await this.linkedStudentCompanyIds(tx, target.id);
+      // School membership (masks existence): companyId is this school, or no
+      // company and a link to a child of this school.
+      const inSchool = target.companyId === companyId
+        || (target.companyId === null && linkedCompanyIds.includes(companyId));
+      if (!inSchool) return 'not_found';
+      // Another school relies on this account (companyId is already this
+      // school or NULL, so only the links can point at another school).
+      if (linkedCompanyIds.some(c => c !== companyId)) return 'other_school';
+
+      await this.scrubAccountInTx(tx, target.id, target.email, target.companyId, { deleteNoSchoolChildren: false });
+      return 'removed';
+    });
+  }
+
+  // The account scrub shared by deleteOwnAccount and removeParentAccountByAdmin.
+  // Runs inside the caller's transaction, after the caller locked the users
+  // row. Step 2 (no-school children) runs only when asked.
+  private async scrubAccountInTx(
+    tx: Tx,
+    userId: string,
+    originalEmail: string | null,
+    originalCompanyId: string | null,
+    opts: { deleteNoSchoolChildren: boolean },
+  ): Promise<void> {
+    if (opts.deleteNoSchoolChildren) {
       // 2. No-school children (no company, this user is the parent, no other
       // parent linked). Runs before step 5 removes this user's links.
       const candidates = await tx
@@ -3885,75 +3942,74 @@ export class DatabaseStorage implements IStorage {
         }
       }
       console.log('Account deletion: no-school children', { deleted, kept });
+    }
 
-      // 3. Pending invitations for this person.
-      if (originalEmail && originalCompanyId) {
-        await tx.delete(invitations).where(and(
-          sql`lower(${invitations.email}) = lower(${originalEmail})`,
-          eq(invitations.companyId, originalCompanyId),
-        ));
-      }
-      await tx.delete(driverInvitations).where(eq(driverInvitations.driverId, userId));
+    // 3. Pending invitations for this person.
+    if (originalEmail && originalCompanyId) {
+      await tx.delete(invitations).where(and(
+        sql`lower(${invitations.email}) = lower(${originalEmail})`,
+        eq(invitations.companyId, originalCompanyId),
+      ));
+    }
+    await tx.delete(driverInvitations).where(eq(driverInvitations.driverId, userId));
 
-      // 4. Unassign buses/routes; anonymize the driver name on shift reports.
-      await tx.update(buses).set({ driverId: null }).where(eq(buses.driverId, userId));
-      await tx.update(routes).set({ driverId: null }).where(eq(routes.driverId, userId));
-      await tx.update(driverShiftReports)
-        .set({ driverName: 'Deleted user' })
-        .where(eq(driverShiftReports.driverId, userId));
+    // 4. Unassign buses/routes; anonymize the driver name on shift reports.
+    await tx.update(buses).set({ driverId: null }).where(eq(buses.driverId, userId));
+    await tx.update(routes).set({ driverId: null }).where(eq(routes.driverId, userId));
+    await tx.update(driverShiftReports)
+      .set({ driverName: 'Deleted user' })
+      .where(eq(driverShiftReports.driverId, userId));
 
-      // 5. Parent-child links.
-      await tx.delete(parentChildLinks).where(eq(parentChildLinks.parentId, userId));
+    // 5. Parent-child links.
+    await tx.delete(parentChildLinks).where(eq(parentChildLinks.parentId, userId));
 
-      // 6. Bluetooth device ids on this parent's check-ins.
-      await tx.update(studentCheckIns)
-        .set({ deviceId: null })
-        .where(eq(studentCheckIns.parentId, userId));
+    // 6. Bluetooth device ids on this parent's check-ins.
+    await tx.update(studentCheckIns)
+      .set({ deviceId: null })
+      .where(eq(studentCheckIns.parentId, userId));
 
-      // 7. Push tokens.
-      await tx.update(deviceTokens)
-        .set({ isActive: false, updatedAt: new Date() })
-        .where(eq(deviceTokens.userId, userId));
+    // 7. Push tokens.
+    await tx.update(deviceTokens)
+      .set({ isActive: false, updatedAt: new Date() })
+      .where(eq(deviceTokens.userId, userId));
 
-      // 8. Password.
-      await tx.delete(passwordCredentials).where(eq(passwordCredentials.userId, userId));
+    // 8. Password.
+    await tx.delete(passwordCredentials).where(eq(passwordCredentials.userId, userId));
 
-      // 9. Every session of this user (the id is a bound parameter).
-      await tx.delete(sessions).where(sql`${sessions.sess}->'passport'->>'user' = ${userId}`);
+    // 9. Every session of this user (the id is a bound parameter).
+    await tx.delete(sessions).where(sql`${sessions.sess}->'passport'->>'user' = ${userId}`);
 
-      // 10. Scrub the users row last. id, role and createdAt are kept.
-      await tx.update(users)
-        .set({
-          email: `deleted-${userId}@deleted.invalid`,
-          firstName: 'Deleted',
-          lastName: 'user',
-          profileImageUrl: null,
-          phone: null,
-          address: null,
-          licenseNumber: null,
-          licenseState: null,
-          licenseExpiryDate: null,
-          dateOfBirth: null,
-          emergencyContactName: null,
-          emergencyContactPhone: null,
-          hireDate: null,
-          lastCheckInFuelLevel: null,
-          lastCheckInInteriorClean: null,
-          lastCheckInExteriorClean: null,
-          lastCheckInTime: null,
-          assignedRouteId: null,
-          dutyStartTime: null,
-          companyRoleId: null,
-          departmentId: null,
-          companyId: null,
-          isActive: false,
-          isOnDuty: false,
-          updatedAt: new Date(),
-        })
-        .where(eq(users.id, userId));
+    // 10. Scrub the users row last. id, role and createdAt are kept.
+    await tx.update(users)
+      .set({
+        email: `deleted-${userId}@deleted.invalid`,
+        firstName: 'Deleted',
+        lastName: 'user',
+        profileImageUrl: null,
+        phone: null,
+        address: null,
+        licenseNumber: null,
+        licenseState: null,
+        licenseExpiryDate: null,
+        dateOfBirth: null,
+        emergencyContactName: null,
+        emergencyContactPhone: null,
+        hireDate: null,
+        lastCheckInFuelLevel: null,
+        lastCheckInInteriorClean: null,
+        lastCheckInExteriorClean: null,
+        lastCheckInTime: null,
+        assignedRouteId: null,
+        dutyStartTime: null,
+        companyRoleId: null,
+        departmentId: null,
+        companyId: null,
+        isActive: false,
+        isOnDuty: false,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
 
-      return 'deleted';
-    });
   }
 
   async getDeviceTokensForUser(userId: string): Promise<DeviceToken[]> {
