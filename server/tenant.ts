@@ -66,8 +66,10 @@ export function isParentRole(roleOrUser: any): boolean {
 // Q300: the roles that message parents as "the driver": a plain driver and a
 // Driver + Admin (same reach: parents on its own routes). Never isDriverRole,
 // which also lets a master through (a master has no messaging, Q20/Q62).
+// Q306: the one list; storage.ts uses it for its SQL role filters too.
+export const MESSAGING_DRIVER_ROLES = ['driver', 'driver_admin'] as const;
 export function isMessagingDriverRole(role: string | undefined | null): boolean {
-  return role === 'driver' || role === 'driver_admin';
+  return (MESSAGING_DRIVER_ROLES as readonly (string | undefined | null)[]).includes(role);
 }
 
 // Messaging is for parents, drivers and a Driver + Admin (Q300); a plain

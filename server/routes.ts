@@ -5463,8 +5463,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         } else if (isMessagingDriverRole(user.role) && student.routeId) {
           // Q71: the driver's assigned route counts too (like the driver
           // system-notification rule), still inside the company. Q300: a
-          // Driver + Admin follows the same rule (its own routes only).
-          if (student.routeId === user.assignedRouteId) {
+          // Driver + Admin follows the same rule (its own routes only). Q306:
+          // the assigned route counts only while on duty (an off-duty
+          // leftover assignedRouteId falls through to the routes it drives).
+          if (user.isOnDuty && student.routeId === user.assignedRouteId) {
             related = await isRouteInCompany(student.routeId, effectiveCompanyId);
           } else {
             const driverRoutes = await storage.getRoutesByDriverId(userId);
