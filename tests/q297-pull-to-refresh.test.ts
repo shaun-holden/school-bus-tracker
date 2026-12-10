@@ -112,6 +112,8 @@ describe('Q297 (2) hook and page wiring (source pins: the suite renders no pages
 
   it('the parent dashboard refetches its active queries on a pull and shows the indicator (Q297b: through PullToRefreshIndicator)', () => {
     expect(page).toContain("const refreshPage = () => queryClient.refetchQueries({ type: 'active' });");
+    // Q304: declared below the last import line.
+    expect(page.indexOf('const refreshPage')).toBeGreaterThan(page.lastIndexOf('\nimport '));
     expect(page).toContain('<PullToRefreshIndicator onRefresh={refreshPage} />');
     expect(indicator).toContain('usePullToRefresh(onRefresh, stripRef)');
     expect(indicator).toContain('data-testid="pull-to-refresh-indicator"');

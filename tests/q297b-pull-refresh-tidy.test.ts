@@ -127,7 +127,10 @@ describe('Q297b (3) no re-render per move', () => {
   it('ParentDashboard holds no pull state (red if the per-move setState goes back into the page)', () => {
     expect(page).not.toContain('usePullToRefresh');
     expect(page).not.toMatch(/\bpull\.(distance|ready|refreshing)\b/);
-    expect(page).not.toMatch(/useState\s*[<(]/);
+    // Q304: narrowed to the pull state, so unrelated page state stays allowed:
+    // no state named for a pull, and no touch listeners in the page.
+    expect(page).not.toMatch(/const\s*\[\s*\w*(pull|distance|refresh)\w*\s*,\s*\w+\s*\]\s*=\s*useState/i);
+    expect(page).not.toMatch(/touch(start|move|end|cancel)/);
     expect(page).toContain('<PullToRefreshIndicator onRefresh={refreshPage} />');
   });
 

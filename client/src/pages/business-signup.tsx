@@ -25,6 +25,9 @@ export default function BusinessSignup() {
   });
 
   const registerMutation = useMutation({
+    // Q303: the variables hold the password; gcTime 0 drops the settled
+    // mutation from the cache at once (as the sign-in mutations do, Q285).
+    gcTime: 0,
     mutationFn: (data: typeof formData) =>
       apiRequest('/api/business/register', 'POST', {
         companyName: data.companyName,
