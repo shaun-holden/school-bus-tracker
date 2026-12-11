@@ -18,8 +18,9 @@ import { planFieldsFor } from "../server/billingRules";
 // before the transaction starts; Q324b).
 // --clear-billing first asks the billing provider about the stored
 // subscription and refuses unless it no longer exists or has ended (Q324b).
-// "No longer exists" counts only with a live billing key; a school with only a
-// customer id has every subscription of that customer checked (Q324c).
+// "No longer exists" counts only with a live billing key; a stored customer id
+// (with or without a subscription id) has every subscription of that customer
+// checked (Q324c, Q324d).
 // The school must keep an ACTIVE admin with a password (Q324b).
 //
 // Output is counts only: never a name, email, phone or any id but the school's.
@@ -176,6 +177,27 @@ export function deleteWhere(step: Step): string {
   return anyRef(step.owners ?? []);
 }
 
+/** Ids of a set's table that belong to ANOTHER school ($1 = this school). A stop's school is its route's. */
+function otherSchoolIds(set: SetName): string {
+  if (set === "stops") {
+    return `SELECT rs.id FROM route_stops rs JOIN routes ro ON ro.id = rs.route_id WHERE ro.company_id IS NOT NULL AND ro.company_id <> $1`;
+  }
+  const step = STEPS.find((s) => s.set === set);
+  if (!step) throw new Error(`no step collects ${set}`);
+  return `SELECT id FROM ${step.table} WHERE company_id IS NOT NULL AND company_id <> $1`;
+}
+
+/**
+ * Q324d: counts the no-company rows of a company table that would be deleted
+ * (a ref points at a doomed row) while another ref points at another school's
+ * row. Null for tables without such rows.
+ */
+export function mixedLegacyRowsSql(step: Step): string | null {
+  if (!step.company || step.refs.length === 0) return null;
+  const elsewhere = step.refs.map((x) => `${x.column} IN (${otherSchoolIds(x.set)})`).join(" OR ");
+  return `SELECT count(*)::int AS n FROM ${step.table} WHERE company_id IS NULL AND (${anyRef(step.refs)}) AND (${elsewhere})`;
+}
+
 /**
  * Doomed users: every user of the school except admins (and never a master
  * admin), plus each NO-company parent whose only ties are to this school.
@@ -269,7 +291,12 @@ const ENDED_SUBSCRIPTION_STATUSES = ["canceled", "incomplete_expired"];
 
 export const NOT_LIVE_KEY_REFUSAL = "The billing key is not a live key: can't confirm the subscription is gone.";
 
-export type BillingCheck = "none" | "missing (live key)" | "canceled" | "customer: no live subscriptions";
+export type BillingCheck =
+  | "none"
+  | "missing (live key)"
+  | "canceled"
+  | "customer: no live subscriptions"
+  | "customer: missing (live key)";
 
 /**
  * Q324c: true only for a live-mode key: the key type (sk secret, rk restricted)
@@ -307,12 +334,16 @@ async function billingLookup<T>(call: () => Promise<T>): Promise<T | "missing (l
  * school). Looked up through the server's own billing client, imported only
  * here, after the arguments passed.
  * - A subscription id: it must have ended, or not exist (live key only).
- * - Only a customer id: every subscription of that customer (all statuses)
- *   must have ended, or the customer must not exist (live key only).
- * Anything else is a refusal. No id or key is printed.
+ * - A customer id (Q324d: whenever one is stored, with or without a
+ *   subscription id): every subscription of that customer (all statuses)
+ *   must have ended, or the customer must not exist (live key only). An
+ *   empty list proves nothing under a key of the other mode either, so it
+ *   too counts only with a live key.
+ * Anything else is a refusal. Returns one result per check; no id or key is printed.
  */
-export async function checkBillingEnded(subscriptionId: string | null, customerId: string | null): Promise<BillingCheck> {
-  if (!subscriptionId && !customerId) return "none";
+export async function checkBillingEnded(subscriptionId: string | null, customerId: string | null): Promise<BillingCheck[]> {
+  if (!subscriptionId && !customerId) return ["none"];
+  const results: BillingCheck[] = [];
   const stripe = await billingLookup(async () => {
     const { getUncachableStripeClient } = await import("../server/stripeClient");
     return getUncachableStripeClient();
@@ -321,20 +352,22 @@ export async function checkBillingEnded(subscriptionId: string | null, customerI
 
   if (subscriptionId) {
     const sub = await billingLookup(() => stripe.subscriptions.retrieve(subscriptionId));
-    if (sub === "missing (live key)") return sub;
-    if (ENDED_SUBSCRIPTION_STATUSES.includes(sub.status)) return "canceled";
-    throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
+    if (sub === "missing (live key)") results.push(sub);
+    else if (ENDED_SUBSCRIPTION_STATUSES.includes(sub.status)) results.push("canceled");
+    else throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
   }
+  if (!customerId) return results;
 
   const page = await billingLookup(() =>
-    stripe.subscriptions.list({ customer: customerId as string, status: "all", limit: 100 }),
+    stripe.subscriptions.list({ customer: customerId, status: "all", limit: 100 }),
   );
-  if (page === "missing (live key)") return page;
+  if (page === "missing (live key)") return [...results, "customer: missing (live key)"];
   // More than one page: not checked, so refused.
   if (page.has_more || page.data.some((s) => !ENDED_SUBSCRIPTION_STATUSES.includes(s.status))) {
     throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
   }
-  return "customer: no live subscriptions";
+  if (page.data.length === 0) missingWithLiveKeyOnly();
+  return [...results, "customer: no live subscriptions"];
 }
 
 /** Thrown when the transaction ended but the report file could not be written. */
@@ -407,7 +440,7 @@ async function clearInTransaction(
   lines: string[],
   out: (line: string) => void,
   checked: BillingIds,
-  billingCheck: BillingCheck | null,
+  billingCheck: BillingCheck[] | null,
 ): Promise<ClearResult> {
   const client: PoolClient = await pool.connect();
   // $1 is the school's id; a statement without it must get no parameters.
@@ -445,7 +478,7 @@ async function clearInTransaction(
       }
 
       out(`school ${id}: ${opts.execute ? "EXECUTE" : "DRY RUN"}`);
-      if (billingCheck) out(`billing check: ${billingCheck}`);
+      for (const check of billingCheck ?? []) out(`billing check: ${check}`);
 
       for (const set of SET_ORDER) {
         await client.query(`CREATE TEMP TABLE ${tempTable(set)} (id varchar PRIMARY KEY) ON COMMIT DROP`);
@@ -473,6 +506,21 @@ async function clearInTransaction(
       }
       if (blocked.length) {
         throw new Refusal(`Rows outside this school point at its data: ${blocked.join(", ")}. Nothing was changed.`);
+      }
+
+      // Q324d: a no-company row that would go (it points here) but also points
+      // at another school's row belongs partly to that school: refuse.
+      const mixed: string[] = [];
+      for (const step of STEPS) {
+        const sql = mixedLegacyRowsSql(step);
+        if (!sql) continue;
+        const { rows } = await run<{ n: number }>(sql);
+        if (rows[0].n > 0) mixed.push(`${step.table} (${rows[0].n})`);
+      }
+      if (mixed.length) {
+        throw new Refusal(
+          `Rows with no school point at this school AND at another school: ${mixed.join(", ")}. Nothing was changed.`,
+        );
       }
 
       const verb = opts.execute ? "deleted" : "would delete";

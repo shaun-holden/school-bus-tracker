@@ -21,10 +21,14 @@ import { useIntegrationHarness } from './harness';
 import { seedQ324, snapshotAll, seededPii, type Q324Ids, type Snapshot } from './q324-seed';
 
 // Q324b: the billing client is a fake here (never a real call). A's stored
-// subscription reads as canceled, so --clear-billing may run.
-const stripeFake = vi.hoisted(() => ({ retrieve: vi.fn(async () => ({ status: 'canceled' })) }));
+// subscription (and its customer's one subscription) reads as canceled, so
+// --clear-billing may run.
+const stripeFake = vi.hoisted(() => ({
+  retrieve: vi.fn(async () => ({ status: 'canceled' })),
+  list: vi.fn(async () => ({ data: [{ status: 'canceled' }], has_more: false })),
+}));
 vi.mock('../../server/stripeClient', () => ({
-  getUncachableStripeClient: vi.fn(async () => ({ subscriptions: { retrieve: stripeFake.retrieve } })),
+  getUncachableStripeClient: vi.fn(async () => ({ subscriptions: { retrieve: stripeFake.retrieve, list: stripeFake.list } })),
   getStripePublishableKey: vi.fn(async () => 'pk_test_fake_q324'),
   getStripeSecretKey: vi.fn(async () => 'sk_test_fake_q324'),
 }));
@@ -226,6 +230,42 @@ describe('Q324 clear-company-data: a row of another school pointing at A blocks 
     } finally {
       await h.db.delete(attendance).where(eq(attendance.id, bad.id));
     }
+  });
+});
+
+describe('Q324d clear-company-data: a no-company row tied to A AND to another school blocks the run', () => {
+  it('(C) refuses (naming the table and a count, not the row) and changes nothing (red if the other-school ref check is dropped)', async () => {
+    const [mixed] = await h.db
+      .insert(attendance)
+      .values({ companyId: null, studentId: h.ids.studentA, routeId: h.ids.routeB, date: new Date('2026-11-04T13:00:00Z') })
+      .returning({ id: attendance.id });
+    try {
+      const before = await snapshotAll();
+      // X-3: the row is reachable (the legacy row tied only to A is there too).
+      expect(before.get('attendance')!.has(mixed.id)).toBe(true);
+      expect(before.get('attendance')!.has(q.legacyAttendanceA)).toBe(true);
+      const err = await clearCompanyData(h.pool, optsA({ execute: true })).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(Refusal);
+      expect((err as Error).message).toBe(
+        'Rows with no school point at this school AND at another school: attendance (1). Nothing was changed.',
+      );
+      expectSame(before, await snapshotAll());
+      expect(printed()).not.toMatch(/A-Company|B-Company|sbt\.test/);
+    } finally {
+      await h.db.delete(attendance).where(eq(attendance.id, mixed.id));
+    }
+  });
+
+  it('a no-company row tied only to A still goes (the legacy row is counted in the dry run)', async () => {
+    const res = await clearCompanyData(h.pool, optsA());
+    const before = await snapshotAll();
+    expect(before.get('attendance')!.has(q.legacyAttendanceA)).toBe(true);
+    // A's seeded attendance plus the legacy row: the legacy row is in the count.
+    const { rows } = await h.pool.query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM attendance WHERE company_id = $1 OR id = $2',
+      [h.ids.companyA, q.legacyAttendanceA],
+    );
+    expect(res.lines).toContain(`attendance: would delete ${rows[0].n}`);
   });
 });
 

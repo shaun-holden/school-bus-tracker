@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi, t
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { eq } from 'drizzle-orm';
 import { companies } from '@shared/schema';
 import {
@@ -54,10 +55,13 @@ beforeAll(async () => {
 
 // Q324c: fake billing keys only (never a real one). Each test starts with a
 // test-mode key; the live-key tests set their own.
+// Q324d: a live-looking key is built from parts at runtime, so its prefix
+// never appears as one piece of text in any file (test D checks that).
+const fakeKey = (...parts: string[]) => parts.join('_');
 const KEYS = {
-  live: 'sk_live_FAKEq324cLiveSecretText',
+  live: fakeKey('sk', 'live', 'FAKEq324cLiveSecretText'),
   test: 'sk_test_FAKEq324cTestSecretText',
-  restrictedLive: 'rk_live_FAKEq324cRestrictedText',
+  restrictedLive: fakeKey('rk', 'live', 'FAKEq324cRestrictedText'),
 };
 const savedKey = process.env.STRIPE_SECRET_KEY;
 const missing = (what: string) =>
@@ -66,6 +70,8 @@ const missing = (what: string) =>
 beforeEach(() => {
   stripeFake.retrieve.mockReset();
   stripeFake.list.mockReset();
+  // A's customer has one canceled subscription unless a test says otherwise (Q324d: the list runs whenever a customer id is stored).
+  stripeFake.list.mockResolvedValue({ data: [{ status: 'canceled' }], has_more: false });
   process.env.STRIPE_SECRET_KEY = KEYS.test;
   errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -199,7 +205,7 @@ describe('Q324c "missing" counts only with a live billing key', () => {
         expect(text.includes(key), 'a key appears').toBe(false);
         expect(text.includes(key.slice(8)), 'part of a key appears').toBe(false);
       }
-      expect(text).not.toMatch(/FAKEq324c|sk_live|sk_test|rk_live/);
+      expect(text).not.toMatch(new RegExp(['FAKEq324c', fakeKey('sk', 'live'), fakeKey('sk', 'test'), fakeKey('rk', 'live')].join('|')));
     };
 
     it.each([
@@ -279,6 +285,8 @@ describe('Q324c "missing" counts only with a live billing key', () => {
       expect(r.lines).toContain('billing check: customer: no live subscriptions');
       expect(r.lines.join('\n')).not.toContain(CUSTOMER_C);
 
+      // Q324d: an empty list counts only with a live key.
+      process.env.STRIPE_SECRET_KEY = KEYS.live;
       stripeFake.list.mockResolvedValue({ data: [], has_more: false });
       const ex = await clearCompanyData(h.pool, optsC({ execute: true }), quiet);
       expect(ex.lines).toContain('billing check: customer: no live subscriptions');
@@ -290,7 +298,7 @@ describe('Q324c "missing" counts only with a live billing key', () => {
       process.env.STRIPE_SECRET_KEY = KEYS.live;
       stripeFake.list.mockRejectedValue(missing('customer'));
       const r = await clearCompanyData(h.pool, optsC(), quiet);
-      expect(r.lines).toContain('billing check: missing (live key)');
+      expect(r.lines).toContain('billing check: customer: missing (live key)');
     });
 
     it('the customer is resource_missing with a test-mode key: refused, nothing changes', async () => {
@@ -336,11 +344,79 @@ describe('Q324c "missing" counts only with a live billing key', () => {
       await setA({ stripeSubscriptionId: null });
       stripeFake.list.mockImplementation(async () => {
         await setA({ stripeCustomerId: 'cus_q324c_new' });
-        return { data: [], has_more: false };
+        return { data: [{ status: 'canceled' }], has_more: false };
       });
       await expect(clearCompanyData(h.pool, optsA({ execute: true }), quiet)).rejects.toThrow(/subscription changed during the run/);
       expect((await company(h.ids.companyA)).stripeCustomerId).toBe('cus_q324c_new');
     });
+  });
+});
+
+describe('Q324d the customer is checked whenever one is stored', () => {
+  it('(A) both ids stored: the subscription is gone but the customer has another live one → refused, nothing changes (red if the list is skipped)', async () => {
+    process.env.STRIPE_SECRET_KEY = KEYS.live;
+    stripeFake.retrieve.mockRejectedValue(missing('subscription'));
+    stripeFake.list.mockResolvedValue({ data: [{ status: 'canceled' }, { status: 'active' }], has_more: false });
+    const before = await snapshotAll();
+    await expect(clearCompanyData(h.pool, optsA({ execute: true }), quiet)).rejects.toThrow(LIVE_SUBSCRIPTION_REFUSAL);
+    expect(stripeFake.retrieve).toHaveBeenCalledWith(BILLING.A.stripeSubscriptionId);
+    expect(stripeFake.list).toHaveBeenCalledWith({ customer: BILLING.A.stripeCustomerId, status: 'all', limit: 100 });
+    expectSame(before, await snapshotAll());
+  });
+
+  it('both ids stored and both checks pass: one line per check, no id printed', async () => {
+    stripeFake.retrieve.mockResolvedValue({ status: 'canceled' });
+    const r = await clearCompanyData(h.pool, optsA(), quiet);
+    expect(r.lines).toContain('billing check: canceled');
+    expect(r.lines).toContain('billing check: customer: no live subscriptions');
+    expect(r.lines.join('\n')).not.toMatch(/cus_q324|sub_q324/);
+  });
+
+  it('both ids stored, the customer is resource_missing: refused with a test-mode key, runs with a live key', async () => {
+    stripeFake.retrieve.mockResolvedValue({ status: 'canceled' });
+    stripeFake.list.mockRejectedValue(missing('customer'));
+    await expect(clearCompanyData(h.pool, optsA({ execute: true }), quiet)).rejects.toThrow(NOT_LIVE_KEY_REFUSAL);
+    process.env.STRIPE_SECRET_KEY = KEYS.live;
+    const r = await clearCompanyData(h.pool, optsA(), quiet);
+    expect(r.lines).toContain('billing check: customer: missing (live key)');
+  });
+
+  it('both ids stored, a customer lookup error → refused', async () => {
+    stripeFake.retrieve.mockResolvedValue({ status: 'canceled' });
+    stripeFake.list.mockRejectedValue(Object.assign(new Error('x'), { name: 'StripeAPIError', code: 'api_error' }));
+    await expect(clearCompanyData(h.pool, optsA(), quiet)).rejects.toThrow(LIVE_SUBSCRIPTION_REFUSAL);
+  });
+
+  it('(B) an empty customer list with a test-mode key is refused, nothing changes; with a live key it runs (red if empty is trusted under any key)', async () => {
+    stripeFake.retrieve.mockResolvedValue({ status: 'canceled' });
+    stripeFake.list.mockResolvedValue({ data: [], has_more: false });
+    const before = await snapshotAll();
+    await expect(clearCompanyData(h.pool, optsA({ execute: true }), quiet)).rejects.toThrow(NOT_LIVE_KEY_REFUSAL);
+    expectSame(before, await snapshotAll());
+
+    process.env.STRIPE_SECRET_KEY = KEYS.restrictedLive;
+    const r = await clearCompanyData(h.pool, optsA(), quiet);
+    expect(r.lines).toContain('billing check: customer: no live subscriptions');
+    expect(r.lines.at(-1)).toBe('DRY RUN: rolled back');
+  });
+});
+
+describe('Q324d (D) guard: no live-looking key text in the q324 files', () => {
+  it('the script and every q324 test file are free of the key type directly followed by "_live"', () => {
+    const here = fileURLToPath(new URL('.', import.meta.url));
+    const files = [
+      path.resolve(here, '../../scripts/clear-company-data.ts'),
+      ...fs.readdirSync(here).filter((n) => n.startsWith('q324-')).map((n) => path.join(here, n)),
+    ];
+    // X-3: the files are really read (this file and the script are in the list).
+    expect(files.some((f) => f.endsWith('q324-clear-company-billing.test.ts'))).toBe(true);
+    expect(files.length).toBeGreaterThanOrEqual(5);
+    // The pattern is built from parts so this file passes its own check.
+    const pattern = new RegExp(['[sr]k', 'live'].join('_'));
+    const hits = files.filter((f) => pattern.test(fs.readFileSync(f, 'utf8'))).map((f) => path.basename(f));
+    expect(hits).toEqual([]);
+    // The guard itself works: a joined key matches.
+    expect(pattern.test(KEYS.live) && pattern.test(KEYS.restrictedLive)).toBe(true);
   });
 });
 
