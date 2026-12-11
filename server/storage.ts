@@ -533,10 +533,17 @@ export class DatabaseStorage implements IStorage {
     // Q84: one transaction, so the archive and the session delete land together
     // or not at all (a failure rolls back and the route answers 500).
     return await db.transaction(async (tx) => {
-      // Clear bus assignment if any
+      // Clear bus assignment if any. Q322: the bus also leaves its route (a
+      // bus with no driver never keeps a route link), and a bus that was
+      // on_route becomes idle; any other status stays as it is.
       await tx
         .update(buses)
-        .set({ driverId: null, lastUpdated: new Date() })
+        .set({
+          driverId: null,
+          currentRouteId: null,
+          status: sql`case when ${buses.status} = 'on_route' then 'idle'::bus_status else ${buses.status} end`,
+          lastUpdated: new Date(),
+        })
         .where(eq(buses.driverId, driverId));
 
       // Clear route driver assignment if any
