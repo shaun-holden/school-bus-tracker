@@ -1543,6 +1543,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           linkUpdate.currentRouteId = null;
         }
       }
+      // Q322b: a bus with no driver after this PATCH never keeps a route link
+      // (old data, or a driver archived before Q322), even when the driver
+      // did not change.
+      const driverAfter = 'driverId' in updateData ? (updateData.driverId ?? null) : (existingBus.driverId ?? null);
+      if (driverAfter === null && existingBus.currentRouteId) {
+        linkUpdate.currentRouteId = null;
+      }
       
       // Update the bus in the database
       const updatedBus = await storage.updateBus(id, {
@@ -3358,12 +3365,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // writable on PUT or POST, so no allowed-parent list is passed here
       // (Q209: the old [existingStudent.parentId] could never fire).
       // Q172: an unchanged routeId / stopId skips the archived-route 409.
-      const fkError = await checkStudentForeignKeys(
+      let fkError = await checkStudentForeignKeys(
         existingStudent.companyId,
         validatedData,
         [],
         { routeId: existingStudent.routeId, stopId: existingStudent.stopId },
       );
+      // Q323: the edit form sends the stored routeId / stopId back unchanged.
+      // When that UNCHANGED id is not in the student's company (missing, or
+      // another school's, per getRouteInCompany in the check above), it is
+      // cleared instead of a 404, so the admin can still save the student.
+      // A CHANGED id keeps the 404. The reply never says which case it was.
+      // No extra read on the common path: this runs only after a 404.
+      if (fkError?.status === 404) {
+        if (
+          fkError.message === 'Route not found' &&
+          hasId(validatedData.routeId) &&
+          validatedData.routeId === existingStudent.routeId
+        ) {
+          // Q193: no route, no stop.
+          validatedData.routeId = null;
+          validatedData.stopId = null;
+          // The route check failed first, so only the school check is left.
+          fkError = await checkStudentForeignKeys(existingStudent.companyId, { schoolId: validatedData.schoolId });
+        } else if (
+          fkError.message === 'Stop not found' &&
+          hasId(validatedData.stopId) &&
+          validatedData.stopId === existingStudent.stopId
+        ) {
+          // Route and school already passed; parentId is never in a PUT body.
+          validatedData.stopId = null;
+          fkError = null;
+        }
+      }
       if (fkError) {
         return res.status(fkError.status).json({ message: fkError.message });
       }
