@@ -18,6 +18,8 @@ import { planFieldsFor } from "../server/billingRules";
 // before the transaction starts; Q324b).
 // --clear-billing first asks the billing provider about the stored
 // subscription and refuses unless it no longer exists or has ended (Q324b).
+// "No longer exists" counts only with a live billing key; a school with only a
+// customer id has every subscription of that customer checked (Q324c).
 // The school must keep an ACTIVE admin with a password (Q324b).
 //
 // Output is counts only: never a name, email, phone or any id but the school's.
@@ -257,32 +259,82 @@ export interface ClearResult {
   committed: boolean;
 }
 
+/** The school's stored billing ids (subscription, customer). */
+type BillingIds = { sub: string | null; cus: string | null };
+
 export const LIVE_SUBSCRIPTION_REFUSAL = "A subscription is still live for this school: cancel it first.";
 
 /** Billing statuses after which the provider no longer charges the subscription. */
 const ENDED_SUBSCRIPTION_STATUSES = ["canceled", "incomplete_expired"];
 
-export type BillingCheck = "none" | "missing" | "canceled";
+export const NOT_LIVE_KEY_REFUSAL = "The billing key is not a live key: can't confirm the subscription is gone.";
+
+export type BillingCheck = "none" | "missing (live key)" | "canceled" | "customer: no live subscriptions";
 
 /**
- * Q324b: --clear-billing must never unlink a subscription the provider still
- * bills (charges would go on and its webhooks would stop matching the school).
- * Looked up through the server's own billing client, imported only here, after
- * the arguments passed. Anything but "does not exist" or an ended status is a
- * refusal; a lookup error is logged by name and code only.
+ * Q324c: true only for a live-mode key: the key type (sk secret, rk restricted)
+ * followed by "_live_". Reads the prefix only; the key is never printed.
  */
-export async function checkSubscriptionEnded(subscriptionId: string | null): Promise<BillingCheck> {
-  if (!subscriptionId) return "none";
+export function isLiveBillingKey(key: string | undefined): boolean {
+  return /^(sk|rk)_live_/.test(key ?? "");
+}
+
+/**
+ * Q324c: "No such object" proves nothing with a key of another mode (a test
+ * key asked about a live id answers resource_missing too), so it counts only
+ * when the key in use (STRIPE_SECRET_KEY, the one server/stripeClient uses)
+ * is a live key.
+ */
+function missingWithLiveKeyOnly(): "missing (live key)" {
+  if (isLiveBillingKey(process.env.STRIPE_SECRET_KEY)) return "missing (live key)";
+  throw new Refusal(NOT_LIVE_KEY_REFUSAL);
+}
+
+/** A provider call: resource_missing → the live-key rule; any other error → logged by name and code, refused. */
+async function billingLookup<T>(call: () => Promise<T>): Promise<T | "missing (live key)"> {
   try {
-    const { getUncachableStripeClient } = await import("../server/stripeClient");
-    const stripe = await getUncachableStripeClient();
-    const sub = await stripe.subscriptions.retrieve(subscriptionId);
-    if (ENDED_SUBSCRIPTION_STATUSES.includes(sub.status)) return "canceled";
+    return await call();
   } catch (err) {
-    if ((err as { code?: unknown } | null)?.code === "resource_missing") return "missing";
+    if ((err as { code?: unknown } | null)?.code === "resource_missing") return missingWithLiveKeyOnly();
     console.error(`Billing lookup failed: ${errorSummary(err)}`);
+    throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
   }
-  throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
+}
+
+/**
+ * Q324b/Q324c: --clear-billing must never unlink a subscription the provider
+ * still bills (charges would go on and its webhooks would stop matching the
+ * school). Looked up through the server's own billing client, imported only
+ * here, after the arguments passed.
+ * - A subscription id: it must have ended, or not exist (live key only).
+ * - Only a customer id: every subscription of that customer (all statuses)
+ *   must have ended, or the customer must not exist (live key only).
+ * Anything else is a refusal. No id or key is printed.
+ */
+export async function checkBillingEnded(subscriptionId: string | null, customerId: string | null): Promise<BillingCheck> {
+  if (!subscriptionId && !customerId) return "none";
+  const stripe = await billingLookup(async () => {
+    const { getUncachableStripeClient } = await import("../server/stripeClient");
+    return getUncachableStripeClient();
+  });
+  if (stripe === "missing (live key)") throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
+
+  if (subscriptionId) {
+    const sub = await billingLookup(() => stripe.subscriptions.retrieve(subscriptionId));
+    if (sub === "missing (live key)") return sub;
+    if (ENDED_SUBSCRIPTION_STATUSES.includes(sub.status)) return "canceled";
+    throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
+  }
+
+  const page = await billingLookup(() =>
+    stripe.subscriptions.list({ customer: customerId as string, status: "all", limit: 100 }),
+  );
+  if (page === "missing (live key)") return page;
+  // More than one page: not checked, so refused.
+  if (page.has_more || page.data.some((s) => !ENDED_SUBSCRIPTION_STATUSES.includes(s.status))) {
+    throw new Refusal(LIVE_SUBSCRIPTION_REFUSAL);
+  }
+  return "customer: no live subscriptions";
 }
 
 /** Thrown when the transaction ended but the report file could not be written. */
@@ -327,19 +379,19 @@ export async function clearCompanyData(pool: Pool, opts: ClearOptions, deps: Cle
   };
 
   // Before BEGIN: the school, its name, the billing provider, the report file.
-  const { rows: pre } = await pool.query<{ name: string; sub: string | null }>(
-    "SELECT name, stripe_subscription_id AS sub FROM companies WHERE id = $1",
+  const { rows: pre } = await pool.query<BillingIds & { name: string }>(
+    "SELECT name, stripe_subscription_id AS sub, stripe_customer_id AS cus FROM companies WHERE id = $1",
     [id],
   );
   if (pre.length === 0) throw new Refusal("No school has that id. Nothing was changed.");
   if (pre[0].name !== opts.confirmName) {
     throw new Refusal("--confirm-name does not match the school's name exactly. Nothing was changed.");
   }
-  const billingCheck = opts.clearBilling ? await checkSubscriptionEnded(pre[0].sub) : null;
+  const billingCheck = opts.clearBilling ? await checkBillingEnded(pre[0].sub, pre[0].cus) : null;
   if (opts.reportPath) createReportFile(opts.reportPath);
 
   try {
-    return await clearInTransaction(pool, opts, deps, id, lines, out, pre[0].sub, billingCheck);
+    return await clearInTransaction(pool, opts, deps, id, lines, out, { sub: pre[0].sub, cus: pre[0].cus }, billingCheck);
   } catch (err) {
     // Nothing was written to the report yet: remove the empty file.
     if (opts.reportPath && !(err instanceof ReportWriteError)) rmSync(opts.reportPath, { force: true });
@@ -354,7 +406,7 @@ async function clearInTransaction(
   id: string,
   lines: string[],
   out: (line: string) => void,
-  checkedSub: string | null,
+  checked: BillingIds,
   billingCheck: BillingCheck | null,
 ): Promise<ClearResult> {
   const client: PoolClient = await pool.connect();
@@ -365,16 +417,16 @@ async function clearInTransaction(
   try {
     await client.query("BEGIN");
     try {
-      const { rows: found } = await client.query<{ name: string; sub: string | null }>(
-        "SELECT name, stripe_subscription_id AS sub FROM companies WHERE id = $1 FOR UPDATE",
+      const { rows: found } = await client.query<BillingIds & { name: string }>(
+        "SELECT name, stripe_subscription_id AS sub, stripe_customer_id AS cus FROM companies WHERE id = $1 FOR UPDATE",
         [id],
       );
       if (found.length === 0) throw new Refusal("No school has that id. Nothing was changed.");
       if (found[0].name !== opts.confirmName) {
         throw new Refusal("--confirm-name does not match the school's name exactly. Nothing was changed.");
       }
-      // The subscription checked with the provider is still the one stored.
-      if (opts.clearBilling && found[0].sub !== checkedSub) {
+      // The billing ids checked with the provider are still the ones stored.
+      if (opts.clearBilling && (found[0].sub !== checked.sub || found[0].cus !== checked.cus)) {
         throw new Refusal("The school's subscription changed during the run: run it again. Nothing was changed.");
       }
       const { rows: adminRows } = await run<{ n: number; login: number }>(
