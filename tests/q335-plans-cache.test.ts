@@ -54,6 +54,17 @@ describe('Q335 plans cache', () => {
     expect(fetchPlans).toHaveBeenCalledTimes(2);
   });
 
+  it('Q339: a fetch that throws synchronously rejects, is not cached, and the next call fetches again (red if the try/catch around the fetch call is dropped)', async () => {
+    const { cache } = setup();
+    const boom = new Error('sync boom');
+    const fetchPlans = vi.fn<() => Promise<Plan[]>>()
+      .mockImplementationOnce(() => { throw boom; })
+      .mockResolvedValueOnce(PLANS);
+    await expect(cache.get(fetchPlans)).rejects.toBe(boom);
+    expect(await cache.get(fetchPlans)).toEqual(PLANS);
+    expect(fetchPlans).toHaveBeenCalledTimes(2);
+  });
+
   it('two concurrent calls → one fetch, same result (red if the single-flight "if (inFlight) return inFlight" is removed)', async () => {
     const { cache } = setup();
     const releases: Array<(p: Plan[]) => void> = [];
