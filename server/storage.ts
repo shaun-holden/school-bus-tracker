@@ -149,7 +149,6 @@ export interface IStorage {
   // User operations (required for Replit Auth)
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
-  updateUserRole(id: string, role: string): Promise<User | undefined>;
   updateUserRoleKeepingAdmin(userId: string, companyId: string | null, role: string): Promise<RoleChangeResult>;
   getUsersByCompanyId(companyId: string): Promise<User[]>;
   updateDriverProfile(id: string, updates: Partial<User>): Promise<User | undefined>;
@@ -464,15 +463,6 @@ export class DatabaseStorage implements IStorage {
     return user;
   }
 
-  async updateUserRole(id: string, role: string): Promise<User | undefined> {
-    const [updatedUser] = await db
-      .update(users)
-      .set({ role: role as any, updatedAt: new Date() })
-      .where(eq(users.id, id))
-      .returning();
-    return updatedUser;
-  }
-
   // Q330: change a role, but never take away a school's last active admin.
   // One transaction: the company row is locked FOR UPDATE first, so two
   // admins demoting each other at once run one after the other and the
@@ -590,13 +580,13 @@ export class DatabaseStorage implements IStorage {
           status: sql`case when ${buses.status} = 'on_route' then 'idle'::bus_status else ${buses.status} end`,
           lastUpdated: new Date(),
         })
-        .where(eq(buses.driverId, driverId));
+        .where(and(eq(buses.driverId, driverId), eq(buses.companyId, companyId)));
 
       // Clear route driver assignment if any
       await tx
         .update(routes)
         .set({ driverId: null, updatedAt: new Date() })
-        .where(eq(routes.driverId, driverId));
+        .where(and(eq(routes.driverId, driverId), eq(routes.companyId, companyId)));
 
       // Delete password credentials to allow email reuse
       await tx

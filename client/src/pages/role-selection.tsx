@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/hooks/use-auth";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { friendlyErrorText } from "@/lib/errorText";
 import { useToast } from "@/hooks/use-toast";
 import { Users, Car, Shield, Lock } from "lucide-react";
 import { useLocation } from "wouter";
@@ -93,7 +94,7 @@ export default function RoleSelection() {
     onError: (error) => {
       toast({
         title: "Error",
-        description: `Failed to update role: ${(error as any).message || 'Please try again.'}`,
+        description: friendlyErrorText(error, "Couldn't update the role. Please try again."),
         variant: "destructive",
       });
     },
