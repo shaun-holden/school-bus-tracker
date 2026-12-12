@@ -748,6 +748,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const reactivatedDriver = await storage.reactivateDriver(id, user.companyId);
       
       if (!reactivatedDriver) {
+        // Q299: tell "the pre-archive email is now someone else's" apart from
+        // not-found, but only for a driver of the caller's own school (same
+        // tenant check as storage.reactivateDriver), so another school's
+        // driver is still a plain 404 (no existence leak). storage refuses when
+        // ANY other user holds the address (case-insensitive); exact and
+        // lower-case lookups cover it, anything else stays the 404 as before.
+        const { emailBeforeArchive } = await import('./storage');
+        const driver = await storage.getUser(id);
+        const sameSchoolDriver = !!driver
+          && (driver.role === 'driver' || driver.role === 'driver_admin')
+          && driver.companyId === user.companyId;
+        const originalEmail = sameSchoolDriver ? emailBeforeArchive(driver!.email) : null;
+        if (originalEmail !== null) {
+          const holder = (await storage.getUserByEmail(originalEmail))
+            ?? (originalEmail !== originalEmail.toLowerCase() ? await storage.getUserByEmail(originalEmail.toLowerCase()) : undefined);
+          if (holder && holder.id !== id) {
+            return res.status(409).json({ message: "That email is now used by another account. Change it before reactivating this driver." });
+          }
+        }
         return res.status(404).json({ message: "Driver not found or does not belong to your company" });
       }
 
