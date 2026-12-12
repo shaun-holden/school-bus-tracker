@@ -20,6 +20,10 @@ process.env.NODE_ENV = 'test';
 process.env.SESSION_SECRET = 'integration-only-session-secret';
 // Q149: integration default ON so existing PUT bus-location tests keep their meaning; q149 test stubs it off
 process.env.GPS_SIMULATOR_ENABLED = 'true';
+// Q298: every test DB session runs in UTC, like CI and the hosted databases, so a
+// day column's defaultNow() stores UTC wall time even on a Mac set to Eastern.
+// node-postgres sends PGOPTIONS in the startup message (it ignores PGTZ).
+process.env.PGOPTIONS = '-c TimeZone=UTC';
 
 assertTestDatabaseUrl(process.env.DATABASE_URL);
 
