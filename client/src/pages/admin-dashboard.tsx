@@ -19,6 +19,7 @@ import { BusTrackingMap, BusTrackingLegend } from "@/components/shared/BusTracki
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient, API_TIMEOUT_MESSAGE } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/apiBase";
+import { friendlyErrorText } from "@/lib/errorText";
 import { Link } from "wouter";
 import { showRebuyNotice, type PendingStatus } from "@/lib/onboardingRoute";
 import { showViewSwitch } from "@/lib/driverView";
@@ -2313,8 +2314,9 @@ export default function AdminDashboard() {
       queryClient.invalidateQueries({ queryKey: ["/api/drivers"] });
       toast({ title: "Success", description: "User role updated successfully." });
     },
-    onError: (error: any) => {
-      toast({ title: "Error", description: error?.message || "Failed to update role", variant: "destructive" });
+    onError: (error: unknown) => {
+      // Q330: shows the server's message (e.g. the last-admin 409).
+      toast({ title: "Error", description: friendlyErrorText(error, "Failed to update role"), variant: "destructive" });
     },
   });
 
@@ -5437,6 +5439,9 @@ export default function AdminDashboard() {
                             <TableCell>
                               {member.role === 'master_admin' ? (
                                 <span className="text-sm text-gray-400">Protected</span>
+                              ) : member.id === user?.id ? (
+                                // Q330: no dropdown on the caller's own row.
+                                <span className="text-sm text-gray-500" data-testid="text-own-role">You can't change your own role</span>
                               ) : (
                                 <Select
                                   value={member.role}

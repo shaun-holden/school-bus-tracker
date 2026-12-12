@@ -139,11 +139,18 @@ export type ParentAccountRow = Pick<User, 'id' | 'firstName' | 'lastName' | 'ema
 // A transaction handle (the scrub runs only inside one).
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
+// Q330: the result of a role change that must keep a school's last admin.
+export type RoleChangeResult =
+  | { status: 'updated'; user: User }
+  | { status: 'last_admin' }
+  | { status: 'not_found' };
+
 export interface IStorage {
   // User operations (required for Replit Auth)
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
   updateUserRole(id: string, role: string): Promise<User | undefined>;
+  updateUserRoleKeepingAdmin(userId: string, companyId: string | null, role: string): Promise<RoleChangeResult>;
   getUsersByCompanyId(companyId: string): Promise<User[]>;
   updateDriverProfile(id: string, updates: Partial<User>): Promise<User | undefined>;
   getAllDrivers(companyId: string): Promise<User[]>;
@@ -464,6 +471,45 @@ export class DatabaseStorage implements IStorage {
       .where(eq(users.id, id))
       .returning();
     return updatedUser;
+  }
+
+  // Q330: change a role, but never take away a school's last active admin.
+  // One transaction: the company row is locked FOR UPDATE first, so two
+  // admins demoting each other at once run one after the other and the
+  // second sees the first's change. Only role 'admin' counts (not
+  // driver_admin), only active rows, only this company.
+  async updateUserRoleKeepingAdmin(userId: string, companyId: string | null, role: string): Promise<RoleChangeResult> {
+    return await db.transaction(async (tx): Promise<RoleChangeResult> => {
+      if (companyId) {
+        await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for('update');
+      }
+      const [target] = await tx
+        .select({ id: users.id, companyId: users.companyId, role: users.role, isActive: users.isActive })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('update');
+      if (!target || target.companyId !== companyId) return { status: 'not_found' };
+
+      if (target.role === 'admin' && target.isActive !== false && role !== 'admin' && target.companyId) {
+        const [{ others }] = await tx
+          .select({ others: sql<number>`count(*)::int` })
+          .from(users)
+          .where(and(
+            eq(users.companyId, target.companyId),
+            eq(users.role, 'admin'),
+            sql`${users.isActive} is not false`,
+            ne(users.id, target.id),
+          ));
+        if (others === 0) return { status: 'last_admin' };
+      }
+
+      const [updated] = await tx
+        .update(users)
+        .set({ role: role as User['role'], updatedAt: new Date() })
+        .where(eq(users.id, userId))
+        .returning();
+      return updated ? { status: 'updated', user: updated } : { status: 'not_found' };
+    });
   }
 
   async getUsersByCompanyId(companyId: string): Promise<User[]> {
