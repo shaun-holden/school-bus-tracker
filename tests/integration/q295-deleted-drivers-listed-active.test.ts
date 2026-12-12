@@ -68,14 +68,15 @@ describe('Q295 deleted or archived drivers never show as active', () => {
     for (const r of active) expect(r.email ?? '', r.id).not.toMatch(/_deleted_\d+$/);
   });
 
-  it('3b. reactivate refuses when another account now holds the original address: 404, the driver stays archived with its suffixed email', async () => {
+  it('3b. reactivate refuses when another account now holds the original address (upper-case taker): 409 "email in use", the driver stays archived with its suffixed email', async () => {
     expect((await adminA.post(`/api/drivers/${h.ids.driverA2}/deactivate`)).status).toBe(200);
     const [taker] = await h.db
       .insert(users)
       .values({ email: EMAILS.driverA2.toUpperCase(), role: 'driver', companyId: h.ids.companyA, firstName: 'Q295', lastName: 'Taker', isActive: true })
       .returning({ id: users.id });
     const res = await adminA.post(`/api/drivers/${h.ids.driverA2}/reactivate`);
-    expect(res.status, res.text).toBe(404);
+    expect(res.status, res.text).toBe(409);
+    expect(res.body.message).toContain('That email is now used by another account');
     const [row] = await h.db.select({ email: users.email, isActive: users.isActive }).from(users).where(eq(users.id, h.ids.driverA2));
     expect(row.isActive).toBe(false);
     expect(row.email).toMatch(/_deleted_\d+$/);

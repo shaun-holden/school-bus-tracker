@@ -752,22 +752,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // not-found, but only for a driver of the caller's own school (same
         // tenant check as storage.reactivateDriver), so another school's
         // driver is still a plain 404 (no existence leak). storage refuses when
-        // ANY other user holds the address (case-insensitive); exact and
-        // lower-case lookups cover it, anything else stays the 404 as before.
+        // ANY other user holds the address (case-insensitive); Q345: the
+        // handler uses that same lookup (storage.findOtherUserIdByEmail), so
+        // the 409 matches whatever the capital letters. Anything else stays
+        // the 404 as before.
         // Q343: the tenant check stays this explicit compare, not
         // isOutsideCallerTenant: that helper lets an unscoped master through,
         // while storage.reactivateDriver compares companyId for every caller.
-        // (A fully case-insensitive 409 via storage.findOtherUserIdByEmail
-        // waits for an OK to change q295 test 3b, which pins the 404.)
         const driver = await storage.getUser(id);
         const sameSchoolDriver = !!driver
           && (driver.role === 'driver' || driver.role === 'driver_admin')
           && driver.companyId === user.companyId;
         const originalEmail = sameSchoolDriver ? emailBeforeArchive(driver!.email) : null;
         if (originalEmail !== null) {
-          const holder = (await storage.getUserByEmail(originalEmail))
-            ?? (originalEmail !== originalEmail.toLowerCase() ? await storage.getUserByEmail(originalEmail.toLowerCase()) : undefined);
-          if (holder && holder.id !== id) {
+          if (await storage.findOtherUserIdByEmail(originalEmail, id)) {
             return res.status(409).json({ message: "That email is now used by another account. Change it before reactivating this driver." });
           }
         }
