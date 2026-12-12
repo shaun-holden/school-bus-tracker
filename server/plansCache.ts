@@ -43,7 +43,9 @@ export function createPlansCache<T>(
       }
       const run = (async () => {
         try {
-          const plans = await pending;
+          // Q343: every caller gets this same array, so freeze it: no caller
+          // can add, remove or replace plans for the others.
+          const plans = Object.freeze(await pending) as T[];
           if (gen === generation && plans.length > 0) {
             entry = { plans, at: now() };
           }

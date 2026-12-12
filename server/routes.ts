@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { storage, isPerParentCopy } from "./storage";
+import { storage, isPerParentCopy, emailBeforeArchive } from "./storage";
 import { setupCustomAuth, isAuthenticated, authLimiter, registerLimiter } from "./customAuth";
 import { 
   insertStudentSchema,
@@ -754,7 +754,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // driver is still a plain 404 (no existence leak). storage refuses when
         // ANY other user holds the address (case-insensitive); exact and
         // lower-case lookups cover it, anything else stays the 404 as before.
-        const { emailBeforeArchive } = await import('./storage');
+        // Q343: the tenant check stays this explicit compare, not
+        // isOutsideCallerTenant: that helper lets an unscoped master through,
+        // while storage.reactivateDriver compares companyId for every caller.
+        // (A fully case-insensitive 409 via storage.findOtherUserIdByEmail
+        // waits for an OK to change q295 test 3b, which pins the 404.)
         const driver = await storage.getUser(id);
         const sameSchoolDriver = !!driver
           && (driver.role === 'driver' || driver.role === 'driver_admin')
@@ -6790,9 +6794,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const publishableKey = await getStripePublishableKey();
       res.json({ publishableKey });
     } catch (error) {
-      // Q212: name, type, code and message only; never the raw error.
+      // Q212/Q343: name, type and code only; never the raw error or its message.
       const e = error as any;
-      console.error("Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code, message: e?.message });
+      console.error("Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code });
       res.status(500).json({ message: "Failed to get Stripe publishable key" });
     }
   });
