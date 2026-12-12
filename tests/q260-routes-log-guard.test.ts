@@ -140,7 +140,7 @@ const ALLOW: Array<{ file: ServerFile; call: string; why: string }> = [
   { file: 'routes.ts', call: "console.error('Failed to send signup notification email', { name: err?.name, message: err?.message })", why: 'Q254' },
   // Q212: Stripe errors log { name, type, code, message }.
   { file: 'routes.ts', call: 'console.error("Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code, message: e?.message })', why: 'Q212' },
-  { file: 'routes.ts', call: 'console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code, message: e?.message })', why: 'Q212' },
+  { file: 'routes.ts', call: 'console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code })', why: 'Q212' },
   // app.ts webhook signature failure and health check (left alone in Q261).
   { file: 'app.ts', call: "console.error('Webhook error:', error.message)", why: 'Q261 leave-alone (webhook signature)' },
   { file: 'app.ts', call: "console.error('Health check failed:', error?.message ?? String(error))", why: 'Q261 leave-alone (health check)' },

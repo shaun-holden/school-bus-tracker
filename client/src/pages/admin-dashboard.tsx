@@ -2178,7 +2178,7 @@ export default function AdminDashboard() {
       console.error("Reactivate driver error");
       toast({
         title: "Error",
-        description: error?.message || "Failed to reactivate driver",
+        description: friendlyErrorText(error, "Failed to reactivate driver"),
         variant: "destructive",
       });
     },

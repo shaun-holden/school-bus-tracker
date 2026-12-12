@@ -748,6 +748,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const reactivatedDriver = await storage.reactivateDriver(id, user.companyId);
       
       if (!reactivatedDriver) {
+        // Q299: tell "the pre-archive email is now someone else's" apart from
+        // not-found, but only for a driver of the caller's own school (same
+        // tenant check as storage.reactivateDriver), so another school's
+        // driver is still a plain 404 (no existence leak). storage refuses when
+        // ANY other user holds the address (case-insensitive); exact and
+        // lower-case lookups cover it, anything else stays the 404 as before.
+        const { emailBeforeArchive } = await import('./storage');
+        const driver = await storage.getUser(id);
+        const sameSchoolDriver = !!driver
+          && (driver.role === 'driver' || driver.role === 'driver_admin')
+          && driver.companyId === user.companyId;
+        const originalEmail = sameSchoolDriver ? emailBeforeArchive(driver!.email) : null;
+        if (originalEmail !== null) {
+          const holder = (await storage.getUserByEmail(originalEmail))
+            ?? (originalEmail !== originalEmail.toLowerCase() ? await storage.getUserByEmail(originalEmail.toLowerCase()) : undefined);
+          if (holder && holder.id !== id) {
+            return res.status(409).json({ message: "That email is now used by another account. Change it before reactivating this driver." });
+          }
+        }
         return res.status(404).json({ message: "Driver not found or does not belong to your company" });
       }
 
@@ -6775,47 +6794,53 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get available subscription plans (prices from Stripe)
   app.get('/api/subscription-plans', async (req, res) => {
     try {
-      const { getUncachableStripeClient } = await import('./stripeClient');
-      const { planTypeOfProduct } = await import('./billingRules');
-      const stripe = await getUncachableStripeClient();
+      // Q335: public route, so the mapped list is cached for 60 s per process
+      // (never an empty list, never an error; concurrent callers share one fetch).
+      const { getCachedPlans } = await import('./plansCache');
+      const plans = await getCachedPlans(async () => {
+        const { getUncachableStripeClient } = await import('./stripeClient');
+        const { planTypeOfProduct } = await import('./billingRules');
+        const stripe = await getUncachableStripeClient();
 
-      // Q333: EVERY active recurring price (the Stripe account is shared with
-      // other apps, so School Bus's prices may be on any page), then only
-      // School Bus products, by the same rule checkout uses.
-      const prices: any[] = [];
-      let startingAfter: string | undefined;
-      for (;;) {
-        const page = await stripe.prices.list({
-          active: true,
-          type: 'recurring',
-          expand: ['data.product'],
-          limit: 100,
-          ...(startingAfter ? { starting_after: startingAfter } : {}),
-        });
-        prices.push(...page.data);
-        if (!page.has_more || page.data.length === 0) break;
-        startingAfter = page.data[page.data.length - 1].id;
-      }
+        // Q333: EVERY active recurring price (the Stripe account is shared with
+        // other apps, so School Bus's prices may be on any page), then only
+        // School Bus products, by the same rule checkout uses.
+        const prices: any[] = [];
+        let startingAfter: string | undefined;
+        for (;;) {
+          const page = await stripe.prices.list({
+            active: true,
+            type: 'recurring',
+            expand: ['data.product'],
+            limit: 100,
+            ...(startingAfter ? { starting_after: startingAfter } : {}),
+          });
+          prices.push(...page.data);
+          if (!page.has_more || page.data.length === 0) break;
+          startingAfter = page.data[page.data.length - 1].id;
+        }
 
-      const plans = prices
-        .filter((price: any) => planTypeOfProduct(price.product) !== null)
-        .map((price: any) => ({
-          id: price.id,
-          productId: price.product.id,
-          name: price.product.name,
-          description: price.product.description,
-          amount: price.unit_amount,
-          currency: price.currency,
-          interval: price.recurring?.interval,
-          intervalCount: price.recurring?.interval_count,
-          features: price.product.metadata?.features?.split(',') || [],
-        }));
+        return prices
+          .filter((price: any) => planTypeOfProduct(price.product) !== null)
+          .map((price: any) => ({
+            id: price.id,
+            productId: price.product.id,
+            name: price.product.name,
+            description: price.product.description,
+            amount: price.unit_amount,
+            currency: price.currency,
+            interval: price.recurring?.interval,
+            intervalCount: price.recurring?.interval_count,
+            features: price.product.metadata?.features?.split(',') || [],
+          }));
+      });
 
       res.json(plans);
     } catch (error) {
-      // Q212: name, type, code and message only; never the raw error.
+      // Q212/Q335: name, type and code only; never the raw error and never its
+      // message (a billing auth error's message can quote part of the key).
       const e = error as any;
-      console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code, message: e?.message });
+      console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code });
       res.status(500).json({ message: "Failed to fetch subscription plans" });
     }
   });
