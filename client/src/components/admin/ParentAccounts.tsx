@@ -16,19 +16,11 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { toParentList, type ParentAccount } from "@/lib/parentList";
 
 // Q318: the school's parent accounts. "Remove account" (the same scrub as
 // the parent's own delete-account, but no child is deleted) shows only for a
 // full admin (Q318b), and is disabled for a parent linked to another school.
-interface ParentAccount {
-  id: string;
-  firstName: string | null;
-  lastName: string | null;
-  email: string | null;
-  linkedChildren: number;
-  otherSchool: boolean;
-}
-
 const PARENTS_KEY = ["/api/admin/parents"] as const;
 
 // apiRequest throws "<status>: <body>"; show the server's message when there is one.
@@ -51,9 +43,11 @@ export function ParentAccounts() {
   const canRemove = user?.role === "admin";
   const [pending, setPending] = useState<ParentAccount | null>(null);
 
-  const { data: parents = [], isLoading, error } = useQuery<ParentAccount[]>({
+  // Q328: a 403 (a master admin with no school open) arrives as null.
+  const { data, isLoading, error } = useQuery<ParentAccount[] | null>({
     queryKey: PARENTS_KEY,
   });
+  const parents = toParentList(data);
 
   const removeMutation = useMutation({
     mutationFn: async (parentId: string) => {
@@ -84,6 +78,8 @@ export function ParentAccounts() {
           <p className="text-sm text-muted-foreground">Loading parents…</p>
         ) : error ? (
           <p className="text-sm text-destructive">Couldn't load parents.</p>
+        ) : parents === null ? (
+          <p className="text-sm text-muted-foreground" data-testid="text-open-a-school">Open a school to see its parents.</p>
         ) : parents.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="text-no-parents">No parent accounts.</p>
         ) : (
