@@ -6775,47 +6775,53 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Get available subscription plans (prices from Stripe)
   app.get('/api/subscription-plans', async (req, res) => {
     try {
-      const { getUncachableStripeClient } = await import('./stripeClient');
-      const { planTypeOfProduct } = await import('./billingRules');
-      const stripe = await getUncachableStripeClient();
+      // Q335: public route, so the mapped list is cached for 60 s per process
+      // (never an empty list, never an error; concurrent callers share one fetch).
+      const { getCachedPlans } = await import('./plansCache');
+      const plans = await getCachedPlans(async () => {
+        const { getUncachableStripeClient } = await import('./stripeClient');
+        const { planTypeOfProduct } = await import('./billingRules');
+        const stripe = await getUncachableStripeClient();
 
-      // Q333: EVERY active recurring price (the Stripe account is shared with
-      // other apps, so School Bus's prices may be on any page), then only
-      // School Bus products, by the same rule checkout uses.
-      const prices: any[] = [];
-      let startingAfter: string | undefined;
-      for (;;) {
-        const page = await stripe.prices.list({
-          active: true,
-          type: 'recurring',
-          expand: ['data.product'],
-          limit: 100,
-          ...(startingAfter ? { starting_after: startingAfter } : {}),
-        });
-        prices.push(...page.data);
-        if (!page.has_more || page.data.length === 0) break;
-        startingAfter = page.data[page.data.length - 1].id;
-      }
+        // Q333: EVERY active recurring price (the Stripe account is shared with
+        // other apps, so School Bus's prices may be on any page), then only
+        // School Bus products, by the same rule checkout uses.
+        const prices: any[] = [];
+        let startingAfter: string | undefined;
+        for (;;) {
+          const page = await stripe.prices.list({
+            active: true,
+            type: 'recurring',
+            expand: ['data.product'],
+            limit: 100,
+            ...(startingAfter ? { starting_after: startingAfter } : {}),
+          });
+          prices.push(...page.data);
+          if (!page.has_more || page.data.length === 0) break;
+          startingAfter = page.data[page.data.length - 1].id;
+        }
 
-      const plans = prices
-        .filter((price: any) => planTypeOfProduct(price.product) !== null)
-        .map((price: any) => ({
-          id: price.id,
-          productId: price.product.id,
-          name: price.product.name,
-          description: price.product.description,
-          amount: price.unit_amount,
-          currency: price.currency,
-          interval: price.recurring?.interval,
-          intervalCount: price.recurring?.interval_count,
-          features: price.product.metadata?.features?.split(',') || [],
-        }));
+        return prices
+          .filter((price: any) => planTypeOfProduct(price.product) !== null)
+          .map((price: any) => ({
+            id: price.id,
+            productId: price.product.id,
+            name: price.product.name,
+            description: price.product.description,
+            amount: price.unit_amount,
+            currency: price.currency,
+            interval: price.recurring?.interval,
+            intervalCount: price.recurring?.interval_count,
+            features: price.product.metadata?.features?.split(',') || [],
+          }));
+      });
 
       res.json(plans);
     } catch (error) {
-      // Q212: name, type, code and message only; never the raw error.
+      // Q212/Q335: name, type and code only; never the raw error and never its
+      // message (a billing auth error's message can quote part of the key).
       const e = error as any;
-      console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code, message: e?.message });
+      console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code });
       res.status(500).json({ message: "Failed to fetch subscription plans" });
     }
   });

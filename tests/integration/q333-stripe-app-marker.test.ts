@@ -169,6 +169,7 @@ describe('Q333 GET /api/subscription-plans reads every page and keeps only Schoo
     price('price_sb_enterprise', sbProduct('enterprise'), 24900),
   ];
 
+  beforeEach(async () => (await import('../../server/plansCache')).resetPlansCacheForTests());
   beforeEach(() => {
     fake.pricesList.mockImplementation(async (params: any) =>
       params?.starting_after === 'price_other_9' ? { data: page2, has_more: false } : { data: page1, has_more: true },
