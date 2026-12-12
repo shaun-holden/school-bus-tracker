@@ -4,7 +4,7 @@ import { useTheme } from "@/hooks/use-theme";
 import { formatRole } from "@/lib/roleLabel";
 import { logoutThenRedirect } from "@/lib/pushToken";
 import { useQuery } from "@tanstack/react-query";
-import { UserCog, UserRound, Bell, Eye, Sun, Moon, Menu } from "lucide-react";
+import { UserRound, Bell, Eye, Sun, Moon, Menu } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
   DropdownMenu,
@@ -100,18 +100,6 @@ export default function Navigation() {
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              {user?.role === 'admin' && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-white hover:bg-blue-700"
-                  onClick={() => window.location.href = '/select-role'}
-                  data-testid="button-change-role"
-                >
-                  <UserCog className="w-4 h-4 mr-1" />
-                  Change Role
-                </Button>
-              )}
               <Link href="/account">
                 <Button
                   variant="ghost"
@@ -171,16 +159,6 @@ export default function Navigation() {
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                     </>
-                  )}
-                  {user?.role === 'admin' && (
-                    <DropdownMenuItem
-                      className="min-h-11"
-                      onClick={() => window.location.href = '/select-role'}
-                      data-testid="button-change-role-mobile"
-                    >
-                      <UserCog className="w-4 h-4 mr-2" />
-                      Change Role
-                    </DropdownMenuItem>
                   )}
                   <DropdownMenuItem
                     className="min-h-11"

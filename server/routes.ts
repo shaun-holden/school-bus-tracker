@@ -598,12 +598,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      const updatedUser = await storage.updateUserRole(id, role);
-      if (!updatedUser) {
+      // Q330: a school's last active admin can't be changed away from admin
+      // (any caller, a master included). Count and update run in one locked
+      // transaction in storage.
+      const result = await storage.updateUserRoleKeepingAdmin(id, existingUser.companyId ?? null, role);
+      if (result.status === 'last_admin') {
+        return res.status(409).json({ message: "A school needs at least one administrator. Make someone else an administrator first." });
+      }
+      if (result.status === 'not_found') {
         return res.status(404).json({ message: "User not found" });
       }
 
-      res.json(updatedUser);
+      res.json(result.user);
     } catch (error) {
       console.error("Error updating user role:", errorCode(error));
       res.status(500).json({ message: "Failed to update user role" });

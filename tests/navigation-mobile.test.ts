@@ -43,12 +43,10 @@ describe('Navigation top bar on mobile (Q28)', () => {
     expect(mobile).toContain('onClick={toggleTheme}');
   });
 
-  it('role switchers are in the mobile menu too: master_admin views and admin Change Role', () => {
+  it('master_admin view switchers are in the mobile menu too', () => {
     const { mobile } = blocks();
     expect(mobile).toContain("user?.role === 'master_admin'");
     for (const target of ["'/admin'", "'/driver'", "'/parent'"]) expect(mobile).toContain(target);
-    expect(mobile).toContain("user?.role === 'admin'");
-    expect(mobile).toContain("'/select-role'");
   });
 
   it('one logout implementation: logout() is called only inside handleLogout', () => {
