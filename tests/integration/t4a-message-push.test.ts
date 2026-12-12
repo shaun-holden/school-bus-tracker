@@ -90,7 +90,7 @@ describe('T4b message push through the fence', () => {
     }
   });
 
-  it('an inactive recipient gets no push (red if the message push bypasses pushToRecipients, #17)', async () => {
+  it('an inactive parent is no longer a contact, so the send is refused (404) and no push goes out (Q337: getParentsForDriver keeps active parents only)', async () => {
     const inactive = await insertUser(
       { email: 't4b-inactive-parent@sbt.test', firstName: 'A-Gone', lastName: 'Seed', role: 'parent', companyId: h.ids.companyA, isActive: false },
       { password: false },
@@ -100,7 +100,7 @@ describe('T4b message push through the fence', () => {
     // one of driverA's contacts, so the send reaches the push fence.
     await h.db.insert(parentChildLinks).values({ parentId: inactive, studentId: h.ids.studentA });
     const res = await driverA.post('/api/messages').send({ recipientId: inactive, content: 'Hello?' });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(404);
     expect(pushMock()).not.toHaveBeenCalled();
   });
 });

@@ -464,14 +464,17 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Q330: change a role, but never take away a school's last active admin.
-  // One transaction: the company row is locked FOR UPDATE first, so two
+  // One transaction: the company row is locked (FOR NO KEY UPDATE) first, so two
   // admins demoting each other at once run one after the other and the
   // second sees the first's change. Only role 'admin' counts (not
   // driver_admin), only active rows, only this company.
   async updateUserRoleKeepingAdmin(userId: string, companyId: string | null, role: string): Promise<RoleChangeResult> {
     return await db.transaction(async (tx): Promise<RoleChangeResult> => {
       if (companyId) {
-        await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for('update');
+        // Q337: 'no key update' still serialises concurrent role changes in
+        // this school but doesn't block inserts that reference it (FK checks
+        // take FOR KEY SHARE).
+        await tx.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)).for('no key update');
       }
       const [target] = await tx
         .select({ id: users.id, companyId: users.companyId, role: users.role, isActive: users.isActive })
@@ -3058,7 +3061,12 @@ export class DatabaseStorage implements IStorage {
     const rows = await this.routeParentRows(companyId, routeIds);
     const parentIds = Array.from(new Set(rows.map(r => r.parentId)));
     if (parentIds.length === 0) return [];
-    return await db.select().from(users).where(inArray(users.id, parentIds));
+    // Q337: only active parents (a deleted / scrubbed account is no contact),
+    // the same rule as the parent side (getDriversForParent).
+    return await db.select().from(users).where(and(
+      inArray(users.id, parentIds),
+      sql`coalesce(${users.isActive}, true)`,
+    ));
   }
 
   // Student check-in operations (Bluetooth boarding)
