@@ -5,6 +5,9 @@
 // is off. The send rule doesn't look at the portal, so the message is saved
 // (200); the fence drops a parent when the portal is off, so no push goes out.
 // A push that bypassed the fence would be caught here. 1 login.
+// Q344: the fenced case checks EVERY pushService sender (all are vi.fn mocks
+// in setup.ts), so a bypass through sendToUser, notifyNewMessage, etc. is
+// caught too, not only sendToUsers.
 import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { companies } from '@shared/schema';
@@ -16,6 +19,12 @@ const h = useIntegrationHarness();
 let driverA: Agent;
 const pushMock = () => vi.mocked(pushService.sendToUsers);
 
+// Every public method of pushService except close() sends. Listed by name so
+// a typo fails the type check; the length check below fails if setup.ts gains
+// a sender this list misses.
+const SENDERS = ['sendToDevices', 'sendToDevice', 'sendToUser', 'sendToUsers', 'notifyUsersOfAlert', 'notifyNewMessage'] as const satisfies ReadonlyArray<keyof typeof pushService>;
+const senderMocks = () => SENDERS.map((name) => ({ name, fn: vi.mocked(pushService[name]) }));
+
 const setPortal = async (on: boolean) => {
   await h.db.update(companies).set({ parentPortalEnabled: on }).where(eq(companies.id, h.ids.companyA));
 };
@@ -25,7 +34,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  pushMock().mockClear();
+  for (const { fn } of senderMocks()) fn.mockClear();
 });
 
 describe('Q338 message push goes through the fence (#17)', () => {
@@ -45,6 +54,12 @@ describe('Q338 message push goes through the fence (#17)', () => {
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ recipientId: h.ids.parentA, content: 'Portal off' });
       expect(pushMock()).not.toHaveBeenCalled();
+      // Q344: no other sender either.
+      const publicMethods = Object.keys(pushService).filter((k) => k !== 'close').sort();
+      expect(publicMethods).toEqual([...SENDERS].sort());
+      for (const { name, fn } of senderMocks()) {
+        expect({ name, calls: fn.mock.calls.length }).toEqual({ name, calls: 0 });
+      }
     } finally {
       await setPortal(true);
     }
