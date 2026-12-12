@@ -2998,7 +2998,7 @@ export default function AdminDashboard() {
             </TabsTrigger>
             <TabsTrigger value="routes">Routes</TabsTrigger>
             <TabsTrigger value="students">Students</TabsTrigger>
-            <TabsTrigger value="parents">Parents</TabsTrigger>
+            {!(user?.role === "master_admin" && !isImpersonating) && <TabsTrigger value="parents">Parents</TabsTrigger>}
             <TabsTrigger value="drivers">Drivers</TabsTrigger>
             <TabsTrigger value="active-drivers" className="flex items-center">
               <CheckCircle className="w-4 h-4 mr-1" />
