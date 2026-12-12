@@ -1,6 +1,6 @@
 // Q330: PATCH /api/users/:id/role never takes away a school's last active
 // admin. The count (role 'admin' only, active only, this company only) and the
-// update run in one transaction that locks the company row FOR UPDATE
+// update run in one transaction that locks the company row FOR NO KEY UPDATE
 // (storage.updateUserRoleKeepingAdmin). Real HTTP + real Postgres.
 // Logins: adminA2, adminA, adminE, adminF, adminG1, adminG2, master = 7 (cap 8).
 import { describe, it, expect, beforeAll } from 'vitest';
@@ -138,7 +138,7 @@ describe('Q330 a school must keep one active admin', () => {
     expect(await roleOf(adminH.id)).toBe('driver');
   });
 
-  it('two demotes at the same moment on a two-admin school → exactly one 200 and one 409, one admin left, in each of 5 rounds (red if the company row is not locked FOR UPDATE inside one transaction)', async () => {
+  it('two demotes at the same moment on a two-admin school → exactly one 200 and one 409, one admin left, in each of 5 rounds (red if the company row is not locked FOR NO KEY UPDATE inside one transaction)', async () => {
     for (let round = 0; round < 5; round += 1) {
       const co = await newCompany(`J${round}`);
       const j1 = await newUser(`AdminJ1r${round}`, 'admin', co);

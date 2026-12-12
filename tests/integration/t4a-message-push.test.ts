@@ -95,9 +95,10 @@ describe('T4b message push through the fence', () => {
       { email: 't4b-inactive-parent@sbt.test', firstName: 'A-Gone', lastName: 'Seed', role: 'parent', companyId: h.ids.companyA, isActive: false },
       { password: false },
     );
-    // Q305/Q306: an inactive driver is no longer anyone's contact, so the
-    // inactive recipient is a parent linked to studentA on driverA's routeA:
-    // one of driverA's contacts, so the send reaches the push fence.
+    // Q337: an inactive parent linked to studentA on driverA's routeA is no
+    // longer one of driverA's contacts (getParentsForDriver keeps active
+    // parents only), so the send is refused before the push fence. The fence
+    // dropping a recipient of a 200 send is q338-message-push-fence.test.ts.
     await h.db.insert(parentChildLinks).values({ parentId: inactive, studentId: h.ids.studentA });
     const res = await driverA.post('/api/messages').send({ recipientId: inactive, content: 'Hello?' });
     expect(res.status).toBe(404);
