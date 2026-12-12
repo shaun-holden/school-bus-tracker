@@ -157,6 +157,7 @@ export interface IStorage {
   getArchivedDrivers(companyId: string): Promise<User[]>;
   deactivateDriver(driverId: string, companyId: string): Promise<User | undefined>;
   reactivateDriver(driverId: string, companyId: string): Promise<User | undefined>;
+  findOtherUserIdByEmail(email: string, excludeUserId: string): Promise<string | undefined>;
   createDriver(driverData: UpsertUser): Promise<User>;
   createEmployee(data: { firstName: string; lastName: string; email: string; role: 'driver' | 'admin'; companyId?: string | null }): Promise<User>;
 
@@ -625,6 +626,17 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  // Q343: the id of ANOTHER user (any company, active or not) whose email
+  // matches case-insensitively, or undefined. One single-row query.
+  async findOtherUserIdByEmail(email: string, excludeUserId: string): Promise<string | undefined> {
+    const [taken] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(sql`lower(${users.email}) = lower(${email})`, ne(users.id, excludeUserId)))
+      .limit(1);
+    return taken?.id;
+  }
+
   async reactivateDriver(driverId: string, companyId: string): Promise<User | undefined> {
     // Verify driver belongs to company
     const driver = await this.getUser(driverId);
@@ -640,12 +652,7 @@ export class DatabaseStorage implements IStorage {
     // route answers its not-found 404) and the driver stays archived.
     const originalEmail = emailBeforeArchive(driver.email);
     if (originalEmail !== null) {
-      const [taken] = await db
-        .select({ id: users.id })
-        .from(users)
-        .where(and(sql`lower(${users.email}) = lower(${originalEmail})`, ne(users.id, driverId)))
-        .limit(1);
-      if (taken) return undefined;
+      if (await this.findOtherUserIdByEmail(originalEmail, driverId)) return undefined;
     }
 
     const [updatedDriver] = await db

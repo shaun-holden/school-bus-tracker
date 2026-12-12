@@ -90,6 +90,19 @@ describe('Q335 plans cache', () => {
     expect(fetchPlans).toHaveBeenCalledTimes(1);
   });
 
+  it('Q343: a caller that changes the result cannot change it for the next caller (red if the Object.freeze on the shared array is removed)', async () => {
+    const { cache } = setup();
+    const fetchPlans = vi.fn(async () => [{ id: 'price_a' }, { id: 'price_b' }] as Plan[]);
+    const first = await cache.get(fetchPlans);
+    try { first.push({ id: 'evil' }); } catch { /* frozen: refused */ }
+    try { first[0] = { id: 'swapped' }; } catch { /* frozen: refused */ }
+    try { first.length = 0; } catch { /* frozen: refused */ }
+    const second = await cache.get(fetchPlans);
+    expect(fetchPlans).toHaveBeenCalledTimes(1);
+    expect(second).toEqual([{ id: 'price_a' }, { id: 'price_b' }]);
+    expect(Object.isFrozen(second)).toBe(true);
+  });
+
   it('reset during a fetch: that fetch does not fill the cache', async () => {
     const { cache } = setup();
     let release!: (p: Plan[]) => void;
