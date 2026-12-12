@@ -3408,6 +3408,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           hasId(validatedData.routeId) &&
           validatedData.routeId === existingStudent.routeId
         ) {
+          // Q339: a NEW stop picked in the same save must not be dropped
+          // silently: refuse plainly (never saying whether the route was
+          // missing or another school's). Unchanged or absent stop: cleared.
+          if (hasId(validatedData.stopId) && validatedData.stopId !== existingStudent.stopId) {
+            return res.status(400).json({ message: "This student's route no longer exists. Choose a route first, then a stop." });
+          }
           // Q193: no route, no stop.
           validatedData.routeId = null;
           validatedData.stopId = null;

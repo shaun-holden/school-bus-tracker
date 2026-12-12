@@ -31,9 +31,19 @@ export function createPlansCache<T>(
       if (inFlight) return inFlight;
 
       const gen = generation;
+      // Q339: a fetch that throws synchronously becomes a rejected promise.
+      // Called before the async body, so the body's first await always
+      // yields and its `finally` runs after `inFlight = run` below (else a
+      // sync throw cleared inFlight first and the rejection stayed cached).
+      let pending: Promise<T[]>;
+      try {
+        pending = Promise.resolve(fetchPlans());
+      } catch (err) {
+        pending = Promise.reject(err);
+      }
       const run = (async () => {
         try {
-          const plans = await fetchPlans();
+          const plans = await pending;
           if (gen === generation && plans.length > 0) {
             entry = { plans, at: now() };
           }
