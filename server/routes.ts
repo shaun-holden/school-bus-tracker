@@ -6770,16 +6770,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/subscription-plans', async (req, res) => {
     try {
       const { getUncachableStripeClient } = await import('./stripeClient');
+      const { planTypeOfProduct } = await import('./billingRules');
       const stripe = await getUncachableStripeClient();
 
-      const prices = await stripe.prices.list({
-        active: true,
-        type: 'recurring',
-        expand: ['data.product'],
-      });
+      // Q333: EVERY active recurring price (the Stripe account is shared with
+      // other apps, so School Bus's prices may be on any page), then only
+      // School Bus products, by the same rule checkout uses.
+      const prices: any[] = [];
+      let startingAfter: string | undefined;
+      for (;;) {
+        const page = await stripe.prices.list({
+          active: true,
+          type: 'recurring',
+          expand: ['data.product'],
+          limit: 100,
+          ...(startingAfter ? { starting_after: startingAfter } : {}),
+        });
+        prices.push(...page.data);
+        if (!page.has_more || page.data.length === 0) break;
+        startingAfter = page.data[page.data.length - 1].id;
+      }
 
-      const plans = prices.data
-        .filter((price: any) => price.product && typeof price.product === 'object' && price.product.active && ['starter', 'professional', 'enterprise'].includes(price.product.metadata?.plan_type))
+      const plans = prices
+        .filter((price: any) => planTypeOfProduct(price.product) !== null)
         .map((price: any) => ({
           id: price.id,
           productId: price.product.id,

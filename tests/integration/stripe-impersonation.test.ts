@@ -22,7 +22,7 @@ const fake = vi.hoisted(() => {
     prices: {
       retrieve: vi.fn(async () => ({
         id: 'price_fake_q7b', active: true, type: 'recurring',
-        product: { id: 'prod_fake_q7b', active: true, metadata: { plan_type: 'starter' } },
+        product: { id: 'prod_fake_q7b', active: true, metadata: { app: 'school-bus-tracker', plan_type: 'starter' } },
       })),
     },
   };

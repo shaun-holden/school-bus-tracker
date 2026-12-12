@@ -23,7 +23,7 @@ const fake = vi.hoisted(() => {
   // Q212: checkout looks the price up; an active recurring starter price.
   const pricesRetrieve = vi.fn(async (..._args: any[]) => ({
     id: 'price_fake_q208', active: true, type: 'recurring',
-    product: { id: 'prod_fake_q208', active: true, metadata: { plan_type: 'starter' } },
+    product: { id: 'prod_fake_q208', active: true, metadata: { app: 'school-bus-tracker', plan_type: 'starter' } },
   }));
   const customersUpdate = vi.fn(async (..._args: any[]) => ({ id: 'cus_fake_q208' }));
   const stripe = {
