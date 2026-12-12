@@ -91,15 +91,32 @@ export const PLAN_TYPES = ['starter', 'professional', 'enterprise'] as const;
 export type PlanTypeName = typeof PLAN_TYPES[number];
 
 /**
+ * Q333: the metadata pair that marks a Stripe product as School Bus's own.
+ * The Stripe account is shared with other apps, whose products may use the
+ * same plan_type words; only a product with this pair is ever a School Bus plan.
+ */
+export const APP_MARKER = Object.freeze({ key: 'app', value: 'school-bus-tracker' } as const);
+
+/** Q333: true when a product's metadata carries the School Bus marker (APP_MARKER). */
+export function hasAppMarker(product: unknown): boolean {
+  if (!product || typeof product !== 'object') return false;
+  const metadata = (product as { metadata?: Record<string, unknown> | null }).metadata;
+  return metadata?.[APP_MARKER.key] === APP_MARKER.value;
+}
+
+/**
  * Q212: the plan an expanded Stripe product sells, read from
  * `product.metadata.plan_type` (the same key /api/subscription-plans
  * lists). Null when the product isn't an expanded, active object or names no
  * plan. Never the price's metadata: a price's `planType` means monthly/yearly.
+ * Q333: null too for a product without the School Bus marker (another app's).
+ * This is the one rule for both the plans list and checkout.
  */
 export function planTypeOfProduct(product: unknown): PlanTypeName | null {
   if (!product || typeof product !== 'object') return null;
   const p = product as { active?: unknown; metadata?: Record<string, unknown> | null };
   if (p.active !== true) return null;
+  if (!hasAppMarker(p)) return null;
   const planType = p.metadata?.plan_type;
   return (PLAN_TYPES as readonly unknown[]).includes(planType) ? (planType as PlanTypeName) : null;
 }
@@ -126,6 +143,15 @@ export function safeErrorFields(err: unknown): { name?: string; type?: string; c
  */
 export function isStripeTestKey(key: unknown): boolean {
   return typeof key === 'string' && (key.startsWith('sk_test_') || key.startsWith('rk_test_'));
+}
+
+/**
+ * Q333: true only for a Stripe LIVE secret or restricted key (the same prefix
+ * rule as isStripeTestKey, with the live mode word). The products script
+ * needs one, and --live, to write to the live account. Reads the prefix only.
+ */
+export function isStripeLiveKey(key: unknown): boolean {
+  return typeof key === 'string' && ['sk', 'rk'].some((type) => key.startsWith(`${type}_live_`));
 }
 
 /**

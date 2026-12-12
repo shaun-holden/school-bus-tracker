@@ -20,7 +20,7 @@ const fake = vi.hoisted(() => {
   const sessionsCreate = vi.fn(async (..._args: any[]) => ({ id: 'cs_fake_q212', url: 'https://checkout.stripe.test/cs_fake_q212' }));
   const goodPrice = () => ({
     id: 'price_fake_q212', active: true, type: 'recurring',
-    product: { id: 'prod_fake_q212', active: true, metadata: { plan_type: 'starter' } },
+    product: { id: 'prod_fake_q212', active: true, metadata: { app: 'school-bus-tracker', plan_type: 'starter' } },
   });
   const pricesRetrieve = vi.fn(async (..._args: any[]): Promise<any> => goodPrice());
   const pricesList = vi.fn(async (..._args: any[]): Promise<any> => ({ data: [] }));

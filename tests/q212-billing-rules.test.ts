@@ -7,7 +7,7 @@ describe('Q212 planTypeOfProduct', () => {
   const product = (metadata: Record<string, unknown>, active: unknown = true) => ({ id: 'prod_1', active, metadata });
 
   it.each(['starter', 'professional', 'enterprise'])('an active product with metadata.plan_type %s → %s', (plan) => {
-    expect(planTypeOfProduct(product({ plan_type: plan }))).toBe(plan);
+    expect(planTypeOfProduct(product({ app: 'school-bus-tracker', plan_type: plan }))).toBe(plan);
   });
 
   it('metadata.planType only (no plan_type) → null (red if planType is read instead of plan_type: on a price it means monthly/yearly)', () => {
