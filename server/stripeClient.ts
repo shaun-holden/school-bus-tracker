@@ -18,6 +18,15 @@ export async function getUncachableStripeClient() {
 
 export async function getStripePublishableKey() {
   const { publishableKey } = await getCredentials();
+  // Q349: this value is served on a public endpoint, and a secret key once got
+  // there through a mis-set variable. Anything that isn't a pk_ key is refused
+  // (no fallback to the other variable). The error never carries the value or
+  // any part of it.
+  if (publishableKey !== '' && !publishableKey.startsWith('pk_')) {
+    const err = new Error('The publishable key variable does not hold a pk_ key') as Error & { code: string };
+    err.code = 'publishable_key_not_pk';
+    throw err;
+  }
   return publishableKey;
 }
 
