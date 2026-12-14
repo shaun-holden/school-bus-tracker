@@ -75,6 +75,7 @@ const studentSchema = z.object({
   grade: z.string().optional(),
   schoolId: z.string().optional(),
   routeId: z.string().optional(),
+  stopId: z.string().optional(),
   isActive: z.boolean().default(true),
 });
 
@@ -1289,7 +1290,8 @@ export default function AdminDashboard() {
   const [isRouteDialogOpen, setIsRouteDialogOpen] = useState(false);
   const [isEditRouteDialogOpen, setIsEditRouteDialogOpen] = useState(false);
   const [editingRoute, setEditingRoute] = useState<any>(null);
-  const [routeStops, setRouteStops] = useState([
+  // Q362: schoolId is set when a stop was filled from "Quick Fill from School".
+  const [routeStops, setRouteStops] = useState<Array<{ name: string; address: string; scheduledTime: string; schoolId?: string }>>([
     { name: '', address: '', scheduledTime: '' }
   ]);
   const [isAddSchoolDialogOpen, setIsAddSchoolDialogOpen] = useState(false);
@@ -1513,6 +1515,7 @@ export default function AdminDashboard() {
       grade: "",
       schoolId: "",
       routeId: "",
+      stopId: "",
       isActive: true,
     },
   });
@@ -1525,6 +1528,7 @@ export default function AdminDashboard() {
       grade: "",
       schoolId: "",
       routeId: "",
+      stopId: "",
       isActive: true,
     },
   });
@@ -1583,10 +1587,40 @@ export default function AdminDashboard() {
         isActive: true,
         estimatedDuration: calculatedDuration || null,
       };
-      return await apiRequest("/api/routes", "POST", routeData);
+      // Q362: the schools the stops were filled from, once each.
+      const stopSchoolIds = Array.from(new Set(routeStops.map((s) => s.schoolId).filter((id): id is string => !!id)));
+      const route = await apiRequest("/api/routes", "POST", routeData);
+      // Q362: link each of those schools to the new route (skipping any
+      // already linked). A failure never undoes the route: it is reported.
+      let schoolLinkFailed = false;
+      if (route?.id && stopSchoolIds.length > 0) {
+        try {
+          const linkedRes = await fetch(apiUrl(`/api/routes/${route.id}/schools`), { credentials: 'include' });
+          const linked = linkedRes.ok ? await linkedRes.json() : [];
+          const linkedIds = new Set(Array.isArray(linked) ? linked.map((s: any) => s.id) : []);
+          for (const schoolId of stopSchoolIds) {
+            if (linkedIds.has(schoolId)) continue;
+            try {
+              await apiRequest(`/api/routes/${route.id}/schools/${schoolId}`, "POST", {});
+            } catch {
+              schoolLinkFailed = true;
+            }
+          }
+        } catch {
+          schoolLinkFailed = true;
+        }
+      }
+      return { route, schoolLinkFailed };
     },
-    onSuccess: () => {
+    onSuccess: ({ schoolLinkFailed }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/routes"] });
+      if (schoolLinkFailed) {
+        toast({
+          title: "Route saved",
+          description: "Route saved, but some schools weren't added to it: add them with Add School to Route",
+          variant: "destructive",
+        });
+      }
       routeForm.reset();
       setIsRouteDialogOpen(false);
       setRouteStops([{ name: '', address: '', scheduledTime: '' }]);
@@ -1796,11 +1830,15 @@ export default function AdminDashboard() {
         }
       }
 
+      // Q360: "none" / "" (or no route) means no stop.
+      const stopId = !routeId || data.stopId === "none" || !data.stopId ? null : data.stopId;
+
       // Q168: send null (not undefined) so JSON keeps the key and the field is stored empty
       const processedData = {
         ...data,
         schoolId: schoolId,
         routeId: routeId,
+        stopId: stopId,
       };
       return await apiRequest("/api/students", "POST", processedData);
     },
@@ -1812,6 +1850,7 @@ export default function AdminDashboard() {
         grade: "",
         schoolId: "",
         routeId: "",
+        stopId: "",
         isActive: true,
       });
       setIsStudentDialogOpen(false);
@@ -1893,11 +1932,15 @@ export default function AdminDashboard() {
         }
       }
 
+      // Q360: "none" / "" (or no route) means no stop.
+      const stopId = !routeId || updateData.stopId === "none" || !updateData.stopId ? null : updateData.stopId;
+
       // Q168: send null (not undefined) so JSON keeps the key and the PUT clears the field
       const processedData = {
         ...updateData,
         schoolId: schoolId,
         routeId: routeId,
+        stopId: stopId,
       };
       return await apiRequest(`/api/students/${id}`, "PUT", processedData);
     },
@@ -2034,6 +2077,7 @@ export default function AdminDashboard() {
       grade: student.grade || "",
       schoolId: student.schoolId || "",
       routeId: student.routeId || "",
+      stopId: student.stopId || "",
       // Q180: NULL counts as active (the column is nullable), so the form never fails silently
       isActive: student.isActive !== false,
     });
@@ -2226,11 +2270,10 @@ export default function AdminDashboard() {
           description: "School created and added to route successfully.",
         });
       } else {
-        // Navigate to routes tab after adding school
-        setActiveTab("routes");
+        // Q247: stay on the current tab.
         toast({
           title: "Success",
-          description: "School added successfully. Switched to Routes tab.",
+          description: "School added successfully.",
         });
       }
     },
@@ -2766,6 +2809,23 @@ export default function AdminDashboard() {
     retry: false,
   });
 
+  // Q360: the Stop picker in the Add / Edit Student dialogs lists the stops
+  // of the route chosen in that dialog (one query for that route only).
+  const addStudentRouteId = studentForm.watch("routeId");
+  const editStudentRouteId = editStudentForm.watch("routeId");
+  const addStudentRouteChosen = !!addStudentRouteId && addStudentRouteId !== "none";
+  const editStudentRouteChosen = !!editStudentRouteId && editStudentRouteId !== "none";
+  const { data: addStudentRouteStops } = useQuery<any[]>({
+    queryKey: ["/api/routes", addStudentRouteId, "stops"],
+    enabled: isStudentDialogOpen && addStudentRouteChosen,
+    retry: false,
+  });
+  const { data: editStudentRouteStops } = useQuery<any[]>({
+    queryKey: ["/api/routes", editStudentRouteId, "stops"],
+    enabled: isEditStudentDialogOpen && editStudentRouteChosen,
+    retry: false,
+  });
+
   // Add bus mutation with comprehensive error handling
   const addBusMutation = useMutation({
     mutationFn: async (data: z.infer<typeof addBusSchema>) => {
@@ -2999,7 +3059,7 @@ export default function AdminDashboard() {
               Maintenance
             </TabsTrigger>
             <TabsTrigger value="routes">Routes</TabsTrigger>
-            <TabsTrigger value="students">Students</TabsTrigger>
+            <TabsTrigger value="students">Students & Schools</TabsTrigger>
             {!(user?.role === "master_admin" && !isImpersonating) && <TabsTrigger value="parents">Parents</TabsTrigger>}
             <TabsTrigger value="drivers">Drivers</TabsTrigger>
             <TabsTrigger value="active-drivers" className="flex items-center">
@@ -4178,7 +4238,7 @@ export default function AdminDashboard() {
                                           const school = Array.isArray(schools) ? schools.find((s: any) => s.id === schoolId) : null;
                                           if (school) {
                                             const updatedStops = routeStops.map((s, i) =>
-                                              i === index ? { ...s, name: school.name, address: school.address || '' } : s
+                                              i === index ? { ...s, name: school.name, address: school.address || '', schoolId: school.id } : s
                                             );
                                             setRouteStops(updatedStops);
                                             calculateDurationFromStops(updatedStops);
@@ -6857,7 +6917,14 @@ export default function AdminDashboard() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Route (Optional)</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select
+                      onValueChange={(value) => {
+                        field.onChange(value);
+                        // Q360: a new route clears the chosen stop.
+                        studentForm.setValue("stopId", "");
+                      }}
+                      value={field.value}
+                    >
                       <FormControl>
                         <SelectTrigger data-testid="select-student-route">
                           <SelectValue placeholder="Select a route" />
@@ -6868,6 +6935,33 @@ export default function AdminDashboard() {
                         {Array.isArray(routes) && routes.map((route: any) => (
                           <SelectItem key={route.id} value={route.id}>
                             {route.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Q360: Stop picker, the chosen route's stops only */}
+              <FormField
+                control={studentForm.control}
+                name="stopId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Stop (Optional)</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value} disabled={!addStudentRouteChosen}>
+                      <FormControl>
+                        <SelectTrigger data-testid="select-student-stop">
+                          <SelectValue placeholder={addStudentRouteChosen ? "Select a stop" : "Choose a route first"} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="none">No stop</SelectItem>
+                        {addStudentRouteChosen && Array.isArray(addStudentRouteStops) && addStudentRouteStops.map((stop: any) => (
+                          <SelectItem key={stop.id} value={stop.id}>
+                            {stop.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -6992,7 +7086,14 @@ export default function AdminDashboard() {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>Route (Optional)</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
+                    <Select
+                      onValueChange={(value) => {
+                        field.onChange(value);
+                        // Q360: a new route clears the chosen stop.
+                        editStudentForm.setValue("stopId", "");
+                      }}
+                      value={field.value}
+                    >
                       <FormControl>
                         <SelectTrigger data-testid="edit-select-student-route">
                           <SelectValue placeholder="Select a route" />
@@ -7003,6 +7104,33 @@ export default function AdminDashboard() {
                         {Array.isArray(routes) && routes.map((route: any) => (
                           <SelectItem key={route.id} value={route.id}>
                             {route.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Q360: Stop picker, the chosen route's stops only */}
+              <FormField
+                control={editStudentForm.control}
+                name="stopId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Stop (Optional)</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value} disabled={!editStudentRouteChosen}>
+                      <FormControl>
+                        <SelectTrigger data-testid="edit-select-student-stop">
+                          <SelectValue placeholder={editStudentRouteChosen ? "Select a stop" : "Choose a route first"} />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="none">No stop</SelectItem>
+                        {editStudentRouteChosen && Array.isArray(editStudentRouteStops) && editStudentRouteStops.map((stop: any) => (
+                          <SelectItem key={stop.id} value={stop.id}>
+                            {stop.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
