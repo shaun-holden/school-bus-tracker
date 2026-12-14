@@ -1,10 +1,12 @@
 // Q341: no server path turns off, or takes the admin role from, a school's
 // only admin. adminA is the only admin of company A (seed). Each test drives
 // one path over real HTTP at adminA's own row and then checks that adminA is
-// still company A's one active admin. The paths that can't touch role or
-// is_active at all (duty status, check-in, driver profile, link-child,
-// password reset, invitation, reactivate, company suspend) are listed in
-// dev1-q344-report.md, not tested here. 1 login (MAX_LOGINS_PER_FILE is 8).
+// still company A's one active admin. Not tested here, because they can't
+// touch role or is_active at all:
+//   - duty status, check-in, driver profile, link-child,
+//   - password reset, invitation, reactivate, company suspend.
+// An admin's companyId moved away: no live write does this today (link-child
+// is parents-only). 1 login (MAX_LOGINS_PER_FILE is 8).
 import { describe, it, expect, beforeAll } from 'vitest';
 import { and, eq, sql } from 'drizzle-orm';
 import { users } from '@shared/schema';
