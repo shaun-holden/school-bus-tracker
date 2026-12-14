@@ -315,6 +315,41 @@ const assignDriverSchema = z.object({
   busId: z.string().min(1, "Bus selection is required"),
 });
 
+// Q363: the phone's local clock time, e.g. "2:04 pm".
+function formatClock(d: Date): string {
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+}
+
+const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+// Q363: the Shift Complete box from the off-duty reply's shiftSummary. A reply
+// without one (an old server, or the shift report failed) gives the times we
+// know and no totals, never zeros.
+function shiftSummaryFromReply(reply: unknown, knownStart: Date | null) {
+  const s = (reply && typeof reply === 'object' ? (reply as { shiftSummary?: unknown }).shiftSummary : undefined) as
+    | Record<string, unknown>
+    | undefined;
+  const start = typeof s?.shiftStartTime === 'string' ? new Date(s.shiftStartTime) : null;
+  const end = typeof s?.shiftEndTime === 'string' ? new Date(s.shiftEndTime) : null;
+  const ok = !!s && !!start && !isNaN(start.getTime()) && !!end && !isNaN(end.getTime())
+    && isCount(s.durationMinutes) && isCount(s.schoolsVisited) && isCount(s.studentsPresent)
+    && isCount(s.studentsAbsent) && isCount(s.studentsDroppedOff);
+  if (!ok || !s || !start || !end) {
+    return { start: knownStart, end: new Date(), totals: null };
+  }
+  return {
+    start,
+    end,
+    totals: {
+      durationMinutes: s.durationMinutes as number,
+      schoolsVisited: s.schoolsVisited as number,
+      studentsPresent: s.studentsPresent as number,
+      studentsAbsent: s.studentsAbsent as number,
+      studentsDroppedOff: s.studentsDroppedOff as number,
+    },
+  };
+}
+
 export default function DriverDashboard() {
   const { toast } = useToast();
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -330,12 +365,18 @@ export default function DriverDashboard() {
   const [showDutyDialog, setShowDutyDialog] = useState(false);
   const [showCheckInDialog, setShowCheckInDialog] = useState(false);
   const [selectedDriverId, setSelectedDriverId] = useState("");
+  // Q363: built from the server's off-duty reply (shiftSummary), never from
+  // cached data. totals is null when the reply had none ("Totals not available").
   const [shiftSummary, setShiftSummary] = useState<{
-    durationMinutes: number;
-    studentsPresent: number;
-    studentsAbsent: number;
-    schoolsVisited: number;
-    issuesReported: number;
+    start: Date | null;
+    end: Date;
+    totals: {
+      durationMinutes: number;
+      schoolsVisited: number;
+      studentsPresent: number;
+      studentsAbsent: number;
+      studentsDroppedOff: number;
+    } | null;
   } | null>(null);
 
   // Update duty status when user data changes
@@ -849,25 +890,16 @@ export default function DriverDashboard() {
   // Duty status toggle mutation - ties all duty actions together
   const toggleDutyMutation = useMutation({
     mutationFn: async (onDutyStatus: boolean) => {
-      // Capture shift summary data BEFORE going off-duty
-      if (!onDutyStatus && isOnDuty) {
-        const attendance = Array.isArray(studentAttendanceData) ? studentAttendanceData : [];
-        const visits = Array.isArray(schoolVisits) ? schoolVisits : [];
-        const issues: any[] = [];
-        const startTime = (user as any)?.dutyStartTime ? new Date((user as any).dutyStartTime) : new Date();
-        const durationMinutes = Math.floor((Date.now() - startTime.getTime()) / (1000 * 60));
-        setShiftSummary({
-          durationMinutes,
-          studentsPresent: attendance.filter((a: any) => a.status === 'present').length,
-          studentsAbsent: attendance.filter((a: any) => a.status === 'absent').length,
-          schoolsVisited: visits.length,
-          issuesReported: issues.length,
-        });
-      }
+      // Only for the fallback (a reply without shiftSummary): the start time we know.
+      const knownStart = !onDutyStatus && isOnDuty && user?.dutyStartTime ? new Date(user.dutyStartTime) : null;
       // Update duty status
       const result = await apiRequest("/api/driver/duty-status", "PATCH", {
         isOnDuty: onDutyStatus
       });
+      // Q363: the Shift Complete box shows the server's numbers for this shift.
+      if (!onDutyStatus && isOnDuty) {
+        setShiftSummary(shiftSummaryFromReply(result, knownStart));
+      }
       
       // Also activate/deactivate route (update bus status) when going on/off duty
       if (onDutyStatus) {
@@ -2785,25 +2817,38 @@ export default function DriverDashboard() {
             <DialogDescription>Here's your shift summary:</DialogDescription>
           </DialogHeader>
           {shiftSummary && (
-            <div className="grid grid-cols-2 gap-4 py-4">
-              <div className="bg-blue-50 rounded-lg p-4 text-center">
-                <p className="text-3xl font-bold text-blue-600">
-                  {Math.floor(shiftSummary.durationMinutes / 60)}h {shiftSummary.durationMinutes % 60}m
-                </p>
-                <p className="text-sm text-gray-600 mt-1">Duration</p>
-              </div>
-              <div className="bg-green-50 rounded-lg p-4 text-center">
-                <p className="text-3xl font-bold text-green-600">{shiftSummary.schoolsVisited}</p>
-                <p className="text-sm text-gray-600 mt-1">Schools Visited</p>
-              </div>
-              <div className="bg-purple-50 rounded-lg p-4 text-center">
-                <p className="text-3xl font-bold text-purple-600">{shiftSummary.studentsPresent}</p>
-                <p className="text-sm text-gray-600 mt-1">Students Present</p>
-              </div>
-              <div className="bg-orange-50 rounded-lg p-4 text-center">
-                <p className="text-3xl font-bold text-orange-600">{shiftSummary.studentsAbsent}</p>
-                <p className="text-sm text-gray-600 mt-1">Students Absent</p>
-              </div>
+            <div className="py-2">
+              <p className="text-center text-lg font-medium" data-testid="text-shift-times">
+                {shiftSummary.start ? `${formatClock(shiftSummary.start)} – ${formatClock(shiftSummary.end)}` : `Ended ${formatClock(shiftSummary.end)}`}
+              </p>
+              {shiftSummary.totals ? (
+                <div className="grid grid-cols-2 gap-4 pt-4">
+                  <div className="bg-blue-50 rounded-lg p-4 text-center">
+                    <p className="text-3xl font-bold text-blue-600">
+                      {Math.floor(shiftSummary.totals.durationMinutes / 60)}h {shiftSummary.totals.durationMinutes % 60}m
+                    </p>
+                    <p className="text-sm text-gray-600 mt-1">Duration</p>
+                  </div>
+                  <div className="bg-green-50 rounded-lg p-4 text-center">
+                    <p className="text-3xl font-bold text-green-600">{shiftSummary.totals.schoolsVisited}</p>
+                    <p className="text-sm text-gray-600 mt-1">Schools Visited</p>
+                  </div>
+                  <div className="bg-purple-50 rounded-lg p-4 text-center">
+                    <p className="text-3xl font-bold text-purple-600">{shiftSummary.totals.studentsPresent}</p>
+                    <p className="text-sm text-gray-600 mt-1">Picked Up</p>
+                  </div>
+                  <div className="bg-teal-50 rounded-lg p-4 text-center">
+                    <p className="text-3xl font-bold text-teal-600">{shiftSummary.totals.studentsDroppedOff}</p>
+                    <p className="text-sm text-gray-600 mt-1">Dropped Off</p>
+                  </div>
+                  <div className="bg-orange-50 rounded-lg p-4 text-center">
+                    <p className="text-3xl font-bold text-orange-600">{shiftSummary.totals.studentsAbsent}</p>
+                    <p className="text-sm text-gray-600 mt-1">Absent</p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-center text-sm text-gray-600 pt-4" data-testid="text-shift-totals-unavailable">Totals not available</p>
+              )}
             </div>
           )}
           <Button onClick={() => setShiftSummary(null)} className="w-full">

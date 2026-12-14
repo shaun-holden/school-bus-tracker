@@ -188,8 +188,8 @@ describe('CD-4 shift report totals', () => {
     expect(report.routeName).toBeTruthy();
   });
 
-  it('control: the on → off response still has exactly { id, isOnDuty, dutyStartTime }', () => {
-    expect(Object.keys(offResBody).sort()).toEqual(KEYS);
+  it('control: the on → off response has exactly { id, isOnDuty, dutyStartTime, shiftSummary } (Q363)', () => {
+    expect(Object.keys(offResBody).sort()).toEqual([...KEYS, 'shiftSummary']);
     expect(offResBody.isOnDuty).toBe(false);
     expect(offResBody.dutyStartTime).toBeNull();
   });
