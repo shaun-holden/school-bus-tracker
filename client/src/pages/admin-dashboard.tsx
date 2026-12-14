@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +41,7 @@ import { MasterAdminPanel } from "@/components/admin/MasterAdminPanel";
 import { JourneyReports } from "@/components/admin/JourneyReports";
 import { LinkCodeButton } from "@/components/admin/LinkCodeManager";
 import { ParentAccounts } from "@/components/admin/ParentAccounts";
+import { GettingStarted, useGettingStartedData, requiredStepsDone, markTimezoneChecked, DEFAULT_TIMEZONE } from "@/components/admin/GettingStarted";
 
 // Form schema for adding buses
 const addBusSchema = z.object({
@@ -124,6 +125,77 @@ const notificationSchema = z.object({
   isGlobal: z.boolean().default(false),
   estimatedDelay: z.coerce.number().int("Delay must be a whole number").min(0, "Delay can't be negative").optional(),
 });
+
+// Q366: the school's time zone. US zones first, then "Other…" for any IANA
+// name (the server validates it).
+const US_TIME_ZONES: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "America/New_York", label: "Eastern" },
+  { value: "America/Chicago", label: "Central" },
+  { value: "America/Denver", label: "Mountain" },
+  { value: "America/Phoenix", label: "Arizona" },
+  { value: "America/Los_Angeles", label: "Pacific" },
+  { value: "America/Anchorage", label: "Alaska" },
+  { value: "Pacific/Honolulu", label: "Hawaii" },
+];
+const OTHER_TIME_ZONE = "other";
+
+function TimeZoneSetting({ current, saving, onSave }: { current: string; saving: boolean; onSave: (timezone: string) => void }) {
+  const isUs = US_TIME_ZONES.some((z) => z.value === current);
+  const [choice, setChoice] = useState<string>(isUs ? current : OTHER_TIME_ZONE);
+  const [other, setOther] = useState<string>(isUs ? "" : current);
+  useEffect(() => {
+    const us = US_TIME_ZONES.some((z) => z.value === current);
+    setChoice(us ? current : OTHER_TIME_ZONE);
+    setOther(us ? "" : current);
+  }, [current]);
+  const value = choice === OTHER_TIME_ZONE ? other.trim() : choice;
+  const currentLabel = US_TIME_ZONES.find((z) => z.value === current)?.label;
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="flex items-center gap-2">
+          <Clock className="w-5 h-5 text-orange-600" />
+          Time zone
+        </CardTitle>
+        <CardDescription>
+          Times on reports and alerts use your school's time zone.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="flex flex-wrap gap-3">
+          <Select value={choice} onValueChange={setChoice}>
+            <SelectTrigger className="w-56" data-testid="select-timezone" aria-label="Time zone">
+              <SelectValue placeholder="Select a time zone" />
+            </SelectTrigger>
+            <SelectContent>
+              {US_TIME_ZONES.map((z) => (
+                <SelectItem key={z.value} value={z.value}>{z.label} ({z.value})</SelectItem>
+              ))}
+              <SelectItem value={OTHER_TIME_ZONE}>Other…</SelectItem>
+            </SelectContent>
+          </Select>
+          {choice === OTHER_TIME_ZONE && (
+            <Input
+              value={other}
+              onChange={(e) => setOther(e.target.value)}
+              placeholder="e.g. America/Puerto_Rico"
+              className="flex-1 min-w-48"
+              aria-label="Other time zone"
+              data-testid="input-timezone-other"
+            />
+          )}
+          <Button onClick={() => value && onSave(value)} disabled={saving || !value} data-testid="button-save-timezone">
+            {saving ? "Saving..." : "Save"}
+          </Button>
+        </div>
+        <p className="text-sm text-muted-foreground mt-2">
+          Current: {currentLabel ? `${currentLabel} (${current})` : current}
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
 
 // Component to display route stop count based on schools
 function RouteStopCount({ routeId }: { routeId: string }) {
@@ -2347,6 +2419,22 @@ export default function AdminDashboard() {
     },
   });
 
+  // Q366: the school's time zone. Sends { timezone } only (never the
+  // homebase); the server checks it is a real IANA name and answers 400.
+  const updateTimezoneMutation = useMutation({
+    mutationFn: async (timezone: string) => {
+      return await apiRequest("/api/my-company", "PATCH", { timezone });
+    },
+    onSuccess: () => {
+      markTimezoneChecked((myCompany as any)?.id);
+      queryClient.invalidateQueries({ queryKey: ["/api/my-company"] });
+      toast({ title: "Success", description: "Time zone updated." });
+    },
+    onError: (error: any) => {
+      toast({ title: "Error", description: friendlyErrorText(error, "Failed to update time zone"), variant: "destructive" });
+    },
+  });
+
   // Change user role mutation
   const changeRoleMutation = useMutation({
     mutationFn: async ({ userId, role }: { userId: string; role: string }) => {
@@ -2916,6 +3004,26 @@ export default function AdminDashboard() {
   });
   const rebuyNotice = showRebuyNotice(user?.role, billingStatus);
 
+  // Q365: the Getting Started checklist. Hidden for an unscoped master admin
+  // (no school), like the Parents tab. While a required step (1-8) is not
+  // done, the dashboard opens on it; decided once, after the data settles.
+  const showGettingStarted = !!user && !(user?.role === "master_admin" && !isImpersonating);
+  const gettingStarted = useGettingStartedData({
+    enabled: showGettingStarted,
+    myCompany,
+    schools,
+    buses,
+    routes,
+    activeDrivers,
+    students,
+  });
+  const gettingStartedTabDecided = useRef(false);
+  useEffect(() => {
+    if (gettingStartedTabDecided.current || !showGettingStarted || !gettingStarted.loaded) return;
+    gettingStartedTabDecided.current = true;
+    if (!requiredStepsDone(gettingStarted.data)) setActiveTab("getting-started");
+  }, [showGettingStarted, gettingStarted.loaded, gettingStarted.data]);
+
   const stopImpersonatingMutation = useMutation({
     mutationFn: () => apiRequest('/api/master-admin/stop-impersonating', 'POST'),
     onSuccess: () => {
@@ -3049,6 +3157,7 @@ export default function AdminDashboard() {
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="flex flex-wrap gap-1 h-auto p-1 md:sticky md:top-16 z-40 bg-background shadow-sm">
+            {showGettingStarted && <TabsTrigger value="getting-started">Getting Started</TabsTrigger>}
             <TabsTrigger value="fleet">Fleet Management</TabsTrigger>
             <TabsTrigger value="live-map" className="flex items-center">
               <MapPin className="w-4 h-4 mr-1" />
@@ -3111,6 +3220,13 @@ export default function AdminDashboard() {
             )}
           </TabsList>
 
+          {/* Q365: Getting Started checklist */}
+          {showGettingStarted && (
+            <TabsContent value="getting-started">
+              <GettingStarted data={gettingStarted.data} onGo={setActiveTab} />
+            </TabsContent>
+          )}
+
           {/* Fleet Management Tab */}
           <TabsContent value="fleet">
             <div className="space-y-6">
@@ -3118,7 +3234,8 @@ export default function AdminDashboard() {
                 Add drivers from the Drivers tab → Invite Employee.
               </p>
 
-              {/* Homebase Address Setting */}
+              {/* Homebase Address Setting, and Q366: Time zone next to it */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2">
@@ -3162,6 +3279,12 @@ export default function AdminDashboard() {
                   )}
                 </CardContent>
               </Card>
+              <TimeZoneSetting
+                current={(myCompany as any)?.timezone || DEFAULT_TIMEZONE}
+                saving={updateTimezoneMutation.isPending}
+                onSave={(timezone) => updateTimezoneMutation.mutate(timezone)}
+              />
+              </div>
 
               {/* Fleet Overview Cards */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -5280,8 +5403,11 @@ export default function AdminDashboard() {
                                       setIsRouteAssignmentDialogOpen(true);
                                     }}
                                     data-testid={`button-assign-route-${driver.id}`}
+                                    aria-label="Assign route"
+                                    title="Assign route"
                                   >
-                                    <RouteIcon className="w-4 h-4" />
+                                    <RouteIcon className="w-4 h-4 mr-1" />
+                                    Route
                                   </Button>
                                   <Button
                                     variant="outline"
@@ -5292,8 +5418,11 @@ export default function AdminDashboard() {
                                       setIsBusAssignmentDialogOpen(true);
                                     }}
                                     data-testid={`button-assign-bus-${driver.id}`}
+                                    aria-label="Assign bus"
+                                    title="Assign bus"
                                   >
-                                    <Car className="w-4 h-4" />
+                                    <Car className="w-4 h-4 mr-1" />
+                                    Bus
                                   </Button>
                                   {driver.email && (
                                     <Button
