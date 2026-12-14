@@ -2953,6 +2953,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const { isOnDuty } = req.body;
       const desired = Boolean(isOnDuty);
+      type ShiftSummary = {
+        shiftStartTime: string;
+        shiftEndTime: string;
+        durationMinutes: number;
+        schoolsVisited: number;
+        studentsPresent: number;
+        studentsAbsent: number;
+        studentsDroppedOff: number;
+      };
+      let shiftSummary: ShiftSummary | undefined;
 
       // Idempotency guard: if the driver is already in the requested state,
       // return without mutating. Protects against double-tap clicks that would
@@ -2972,6 +2982,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // off-duty transitions.
         let assignedBus: Awaited<ReturnType<typeof storage.getBusByDriverId>>;
         let tz = 'UTC';
+        // Q363: the Shift Complete numbers, from the same rows as the shift
+        // report. Set only once the report is saved.
+        let summary: ShiftSummary | undefined;
 
         try {
           const shiftEndTime = new Date();
@@ -2988,8 +3001,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // shift across two report rows).
           const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
           tz = company?.timezone || 'UTC';
-          const schoolVisits = await storage.getTodaysSchoolVisits(userId, tz);
-          const studentAttendance = user.assignedRouteId ? await storage.getTodaysStudentAttendance(userId, user.assignedRouteId, tz) : [];
+          // Q363: only this school's rows count (a row of another company, or
+          // with no company, never does).
+          const schoolVisits = (await storage.getTodaysSchoolVisits(userId, tz))
+            .filter(v => !isOutsideCallerTenant(user, v.companyId));
+          const studentAttendance = (user.assignedRouteId ? await storage.getTodaysStudentAttendance(userId, user.assignedRouteId, tz) : [])
+            .filter(a => !isOutsideCallerTenant(user, a.companyId));
           const issuesReported = user.companyId
             ? await storage.countTodaysVehicleIssuesForDriver(userId, user.companyId, tz)
             : 0;
@@ -3021,6 +3038,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           await storage.createDriverShiftReport(shiftReport);
           console.log(`Created shift report for driver ${userId}, duration: ${totalDurationMinutes} minutes`);
+          // Counts and times only, never names. A dropped-off child stays
+          // present, so they're counted in studentsPresent too.
+          summary = {
+            shiftStartTime: shiftStartTime.toISOString(),
+            shiftEndTime: shiftEndTime.toISOString(),
+            durationMinutes: totalDurationMinutes,
+            schoolsVisited: shiftReport.schoolsVisited,
+            studentsPresent: shiftReport.studentsPickedUp,
+            studentsAbsent: studentAttendance.filter(a => a.status === 'absent').length,
+            studentsDroppedOff: shiftReport.studentsDroppedOff,
+          };
         } catch (reportError) {
           console.error("Error creating shift report:", errorCode(reportError));
           // Continue with duty status update even if report creation fails
@@ -3072,6 +3100,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error("Error resetting driver data on log-off:", errorCode(resetError));
           // Continue with duty status update even if reset fails
         }
+        shiftSummary = summary;
       }
       
       const updatedData = {
@@ -3083,8 +3112,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!updatedUser) {
         return res.status(404).json({ message: "Driver not found" });
       }
-      // Trimmed response: never return the full user row.
-      res.json({ id: updatedUser.id, isOnDuty: updatedUser.isOnDuty, dutyStartTime: updatedUser.dutyStartTime });
+      // Trimmed response: never return the full user row. Q363: going off
+      // duty adds shiftSummary (when the shift report was saved).
+      res.json({
+        id: updatedUser.id,
+        isOnDuty: updatedUser.isOnDuty,
+        dutyStartTime: updatedUser.dutyStartTime,
+        ...(shiftSummary ? { shiftSummary } : {}),
+      });
     } catch (error) {
       console.error("Error updating driver duty status:", errorCode(error));
       res.status(500).json({ message: "Failed to update duty status" });

@@ -39,10 +39,10 @@ describe('Q22 duty toggle response', () => {
     expect(after.dutyStartTime?.getTime()).toBe(before.dutyStartTime?.getTime());
   });
 
-  it('on → off (changed path) returns exactly the three keys with isOnDuty false and dutyStartTime null', async () => {
+  it('on → off (changed path) returns exactly the three keys plus shiftSummary (Q363) with isOnDuty false and dutyStartTime null', async () => {
     const res = await driverA.patch(URL).send({ isOnDuty: false });
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(KEYS);
+    expect(Object.keys(res.body).sort()).toEqual([...KEYS, 'shiftSummary']);
     expect(res.body.isOnDuty).toBe(false);
     expect(res.body.dutyStartTime).toBeNull();
   });
