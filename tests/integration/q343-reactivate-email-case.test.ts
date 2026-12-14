@@ -3,7 +3,8 @@
 // Mixed case on BOTH sides (holder `Q343-Mix@...`, archived `q343-mIX@...`)
 // is found; the driver's own row is never its own holder.
 // Q345: the reactivate route's 409 uses the same lookup (HTTP cases below).
-// Real Postgres; 1 login (MAX is 8).
+// Q353: the role rule (driver or driver_admin only) in that 409.
+// Real Postgres; 2 logins (MAX is 8).
 import { describe, it, expect, beforeAll } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { users } from '@shared/schema';
@@ -69,5 +70,36 @@ describe('Q345 POST /api/drivers/:id/reactivate: the 409 works whatever the capi
     const missing = await adminA.post(`/api/drivers/q345-no-such-driver/reactivate`);
     expect(missing.status).toBe(404);
     expect(missing.body).toEqual(res.body);
+  });
+});
+
+describe('Q353 POST /api/drivers/:id/reactivate: the 409 is for drivers and Driver + Admins only', () => {
+  const TAKEN = 'That email is now used by another account. Change it before reactivating this driver.';
+  const NOT_FOUND = 'Driver not found or does not belong to your company';
+  let adminA: Agent;
+  beforeAll(async () => {
+    adminA = await h.loginAs('adminA');
+  });
+
+  it('same school, archived PARENT whose pre-archive address is now taken → plain 404, same body as not-found, never 409 (red if the role check "driver.role === \'driver\' || driver.role === \'driver_admin\'" is dropped)', async () => {
+    const parent = await insertUser({ email: 'q353-parent@sbt.test_deleted_1700000000000', firstName: 'Q353', lastName: 'ArchivedParent', role: 'parent', companyId: h.ids.companyA, isActive: false }, { password: false });
+    await insertUser({ email: 'Q353-Parent@sbt.test', firstName: 'Q353', lastName: 'ParentTaker', role: 'parent', companyId: h.ids.companyA }, { password: false });
+    const res = await adminA.post(`/api/drivers/${parent}/reactivate`);
+    expect(res.status, res.text).toBe(404);
+    expect(res.body).toEqual({ message: NOT_FOUND });
+    const [row] = await h.db.select({ email: users.email, isActive: users.isActive }).from(users).where(eq(users.id, parent));
+    expect(row.isActive).toBe(false);
+    expect(row.email).toBe('q353-parent@sbt.test_deleted_1700000000000');
+  });
+
+  it('same school, archived DRIVER + ADMIN (driver_admin) whose address is taken → 409 with the "email in use" message (red if driver_admin is dropped from the role check)', async () => {
+    const da = await insertUser({ email: 'q353-da@sbt.test_deleted_1700000000000', firstName: 'Q353', lastName: 'ArchivedDA', role: 'driver_admin', companyId: h.ids.companyA, isActive: false }, { password: false });
+    await insertUser({ email: 'Q353-DA@sbt.test', firstName: 'Q353', lastName: 'DATaker', role: 'parent', companyId: h.ids.companyA }, { password: false });
+    const res = await adminA.post(`/api/drivers/${da}/reactivate`);
+    expect(res.status, res.text).toBe(409);
+    expect(res.body).toEqual({ message: TAKEN });
+    const [row] = await h.db.select({ email: users.email, isActive: users.isActive }).from(users).where(eq(users.id, da));
+    expect(row.isActive).toBe(false);
+    expect(row.email).toBe('q353-da@sbt.test_deleted_1700000000000');
   });
 });
