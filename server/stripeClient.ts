@@ -6,7 +6,8 @@ async function getCredentials() {
     throw new Error('STRIPE_SECRET_KEY is not set');
   }
   return {
-    publishableKey: process.env.VITE_STRIPE_PUBLISHABLE_KEY || process.env.STRIPE_PUBLISHABLE_KEY || '',
+    // Q357: the plain name only; a VITE_-prefixed name could be baked into the client bundle and skip the checks below.
+    publishableKey: process.env.STRIPE_PUBLISHABLE_KEY || '',
     secretKey,
   };
 }
@@ -16,8 +17,24 @@ export async function getUncachableStripeClient() {
   return new Stripe(secretKey);
 }
 
+// Q357: a key's mode from its prefix. Unknown → null (no mode check).
+function publishableMode(key: string): 'live' | 'test' | null {
+  if (key.startsWith('pk_live_')) return 'live';
+  if (key.startsWith('pk_test_')) return 'test';
+  return null;
+}
+
+function secretMode(key: string): 'live' | 'test' | null {
+  if (key.startsWith('sk_live_') || key.startsWith('rk_live_')) return 'live';
+  if (key.startsWith('sk_test_') || key.startsWith('rk_test_')) return 'test';
+  return null;
+}
+
 export async function getStripePublishableKey() {
-  const { publishableKey } = await getCredentials();
+  const { publishableKey: rawPublishableKey, secretKey } = await getCredentials();
+  // Q357: stray spaces around the pasted value are dropped before any check;
+  // all-whitespace counts as unset ('').
+  const publishableKey = rawPublishableKey.trim();
   // Q349: this value is served on a public endpoint, and a secret key once got
   // there through a mis-set variable. Anything that isn't a pk_ key is refused
   // (no fallback to the other variable). The error never carries the value or
@@ -25,6 +42,15 @@ export async function getStripePublishableKey() {
   if (publishableKey !== '' && !publishableKey.startsWith('pk_')) {
     const err = new Error('The publishable key variable does not hold a pk_ key') as Error & { code: string };
     err.code = 'publishable_key_not_pk';
+    throw err;
+  }
+  // Q357: a live publishable key with a test secret (or the other way round)
+  // is refused. Both modes must be known; the error carries neither value.
+  const pkMode = publishableMode(publishableKey);
+  const skMode = secretMode(secretKey);
+  if (pkMode && skMode && pkMode !== skMode) {
+    const err = new Error('The publishable key and the secret key are for different modes') as Error & { code: string };
+    err.code = 'publishable_key_mode_mismatch';
     throw err;
   }
   return publishableKey;

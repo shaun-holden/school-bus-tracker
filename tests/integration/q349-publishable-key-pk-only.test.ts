@@ -50,6 +50,21 @@ describe('Q349 the public publishable-key route serves only pk_ keys', () => {
     expect(logs).not.toContain('rk_test');
   });
 
+  it("Q357: a pk_test_ publishable key with a live secret → the fixed 500; no console argument carries either value (red if getStripePublishableKey's mode check is removed)", async () => {
+    const liveTail = 'FAKELIVE456';
+    process.env.STRIPE_SECRET_KEY = ['sk', 'live', liveTail].join('_');
+    process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_fake123';
+    const res = await h.anon().get('/api/stripe/publishable-key');
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: 'Failed to get Stripe publishable key' });
+    const logs = captured();
+    expect(logs).toContain('publishable_key_mode_mismatch');
+    for (const part of [liveTail, 'sk_live', 'fake123', 'pk_test']) {
+      expect(logs).not.toContain(part);
+      expect(res.text).not.toContain(part);
+    }
+  });
+
   it("the publishable variable holds pk_test_fake123 → 200 { publishableKey: 'pk_test_fake123' }", async () => {
     process.env.STRIPE_PUBLISHABLE_KEY = 'pk_test_fake123';
     const res = await h.anon().get('/api/stripe/publishable-key');
