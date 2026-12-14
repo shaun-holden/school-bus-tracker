@@ -27,8 +27,8 @@ const fake = vi.hoisted(() => {
 
 vi.mock('../../server/stripeClient', () => ({
   getUncachableStripeClient: vi.fn(async () => fake.stripe),
-  getStripePublishableKey: vi.fn(async () => 'pk_test_fake_q350'),
-  getStripeSecretKey: vi.fn(async () => 'sk_test_fake_q350'),
+  getStripePublishableKey: vi.fn(async () => 'q350-test-publishable-value'),
+  getStripeSecretKey: vi.fn(async () => 'q350-test-secret-value'),
 }));
 
 const h = useIntegrationHarness();
@@ -80,7 +80,7 @@ const PAID = { stripeCustomerId: CUS, stripeSubscriptionId: SUB, billingStatus: 
 beforeAll(async () => {
   original = await getA();
   savedSecret = process.env.STRIPE_WEBHOOK_SECRET;
-  process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_fake_q350';
+  process.env.STRIPE_WEBHOOK_SECRET = 'q350-test-signing-value';
 });
 
 afterAll(() => {
