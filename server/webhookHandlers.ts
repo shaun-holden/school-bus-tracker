@@ -118,7 +118,13 @@ export class WebhookHandlers {
 
     // Q212: a trial is stored as trialing, a canceled subscription as
     // canceled. Only an unknown or missing status falls back to 'active'.
-    const billingStatus = mapSubscriptionStatus(subscription?.status) ?? 'active';
+    // Q350: 'incomplete' means the first payment hasn't gone through (it may
+    // have failed before this event arrived, and that early invoice event was
+    // ignored), so it's stored as past_due, never as paid. A later paid
+    // invoice or subscription update makes it active.
+    const billingStatus = subscription?.status === 'incomplete'
+      ? 'past_due'
+      : mapSubscriptionStatus(subscription?.status) ?? 'active';
     const periodEnd = subscriptionPeriodEnd(subscription);
     // Q282: a canceled subscription never grants the paid plan's limits and flags.
     const planFields = planFieldsFor(billingStatus, planType);
