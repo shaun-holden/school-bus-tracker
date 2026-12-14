@@ -53,10 +53,14 @@ describe('Q338 message push goes through the fence (#17)', () => {
       const res = await driverA.post('/api/messages').send({ recipientId: h.ids.parentA, content: 'Portal off' });
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ recipientId: h.ids.parentA, content: 'Portal off' });
+      // Q348: flush pending work first, so a push fired a tick later can't
+      // slip past the zero-call checks.
+      await new Promise((r) => setImmediate(r));
       expect(pushMock()).not.toHaveBeenCalled();
       // Q344: no other sender either.
       const publicMethods = Object.keys(pushService).filter((k) => k !== 'close').sort();
       expect(publicMethods).toEqual([...SENDERS].sort());
+      await new Promise((r) => setImmediate(r));
       for (const { name, fn } of senderMocks()) {
         expect({ name, calls: fn.mock.calls.length }).toEqual({ name, calls: 0 });
       }
