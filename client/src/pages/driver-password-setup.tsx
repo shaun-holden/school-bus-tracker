@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Loader2, Bus, CheckCircle, AlertCircle } from "lucide-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
+import { friendlyErrorText } from "@/lib/errorText";
 import { apiUrl } from "@/lib/apiBase";
 
 const passwordSetupSchema = z.object({
@@ -73,7 +74,7 @@ export default function DriverPasswordSetupPage() {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to set up password",
+        description: friendlyErrorText(error, "Failed to set up password"),
         variant: "destructive",
       });
     },

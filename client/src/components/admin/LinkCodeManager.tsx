@@ -116,7 +116,7 @@ export function LinkCodeManager({ student, onClose }: LinkCodeManagerProps) {
     onError: (error: any) => {
       toast({ 
         title: "Failed to revoke link code", 
-        description: error.message,
+        description: friendlyErrorText(error),
         variant: "destructive" 
       });
     },
@@ -133,7 +133,7 @@ export function LinkCodeManager({ student, onClose }: LinkCodeManagerProps) {
     onError: (error: any) => {
       toast({ 
         title: "Failed to unlink parent", 
-        description: error.message,
+        description: friendlyErrorText(error),
         variant: "destructive" 
       });
     },

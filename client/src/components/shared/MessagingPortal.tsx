@@ -10,6 +10,7 @@ import { MessageCircle, Send, ArrowLeft, Users, Loader2, AlertCircle } from "luc
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatDistanceToNow } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
+import { friendlyErrorText } from "@/lib/errorText";
 import { formatRole } from "@/lib/roleLabel";
 
 interface Contact {
@@ -80,7 +81,7 @@ export function MessagingPortal({ currentUserId, userRole }: MessagingPortalProp
     onError: (error: Error) => {
       toast({
         title: "Failed to send message",
-        description: error.message || "Please try again later",
+        description: friendlyErrorText(error, "Please try again later"),
         variant: "destructive",
       });
     },

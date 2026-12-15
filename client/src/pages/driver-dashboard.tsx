@@ -23,6 +23,7 @@ import { Geolocation } from "@capacitor/geolocation";
 import { useQuery, useMutation, type QueryFunctionContext } from "@tanstack/react-query";
 import { apiRequest, queryClient, getQueryFn } from "@/lib/queryClient";
 import { isUnauthorizedError } from "@/lib/authUtils";
+import { friendlyErrorText } from "@/lib/errorText";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -100,7 +101,7 @@ function DriverRouteBroadcast({
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to send notification",
+        description: friendlyErrorText(error, "Failed to send notification"),
         variant: "destructive",
       });
     },
@@ -498,7 +499,7 @@ export default function DriverDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to check in. Please try again.",
+        description: friendlyErrorText(error, "Failed to check in. Please try again."),
         variant: "destructive",
       });
     },
@@ -642,7 +643,7 @@ export default function DriverDashboard() {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to mark stop",
+        description: friendlyErrorText(error, "Failed to mark stop"),
         variant: "destructive",
       });
     },
@@ -661,7 +662,7 @@ export default function DriverDashboard() {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to log arrival at homebase",
+        description: friendlyErrorText(error, "Failed to log arrival at homebase"),
         variant: "destructive",
       });
     },
