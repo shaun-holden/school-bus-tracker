@@ -36,7 +36,7 @@ Railway settings live in the dashboard only. There is no `railway.json` and no `
 | `SESSION_SECRET` | production secret | a **different**, staging-only value |
 | `APP_URL` | `https://www.schoolbustracker.org` | the staging URL, so invite links point at staging |
 | `MASTER_ADMIN_EMAIL`, `MASTER_ADMIN_PASSWORD` | production login | a staging-only login. Must not be one of the seed emails; the seed refuses if it is. |
-| `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `VITE_STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` | live keys | **test-mode** keys, plus a test-mode webhook endpoint at `https://school-bus-tracker-staging.up.railway.app/api/stripe/webhook` |
+| `STRIPE_SECRET_KEY`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_WEBHOOK_SECRET` | live keys | **test-mode** keys, plus a test-mode webhook endpoint at `https://school-bus-tracker-staging.up.railway.app/api/stripe/webhook` |
 | `RESEND_API_KEY`, `RESEND_FROM_EMAIL` | set | **unset** (email off: sends fail softly and are logged) |
 | `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_PRIVATE_KEY`, `APNS_BUNDLE_ID`, `APNS_ENVIRONMENT` (`sandbox` or `production`), `FIREBASE_SERVICE_ACCOUNT`, `VITE_FIREBASE_*` | set, except `APNS_ENVIRONMENT`: **to be set** to `production` in push T5 (not set yet) | **unset** (push off). **To be set** in push T5, with `APNS_ENVIRONMENT` = `sandbox` |
 | `PRODUCTION_SERVER_URL`, `REPL_ID` | unset | unset |

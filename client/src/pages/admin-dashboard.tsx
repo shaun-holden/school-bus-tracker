@@ -201,23 +201,37 @@ function TimeZoneSetting({ current, saving, onSave }: { current: string; saving:
 
 // Component to display route stop count based on schools
 // Q368: the Create New Route dialog's stop rows, in on-screen order. A row
-// with neither name nor address is skipped; a row with only one of them is
-// "half filled" and refuses the create before anything is sent.
+// with nothing typed (no name, address or time) is skipped; a row with only
+// some of name / address (Q361b: or only a time) is "half filled" and
+// refuses the create before anything is sent. `firstHalfFilled` is the first
+// such row, so the toast can name it.
 type RouteStopRow = { name: string; address: string; scheduledTime: string; schoolId?: string };
-function prepareRouteStops(rows: RouteStopRow[]): { kept: RouteStopRow[]; halfFilled: boolean } {
+function prepareRouteStops(rows: RouteStopRow[]): { kept: RouteStopRow[]; halfFilled: boolean; firstHalfFilled?: RouteStopRow } {
   const kept: RouteStopRow[] = [];
   let halfFilled = false;
+  let firstHalfFilled: RouteStopRow | undefined;
   for (const row of rows) {
     const name = row.name.trim();
     const address = row.address.trim();
-    if (!name && !address) continue;
+    const time = row.scheduledTime.trim();
+    if (!name && !address && !time) continue;
     if (!name || !address) {
       halfFilled = true;
+      if (!firstHalfFilled) firstHalfFilled = row;
       continue;
     }
     kept.push({ ...row, name, address, scheduledTime: row.scheduledTime.trim() });
   }
-  return { kept, halfFilled };
+  return firstHalfFilled ? { kept, halfFilled, firstHalfFilled } : { kept, halfFilled };
+}
+
+// Q361b: the half-filled toast. A stop filled from a school whose address
+// isn't saved names that school; anything else gets the general text.
+function halfFilledStopMessage(row?: RouteStopRow): string {
+  if (row?.schoolId && row.name.trim() && !row.address.trim()) {
+    return `${row.name.trim()} has no saved address. Type one into its stop.`;
+  }
+  return "Each stop needs a name and an address";
 }
 
 function RouteStopCount({ routeId }: { routeId: string }) {
@@ -4346,11 +4360,13 @@ export default function AdminDashboard() {
                         <Form {...routeForm}>
                           <form onSubmit={routeForm.handleSubmit((data) => {
                             // Q368: a stop with only a name or only an address
-                            // refuses the create before anything is sent.
-                            if (prepareRouteStops(routeStops).halfFilled) {
+                            // (Q361b: or only a time) refuses the create
+                            // before anything is sent.
+                            const stopCheck = prepareRouteStops(routeStops);
+                            if (stopCheck.halfFilled) {
                               toast({
                                 title: "Check your stops",
-                                description: "Each stop needs a name and an address",
+                                description: halfFilledStopMessage(stopCheck.firstHalfFilled),
                                 variant: "destructive",
                               });
                               return;
@@ -6606,10 +6622,11 @@ export default function AdminDashboard() {
                         <ol className="space-y-2">
                           {[...(routeStopsData as any[])]
                             .sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0))
-                            .map((stop: any) => (
+                            .map((stop: any, index: number) => (
                               <li key={stop.id} className="flex items-start gap-3 p-2 rounded-lg border bg-gray-50" data-testid={`saved-stop-${stop.id}`}>
                                 <span className="flex items-center justify-center w-7 h-7 shrink-0 bg-orange-600 text-white rounded-full text-sm font-medium">
-                                  {stop.order}
+                                  {/* Q361b: numbered by list position, so a gap after a failed stop doesn't show */}
+                                  {index + 1}
                                 </span>
                                 <div className="flex-1 min-w-0">
                                   <div className="font-medium">{stop.name}</div>
