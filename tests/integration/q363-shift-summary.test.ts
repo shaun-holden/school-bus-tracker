@@ -11,6 +11,8 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'fs';
 import { inArray } from 'drizzle-orm';
 import { users, studentAttendance } from '@shared/schema';
+// Q361 addition (the school-visits filter).
+import { schoolVisits } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
 
 const h = useIntegrationHarness();
@@ -91,6 +93,30 @@ describe('Q363 the off-duty reply carries the real shift summary', () => {
   it('off → off: the no-op reply is unchanged, exactly { id, isOnDuty, dutyStartTime }, no shiftSummary', () => {
     expect(Object.keys(offAgainBody).sort()).toEqual(['dutyStartTime', 'id', 'isOnDuty']);
     expect(offAgainBody.isOnDuty).toBe(false);
+  });
+});
+
+// Q361 (READER M1 on Q363): a second shift by driverA with one company-A
+// school visit and one company-B visit (bad data) on driverA's own day and
+// route. Only the company-A visit counts.
+describe('Q361 the school-visits filter in the off-duty summary', () => {
+  let second: { shiftSummary?: ShiftSummaryReply };
+
+  beforeAll(async () => {
+    const on = await driverA.patch(DUTY).send({ isOnDuty: true });
+    expect(on.status).toBe(200);
+    const now = new Date();
+    await h.db.insert(schoolVisits).values([
+      { companyId: h.ids.companyA, driverId: h.ids.driverA, schoolId: h.ids.schoolA, routeId: h.ids.routeA, arrivedAt: now, visitDate: now },
+      { companyId: h.ids.companyB, driverId: h.ids.driverA, schoolId: h.ids.schoolB, routeId: h.ids.routeA, arrivedAt: now, visitDate: now },
+    ]);
+    const off = await driverA.patch(DUTY).send({ isOnDuty: false });
+    expect(off.status).toBe(200);
+    second = off.body;
+  });
+
+  it("a company-B school visit on driverA's day is never counted: schoolsVisited 1 (red if the `!isOutsideCallerTenant(user, v.companyId)` visits filter is removed)", () => {
+    expect(second.shiftSummary?.schoolsVisited).toBe(1);
   });
 });
 

@@ -102,4 +102,14 @@ describe('Q353 POST /api/drivers/:id/reactivate: the 409 is for drivers and Driv
     expect(row.isActive).toBe(false);
     expect(row.email).toBe('q353-da@sbt.test_deleted_1700000000000');
   });
+
+  it("Q361: same school, archived PARENT whose pre-archive address is FREE → plain 404 and the parent stays archived (red if storage.reactivateDriver's own role check \"driver.role !== 'driver' && driver.role !== 'driver_admin'\" is dropped)", async () => {
+    const parent = await insertUser({ email: 'q361-parent-free@sbt.test_deleted_1700000000000', firstName: 'Q361', lastName: 'ArchivedParent', role: 'parent', companyId: h.ids.companyA, isActive: false }, { password: false });
+    const res = await adminA.post(`/api/drivers/${parent}/reactivate`);
+    expect(res.status, res.text).toBe(404);
+    expect(res.body).toEqual({ message: NOT_FOUND });
+    const [row] = await h.db.select({ email: users.email, isActive: users.isActive }).from(users).where(eq(users.id, parent));
+    expect(row.isActive).toBe(false);
+    expect(row.email).toBe('q361-parent-free@sbt.test_deleted_1700000000000');
+  });
 });

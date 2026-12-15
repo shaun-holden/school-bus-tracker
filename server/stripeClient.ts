@@ -47,7 +47,9 @@ export async function getStripePublishableKey() {
   // Q357: a live publishable key with a test secret (or the other way round)
   // is refused. Both modes must be known; the error carries neither value.
   const pkMode = publishableMode(publishableKey);
-  const skMode = secretMode(secretKey);
+  // Q361: the mode is read from the trimmed secret, so a pasted value with a
+  // stray space still gets the check. The value handed to the SDK is unchanged.
+  const skMode = secretMode(secretKey.trim());
   if (pkMode && skMode && pkMode !== skMode) {
     const err = new Error('The publishable key and the secret key are for different modes') as Error & { code: string };
     err.code = 'publishable_key_mode_mismatch';

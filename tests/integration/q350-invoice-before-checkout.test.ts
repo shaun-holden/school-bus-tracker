@@ -149,6 +149,19 @@ describe('Q350 invoice events before checkout completes are never lost', () => {
     expect(billing(await getA())).toEqual(PAID);
   });
 
+  it('(b4) Q361: after (b), Stripe reports the subscription active: customer.subscription.updated → active (the past_due school recovers through the update event too)', async () => {
+    fake.subscriptionsRetrieve.mockResolvedValue(subscriptionWith('incomplete'));
+    await post(invoiceEvent('invoice.payment_failed'));
+    await post(checkoutCompleted());
+    expect(billing(await getA())).toMatchObject({ stripeSubscriptionId: SUB, billingStatus: 'past_due' });
+    fake.subscriptionsRetrieve.mockResolvedValue(subscriptionWith('active'));
+    await post({
+      id: 'evt_q361_sub_updated', type: 'customer.subscription.updated',
+      data: { object: { id: SUB, customer: CUS, status: 'active' } },
+    });
+    expect(billing(await getA())).toEqual(PAID);
+  });
+
   it('(c) control, the normal order: checkout.session.completed, THEN invoice.paid → the same end state as (a) (red if checkout stops storing the subscription id)', async () => {
     fake.subscriptionsRetrieve.mockResolvedValue(subscriptionWith('active'));
     await post(checkoutCompleted());

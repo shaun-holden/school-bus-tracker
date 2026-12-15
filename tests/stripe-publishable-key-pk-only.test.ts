@@ -108,6 +108,14 @@ describe('Q349 getStripePublishableKey serves only pk_ keys', () => {
     for (const part of [LIVE_SECRET_TAIL, 'sk_live', 'fake123', 'pk_test']) expect(text).not.toContain(part);
   });
 
+  it('Q361: a pk_test_ publishable key with a live secret padded by spaces (leading and trailing) → still refused publishable_key_mode_mismatch, neither value in the error (red if the secret mode is read from the untrimmed value)', async () => {
+    setEnv({ STRIPE_PUBLISHABLE_KEY: 'pk_test_fake123', STRIPE_SECRET_KEY: ` ${LIVE_SECRET} ` });
+    const err = await refusal();
+    expect((err as { code?: unknown }).code).toBe('publishable_key_mode_mismatch');
+    const text = errorText(err);
+    for (const part of [LIVE_SECRET_TAIL, 'sk_live', 'fake123', 'pk_test']) expect(text).not.toContain(part);
+  });
+
   it('Q357: a pk_test_ publishable key with an unknown-prefix secret → returned, no mode check (red if an unknown secret prefix is treated as live)', async () => {
     setEnv({ STRIPE_PUBLISHABLE_KEY: 'pk_test_fake123', STRIPE_SECRET_KEY: 'unknownprefix_FAKEFAKE123' });
     await expect(getStripePublishableKey()).resolves.toBe('pk_test_fake123');
