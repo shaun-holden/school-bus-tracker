@@ -1808,14 +1808,19 @@ export default function AdminDashboard() {
       };
       return await apiRequest(`/api/routes/${id}`, "PATCH", routeData);
     },
-    onSuccess: () => {
+    onSuccess: (_saved, variables) => {
       queryClient.invalidateQueries({ queryKey: ["/api/routes"] });
-      editRouteForm.reset();
-      setIsEditRouteDialogOpen(false);
-      setEditingRoute(null);
+      // Q388: the dialog stays open after a save (stops, schools and Calculate
+      // still need editingRoute); the form shows what was just saved. It closes
+      // only by its own Close / Cancel.
+      editRouteForm.reset({
+        name: variables.name,
+        description: variables.description || "",
+        busNumber: variables.busNumber || "",
+        schoolId: variables.schoolId || "",
+      });
       toast({
-        title: "Success",
-        description: "Route updated successfully",
+        title: "Route saved",
       });
     },
     onError: (error) => {

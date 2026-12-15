@@ -12,6 +12,7 @@ import { useNativePush } from "@/hooks/use-native-push";
 import { pushRoutes, backButtonAction } from "@/lib/pushRoutes";
 import { pendingAdminTarget, isLiveStatus, PAID_FLAG_KEY } from "@/lib/onboardingRoute";
 import { canOpenDriverView } from "@/lib/driverView";
+import { shouldResumeDriverView, readLastView, writeLastView } from "@/lib/driverView";
 import { pendingRoleToApply, clearPendingRole, clearJustSignedUp } from "@/lib/pendingRole";
 import { initPushTap, subscribePushTap, takePendingPushTap, hasPendingPushTap } from "@/lib/pushTap";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -87,7 +88,16 @@ function Router() {
   const isCompanyActive = user?.companyStatus === 'approved' && user?.companyIsActive !== false;
   const { hide: hideSplash } = useSplash();
   const pendingRolePatchSentRef = useRef(false);
-  const [, navigate] = useLocation();
+  const [location, navigate] = useLocation();
+
+  // Q384: a Driver + Admin on the driver screen is remembered on this device, so
+  // a reload or an app restart while on duty comes back to it (redirect below).
+  // "admin" is stored only by the Admin view click, never from here.
+  useEffect(() => {
+    if (location === '/driver' && user?.role === 'driver_admin' && user?.id != null) {
+      writeLastView(user.id, 'driver');
+    }
+  }, [location, user?.role, user?.id]);
 
   // A tapped push, kept until auth has loaded. The listener itself is attached
   // at module load (initPushTap, below the imports) so a tap that cold-starts
@@ -114,7 +124,8 @@ function Router() {
   useEffect(() => {
     if (Capacitor.getPlatform() !== "android") return;
     const handle = CapacitorApp.addListener("backButton", ({ canGoBack }) => {
-      if (backButtonAction(canGoBack) === "back") window.history.back();
+      // Q384: the path is read at event time (this effect has [] deps).
+      if (backButtonAction(canGoBack, window.location.pathname) === "back") window.history.back();
       else void CapacitorApp.minimizeApp();
     });
     return () => {
@@ -177,6 +188,12 @@ function Router() {
         <div className="text-lg">Loading...</div>
       </div>
     );
+  }
+
+  // Q384: a Driver + Admin on duty whose last view on this device was Driver
+  // view goes straight back to it (replace: no extra history entry).
+  if (shouldResumeDriverView(user, location, readLastView())) {
+    return <Redirect to="/driver" replace />;
   }
 
   return (
