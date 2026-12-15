@@ -198,6 +198,26 @@ function TimeZoneSetting({ current, saving, onSave }: { current: string; saving:
 }
 
 // Component to display route stop count based on schools
+// Q368: the Create New Route dialog's stop rows, in on-screen order. A row
+// with neither name nor address is skipped; a row with only one of them is
+// "half filled" and refuses the create before anything is sent.
+type RouteStopRow = { name: string; address: string; scheduledTime: string; schoolId?: string };
+function prepareRouteStops(rows: RouteStopRow[]): { kept: RouteStopRow[]; halfFilled: boolean } {
+  const kept: RouteStopRow[] = [];
+  let halfFilled = false;
+  for (const row of rows) {
+    const name = row.name.trim();
+    const address = row.address.trim();
+    if (!name && !address) continue;
+    if (!name || !address) {
+      halfFilled = true;
+      continue;
+    }
+    kept.push({ ...row, name, address, scheduledTime: row.scheduledTime.trim() });
+  }
+  return { kept, halfFilled };
+}
+
 function RouteStopCount({ routeId }: { routeId: string }) {
   const { data: schools } = useQuery({
     queryKey: ["/api/routes", routeId, "schools"],
@@ -1659,9 +1679,33 @@ export default function AdminDashboard() {
         isActive: true,
         estimatedDuration: calculatedDuration || null,
       };
+      // Q368: the typed stops (blank rows skipped). The dialog's submit
+      // refuses half-filled rows before this runs.
+      const { kept: keptStops } = prepareRouteStops(routeStops);
       // Q362: the schools the stops were filled from, once each.
-      const stopSchoolIds = Array.from(new Set(routeStops.map((s) => s.schoolId).filter((id): id is string => !!id)));
+      const stopSchoolIds = Array.from(new Set(keptStops.map((s) => s.schoolId).filter((id): id is string => !!id)));
       const route = await apiRequest("/api/routes", "POST", routeData);
+      // Q368: save each kept stop, one after another so the order holds,
+      // BEFORE the school links (linking skips a school that already has a
+      // stop on the route, so no duplicates). A failure never undoes the
+      // route: it is counted and reported.
+      let stopFailures = 0;
+      if (route?.id) {
+        for (let i = 0; i < keptStops.length; i++) {
+          const stop = keptStops[i];
+          try {
+            await apiRequest(`/api/routes/${route.id}/stops`, "POST", {
+              name: stop.name,
+              address: stop.address,
+              order: i + 1,
+              ...(stop.scheduledTime ? { scheduledTime: stop.scheduledTime } : {}),
+              ...(stop.schoolId ? { schoolId: stop.schoolId } : {}),
+            });
+          } catch {
+            stopFailures++;
+          }
+        }
+      }
       // Q362: link each of those schools to the new route (skipping any
       // already linked). A failure never undoes the route: it is reported.
       let schoolLinkFailed = false;
@@ -1682,26 +1726,36 @@ export default function AdminDashboard() {
           schoolLinkFailed = true;
         }
       }
-      return { route, schoolLinkFailed };
+      return { route, schoolLinkFailed, stopFailures };
     },
-    onSuccess: ({ schoolLinkFailed }) => {
+    onSuccess: ({ route, schoolLinkFailed, stopFailures }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/routes"] });
-      if (schoolLinkFailed) {
-        toast({
-          title: "Route saved",
-          description: "Route saved, but some schools weren't added to it: add them with Add School to Route",
-          variant: "destructive",
-        });
+      if (route?.id) {
+        queryClient.invalidateQueries({ queryKey: ["/api/routes", route.id, "stops"] });
       }
       routeForm.reset();
       setIsRouteDialogOpen(false);
       setRouteStops([{ name: '', address: '', scheduledTime: '' }]);
       const durationMsg = calculatedDuration > 0 ? ` with estimated duration of ${formatDuration(calculatedDuration)}` : "";
       setCalculatedDuration(0);
-      toast({
-        title: "Success",
-        description: `Route created successfully${durationMsg}`,
-      });
+      // I1: TOAST_LIMIT is 1, so show exactly ONE toast: a later toast
+      // would replace the failure message at once.
+      if (stopFailures > 0 || schoolLinkFailed) {
+        const failed: string[] = [];
+        if (stopFailures > 0) failed.push(`${stopFailures} stop${stopFailures === 1 ? "" : "s"}`);
+        if (schoolLinkFailed) failed.push("some schools");
+        const verb = failed.length === 1 && stopFailures === 1 ? "wasn't" : "weren't";
+        toast({
+          title: "Route saved",
+          description: `Route saved, but ${failed.join(" and ")} ${verb} saved. Open Edit Route to check its stops and schools.`,
+          variant: "destructive",
+        });
+      } else {
+        toast({
+          title: "Success",
+          description: `Route created successfully${durationMsg}`,
+        });
+      }
     },
     onError: (error) => {
       console.error("Error creating route");
@@ -3008,8 +3062,19 @@ export default function AdminDashboard() {
   // (no school), like the Parents tab. While a required step (1-8) is not
   // done, the dashboard opens on it; decided once, after the data settles.
   const showGettingStarted = !!user && !(user?.role === "master_admin" && !isImpersonating);
+  // Q368 (M1): the checklist's extra queries run for the first decision,
+  // then only while its tab is open. (M2): once the admin picks a tab
+  // themselves, the decision never moves them to Getting Started.
+  const [gettingStartedDecided, setGettingStartedDecided] = useState(false);
+  const adminPickedTab = useRef(false);
+  const handleTabChange = (value: string) => {
+    adminPickedTab.current = true;
+    setActiveTab(value);
+  };
   const gettingStarted = useGettingStartedData({
     enabled: showGettingStarted,
+    tabOpen: activeTab === "getting-started",
+    decided: gettingStartedDecided,
     myCompany,
     schools,
     buses,
@@ -3019,10 +3084,13 @@ export default function AdminDashboard() {
   });
   const gettingStartedTabDecided = useRef(false);
   useEffect(() => {
-    if (gettingStartedTabDecided.current || !showGettingStarted || !gettingStarted.loaded) return;
+    if (gettingStartedTabDecided.current || !showGettingStarted) return;
+    if (!adminPickedTab.current && !gettingStarted.loaded) return;
     gettingStartedTabDecided.current = true;
+    setGettingStartedDecided(true);
+    if (adminPickedTab.current) return;
     if (!requiredStepsDone(gettingStarted.data)) setActiveTab("getting-started");
-  }, [showGettingStarted, gettingStarted.loaded, gettingStarted.data]);
+  }, [showGettingStarted, gettingStarted.loaded, gettingStarted.data, activeTab]);
 
   const stopImpersonatingMutation = useMutation({
     mutationFn: () => apiRequest('/api/master-admin/stop-impersonating', 'POST'),
@@ -3155,7 +3223,7 @@ export default function AdminDashboard() {
         </div>
 
         {/* Main Content Tabs */}
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
           <TabsList className="flex flex-wrap gap-1 h-auto p-1 md:sticky md:top-16 z-40 bg-background shadow-sm">
             {showGettingStarted && <TabsTrigger value="getting-started">Getting Started</TabsTrigger>}
             <TabsTrigger value="fleet">Fleet Management</TabsTrigger>
@@ -4269,6 +4337,16 @@ export default function AdminDashboard() {
                         </DialogHeader>
                         <Form {...routeForm}>
                           <form onSubmit={routeForm.handleSubmit((data) => {
+                            // Q368: a stop with only a name or only an address
+                            // refuses the create before anything is sent.
+                            if (prepareRouteStops(routeStops).halfFilled) {
+                              toast({
+                                title: "Check your stops",
+                                description: "Each stop needs a name and an address",
+                                variant: "destructive",
+                              });
+                              return;
+                            }
                             createRouteMutation.mutate(data);
                           })} className="space-y-6">
                             <div className="grid grid-cols-2 gap-4">
@@ -6502,6 +6580,41 @@ export default function AdminDashboard() {
                   </FormItem>
                 )}
               />
+
+              {/* Q368: the route's saved stops, read-only (edit / delete /
+                  reorder is a later item). */}
+              {editingRoute && (
+                <div className="space-y-3" data-testid="section-saved-stops">
+                  <div className="flex items-center gap-2">
+                    <MapPin className="w-5 h-5 text-orange-600" />
+                    <h4 className="text-lg font-medium">Saved stops</h4>
+                  </div>
+                  <Card>
+                    <CardContent className="p-4">
+                      {Array.isArray(routeStopsData) && routeStopsData.length > 0 ? (
+                        <ol className="space-y-2">
+                          {[...(routeStopsData as any[])]
+                            .sort((a, b) => (Number(a?.order) || 0) - (Number(b?.order) || 0))
+                            .map((stop: any) => (
+                              <li key={stop.id} className="flex items-start gap-3 p-2 rounded-lg border bg-gray-50" data-testid={`saved-stop-${stop.id}`}>
+                                <span className="flex items-center justify-center w-7 h-7 shrink-0 bg-orange-600 text-white rounded-full text-sm font-medium">
+                                  {stop.order}
+                                </span>
+                                <div className="flex-1 min-w-0">
+                                  <div className="font-medium">{stop.name}</div>
+                                  <div className="text-sm text-gray-600">{stop.address}</div>
+                                </div>
+                                <span className="text-sm text-gray-600 shrink-0">{stop.scheduledTime || "—"}</span>
+                              </li>
+                            ))}
+                        </ol>
+                      ) : (
+                        <p className="text-sm text-gray-500">No stops saved yet</p>
+                      )}
+                    </CardContent>
+                  </Card>
+                </div>
+              )}
 
               {/* Current Schools Section */}
               {editingRoute && (
