@@ -2346,7 +2346,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ message: "This no-bus period is already over." });
       }
       const route = await storage.getRouteById(skip.routeId);
-      const text = routeSkipCancelNoticeText(route?.name ?? 'Your route', skip.startDate, skip.endDate);
+      // Q375a: a skip that has already started is back on only from today.
+      const backOnFrom = skip.startDate > today ? skip.startDate : today;
+      const text = routeSkipCancelNoticeText(route?.name ?? 'Your route', backOnFrom, skip.endDate);
       const result = await storage.cancelRouteSkipWithNotice(skip.id, companyId, {
         type: 'route_change', title: text.title, message: text.body, routeId: skip.routeId, busId: null, createdById: user.id, companyId, isGlobal: false,
       });
@@ -2416,6 +2418,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || !isDriverRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized" });
       }
+      // Q375a: a master admin drives no route: always an empty list.
+      if (isMasterAdminUser(user)) return res.json([]);
       const companyId = user.companyId;
       if (!companyId) return res.json([]);
       const [own, shift] = await Promise.all([
@@ -3233,86 +3237,92 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Q363: the Shift Complete numbers, from the same rows as the shift
         // report. Set only once the report is saved.
         let summary: ShiftSummary | undefined;
+        // Q369: a master admin (impersonating or not) is not a driver of the
+        // school: no shift report and no journey completion are written for
+        // them. The duty flag itself still changes below.
+        const masterCaller = isMasterAdminUser(user);
+        if (!masterCaller) {
 
-        try {
-          const shiftEndTime = new Date();
-          const shiftStartTime = user.dutyStartTime;
-          const totalDurationMinutes = Math.floor((shiftEndTime.getTime() - shiftStartTime.getTime()) / (1000 * 60));
+          try {
+            const shiftEndTime = new Date();
+            const shiftStartTime = user.dutyStartTime;
+            const totalDurationMinutes = Math.floor((shiftEndTime.getTime() - shiftStartTime.getTime()) / (1000 * 60));
 
-          assignedBus = await storage.getBusByDriverId(userId);
-          const assignedRoute = user.assignedRouteId ? await storage.getRouteById(user.assignedRouteId) : null;
-          // A route from another tenant (or with no company) never names this report.
-          const routeOk = !!assignedRoute && !isOutsideCallerTenant(user, assignedRoute.companyId);
+            assignedBus = await storage.getBusByDriverId(userId);
+            const assignedRoute = user.assignedRouteId ? await storage.getRouteById(user.assignedRouteId) : null;
+            // A route from another tenant (or with no company) never names this report.
+            const routeOk = !!assignedRoute && !isOutsideCallerTenant(user, assignedRoute.companyId);
 
-          // Count today's school visits and student attendance, scoped to the
-          // tenant's calendar day (server-local UTC would split a late EST
-          // shift across two report rows).
-          const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-          tz = company?.timezone || 'UTC';
-          // Q363: only this school's rows count (a row of another company, or
-          // with no company, never does).
-          const schoolVisits = (await storage.getTodaysSchoolVisits(userId, tz))
-            .filter(v => !isOutsideCallerTenant(user, v.companyId));
-          const studentAttendance = (user.assignedRouteId ? await storage.getTodaysStudentAttendance(userId, user.assignedRouteId, tz) : [])
-            .filter(a => !isOutsideCallerTenant(user, a.companyId));
-          const issuesReported = user.companyId
-            ? await storage.countTodaysVehicleIssuesForDriver(userId, user.companyId, tz)
-            : 0;
+            // Count today's school visits and student attendance, scoped to the
+            // tenant's calendar day (server-local UTC would split a late EST
+            // shift across two report rows).
+            const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
+            tz = company?.timezone || 'UTC';
+            // Q363: only this school's rows count (a row of another company, or
+            // with no company, never does).
+            const schoolVisits = (await storage.getTodaysSchoolVisits(userId, tz))
+              .filter(v => !isOutsideCallerTenant(user, v.companyId));
+            const studentAttendance = (user.assignedRouteId ? await storage.getTodaysStudentAttendance(userId, user.assignedRouteId, tz) : [])
+              .filter(a => !isOutsideCallerTenant(user, a.companyId));
+            const issuesReported = user.companyId
+              ? await storage.countTodaysVehicleIssuesForDriver(userId, user.companyId, tz)
+              : 0;
 
-          const shiftReport = {
-            companyId: user.companyId ?? null,
-            driverId: userId,
-            driverName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Unknown Driver',
-            busId: assignedBus?.id || null,
-            busNumber: assignedBus?.busNumber || null,
-            routeId: routeOk ? user.assignedRouteId : null,
-            routeName: routeOk && assignedRoute ? assignedRoute.name : null,
-            shiftStartTime,
-            shiftEndTime,
-            totalDurationMinutes,
-            startingFuelLevel: user.lastCheckInFuelLevel || null,
-            endingFuelLevel: assignedBus?.fuelLevel || null,
-            startingMileage: assignedBus?.mileage || null,
-            endingMileage: assignedBus?.mileage || null,
-            milesDriven: 0, // Could be calculated if we track mileage changes
-            schoolsVisited: schoolVisits.length,
-            studentsPickedUp: studentAttendance.filter(a => a.status === 'present').length,
-            studentsDroppedOff: studentAttendance.filter(a => a.status === 'present' && a.droppedOffAt != null).length,
-            issuesReported,
-            interiorCleanStart: user.lastCheckInInteriorClean,
-            exteriorCleanStart: user.lastCheckInExteriorClean,
-            notes: `Shift completed. Bus status: ${assignedBus?.status || 'unknown'}`,
-          };
+            const shiftReport = {
+              companyId: user.companyId ?? null,
+              driverId: userId,
+              driverName: `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Unknown Driver',
+              busId: assignedBus?.id || null,
+              busNumber: assignedBus?.busNumber || null,
+              routeId: routeOk ? user.assignedRouteId : null,
+              routeName: routeOk && assignedRoute ? assignedRoute.name : null,
+              shiftStartTime,
+              shiftEndTime,
+              totalDurationMinutes,
+              startingFuelLevel: user.lastCheckInFuelLevel || null,
+              endingFuelLevel: assignedBus?.fuelLevel || null,
+              startingMileage: assignedBus?.mileage || null,
+              endingMileage: assignedBus?.mileage || null,
+              milesDriven: 0, // Could be calculated if we track mileage changes
+              schoolsVisited: schoolVisits.length,
+              studentsPickedUp: studentAttendance.filter(a => a.status === 'present').length,
+              studentsDroppedOff: studentAttendance.filter(a => a.status === 'present' && a.droppedOffAt != null).length,
+              issuesReported,
+              interiorCleanStart: user.lastCheckInInteriorClean,
+              exteriorCleanStart: user.lastCheckInExteriorClean,
+              notes: `Shift completed. Bus status: ${assignedBus?.status || 'unknown'}`,
+            };
 
-          await storage.createDriverShiftReport(shiftReport);
-          console.log(`Created shift report for driver ${userId}, duration: ${totalDurationMinutes} minutes`);
-          // Counts and times only, never names. A dropped-off child stays
-          // present, so they're counted in studentsPresent too.
-          summary = {
-            shiftStartTime: shiftStartTime.toISOString(),
-            shiftEndTime: shiftEndTime.toISOString(),
-            durationMinutes: totalDurationMinutes,
-            schoolsVisited: shiftReport.schoolsVisited,
-            studentsPresent: shiftReport.studentsPickedUp,
-            studentsAbsent: studentAttendance.filter(a => a.status === 'absent').length,
-            studentsDroppedOff: shiftReport.studentsDroppedOff,
-          };
-        } catch (reportError) {
-          console.error("Error creating shift report:", errorCode(reportError));
-          // Continue with duty status update even if report creation fails
-        }
-
-        // Complete bus journey tracking (driver returning to homebase)
-        try {
-          if (assignedBus) {
-            const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
-            if (todayJourney) {
-              await storage.updateJourneyEvent(todayJourney.id, 'arrive_homebase');
-              console.log(`Completed journey for bus ${assignedBus.busNumber}`);
-            }
+            await storage.createDriverShiftReport(shiftReport);
+            console.log(`Created shift report for driver ${userId}, duration: ${totalDurationMinutes} minutes`);
+            // Counts and times only, never names. A dropped-off child stays
+            // present, so they're counted in studentsPresent too.
+            summary = {
+              shiftStartTime: shiftStartTime.toISOString(),
+              shiftEndTime: shiftEndTime.toISOString(),
+              durationMinutes: totalDurationMinutes,
+              schoolsVisited: shiftReport.schoolsVisited,
+              studentsPresent: shiftReport.studentsPickedUp,
+              studentsAbsent: studentAttendance.filter(a => a.status === 'absent').length,
+              studentsDroppedOff: shiftReport.studentsDroppedOff,
+            };
+          } catch (reportError) {
+            console.error("Error creating shift report:", errorCode(reportError));
+            // Continue with duty status update even if report creation fails
           }
-        } catch (journeyError) {
-          console.error("Error completing journey:", errorCode(journeyError));
+
+          // Complete bus journey tracking (driver returning to homebase)
+          try {
+            if (assignedBus) {
+              const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
+              if (todayJourney) {
+                await storage.updateJourneyEvent(todayJourney.id, 'arrive_homebase');
+                console.log(`Completed journey for bus ${assignedBus.busNumber}`);
+              }
+            }
+          } catch (journeyError) {
+            console.error("Error completing journey:", errorCode(journeyError));
+          }
         }
 
         // Reset everything when driver logs off
@@ -3457,6 +3467,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
+      // Q374: take the route FIRST (routes.driverId). If that fails, stop
+      // with nothing written, so the driver is never on duty on a route that
+      // still names the old driver (whose parents would message them).
+      try {
+        await storage.assignDriverToRoute(driverId, routeId);
+        console.log(`Assigned driver ${driverId} to route ${routeId}`);
+      } catch (routeError) {
+        console.error("Error assigning driver to route:", errorCode(routeError));
+        return res.status(500).json({ message: "Couldn't assign the route. Please try again." });
+      }
+
       // Update the selected driver's profile with check-in data
       const updatedData = {
         isOnDuty: true,
@@ -3469,15 +3490,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       const updatedDriver = await storage.updateDriverProfile(driverId, updatedData);
-      
-      // Assign the driver to the selected route (update route's driverId)
-      try {
-        await storage.assignDriverToRoute(driverId, routeId);
-        console.log(`Assigned driver ${driverId} to route ${routeId}`);
-      } catch (routeError) {
-        console.error("Error assigning driver to route:", errorCode(routeError));
-        // Continue with check-in even if route assignment fails
-      }
       
       // Assign the selected bus to the selected driver
       try {
