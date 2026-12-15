@@ -41,6 +41,7 @@ import { MasterAdminPanel } from "@/components/admin/MasterAdminPanel";
 import { JourneyReports } from "@/components/admin/JourneyReports";
 import { LinkCodeButton } from "@/components/admin/LinkCodeManager";
 import { ParentAccounts } from "@/components/admin/ParentAccounts";
+import { HelpCenter } from "@/components/shared/HelpCenter";
 import { GettingStarted, useGettingStartedData, requiredStepsDone, markTimezoneChecked, DEFAULT_TIMEZONE } from "@/components/admin/GettingStarted";
 
 // Form schema for adding buses
@@ -3226,6 +3227,7 @@ export default function AdminDashboard() {
         <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
           <TabsList className="flex flex-wrap gap-1 h-auto p-1 md:sticky md:top-16 z-40 bg-background shadow-sm">
             {showGettingStarted && <TabsTrigger value="getting-started">Getting Started</TabsTrigger>}
+            <TabsTrigger value="help">Help</TabsTrigger>
             <TabsTrigger value="fleet">Fleet Management</TabsTrigger>
             <TabsTrigger value="live-map" className="flex items-center">
               <MapPin className="w-4 h-4 mr-1" />
@@ -3294,6 +3296,11 @@ export default function AdminDashboard() {
               <GettingStarted data={gettingStarted.data} onGo={setActiveTab} />
             </TabsContent>
           )}
+
+          {/* Q370: Help (every admin role, an unscoped master included) */}
+          <TabsContent value="help">
+            <HelpCenter role="admin" />
+          </TabsContent>
 
           {/* Fleet Management Tab */}
           <TabsContent value="fleet">

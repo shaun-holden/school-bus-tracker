@@ -53,6 +53,7 @@ export const DRIVER_TABS = [
   "routes",
   "assignments",
   "tasks",
+  "help",
 ] as const;
 export type DriverTab = (typeof DRIVER_TABS)[number];
 

@@ -36,6 +36,7 @@ import { driverCheckInSchema, type DriverCheckIn } from "@shared/schema";
 import { Loader2, Send } from "lucide-react";
 import { formatStoredDate } from "@/lib/localDate";
 import { dropoffState, dropoffErrorText } from "@/lib/dropoff";
+import { HelpCenter } from "@/components/shared/HelpCenter";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
 // (?view=driver), so a Driver + Admin gets a driver's data here while the
@@ -1400,6 +1401,7 @@ export default function DriverDashboard() {
                 </Badge>
               )}
             </TabsTrigger>
+            <TabsTrigger value="help" className="shrink-0">Help</TabsTrigger>
           </TabsList>
 
           {/* Students Tab */}
@@ -2534,6 +2536,10 @@ export default function DriverDashboard() {
             </Card>
           </TabsContent>
 
+          {/* Q370: Help */}
+          <TabsContent value="help">
+            <HelpCenter role="driver" />
+          </TabsContent>
         </Tabs>
       </div>
 

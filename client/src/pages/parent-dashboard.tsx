@@ -8,6 +8,7 @@ import StudentStatusCard from "@/components/parent/StudentStatusCard";
 import ParentQuickActions from "@/components/parent/ParentQuickActions";
 import { LinkCodeEntry } from "@/components/parent/LinkCodeEntry";
 import { MessagingPortal } from "@/components/shared/MessagingPortal";
+import { HelpCenter } from "@/components/shared/HelpCenter";
 import { BluetoothCheckIn } from "@/components/parent/BluetoothCheckIn";
 import { NotificationCenter } from "@/components/parent/NotificationCenter";
 import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
@@ -184,6 +185,11 @@ export default function ParentDashboard() {
           {user?.id && (
             <MessagingPortal currentUserId={user.id} userRole="parent" />
           )}
+        </div>
+
+        {/* Q370: Help, after Messages */}
+        <div className="mb-6">
+          <HelpCenter role="parent" />
         </div>
       </div>
     </div>
