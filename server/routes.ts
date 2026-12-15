@@ -15,13 +15,15 @@ import {
   updateDriverProfileSchema,
   registerDeviceTokenSchema,
   recipientRoleEnum,
-  notificationTypeEnum
+  notificationTypeEnum,
+  createRouteSkipBodySchema,
+  type RouteSkip,
 } from "@shared/schema";
 import { z } from "zod";
 import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
-import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload } from "./pushEvents";
+import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging, isMessagingDriverRole } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 import { safeIssues } from "./zodIssues";
@@ -147,6 +149,53 @@ async function getRouteInCompany(routeId: string, companyId: string | null | und
   if (!companyId) return null;
   const route = await storage.getRouteById(routeId);
   return route && route.companyId === companyId ? route : null;
+}
+
+// Q359: today's date in the company's zone as 'YYYY-MM-DD' (the en-CA
+// pattern). A NULL or bad timezone falls back to UTC.
+function companyToday(company: { timezone?: string | null } | null | undefined): string {
+  const tz = company?.timezone || 'UTC';
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
+  } catch (e) {
+    if (e instanceof RangeError) return new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC' }).format(new Date());
+    throw e;
+  }
+}
+
+// Q359: date-only arithmetic on 'YYYY-MM-DD' strings, anchored at UTC midnight
+// (no local-time Date, so no day shift).
+const ROUTE_SKIP_MAX_DAYS = 120;
+function addDays(d: string, n: number): string {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+function dayDiff(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+type RouteSkipDto = {
+  id: string;
+  routeId: string;
+  routeName: string;
+  startDate: string;
+  endDate: string;
+  reason: string | null;
+  activeToday: boolean;
+  createdAt: string;
+};
+function toRouteSkipDto(row: RouteSkip & { routeName: string }, today: string): RouteSkipDto {
+  return {
+    id: row.id,
+    routeId: row.routeId,
+    routeName: row.routeName,
+    startDate: row.startDate,
+    endDate: row.endDate,
+    reason: row.reason ?? null,
+    activeToday: row.startDate <= today && today <= row.endDate,
+    createdAt: row.createdAt ? row.createdAt.toISOString() : '',
+  };
 }
 
 async function isRouteInCompany(routeId: string, companyId: string | null | undefined): Promise<boolean> {
@@ -2183,6 +2232,205 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error deleting route", { code: pgError(error)?.code });
       res.status(500).json({ message: "Failed to delete route" });
+    }
+  });
+
+  // ============================================
+  // Q359 route skips: an admin marks a whole route as not running for a
+  // company-local date or range. Families get one notice + one push; the
+  // driver sees it on the dashboard only (never blocks a driver action).
+  // Every query is keyed on user.companyId (never companyScope === undefined),
+  // so an unscoped master can't create (400) and lists [].
+  // ============================================
+
+  app.post('/api/route-skips', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || !isAdminRole(user.role)) {
+        return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
+      const parsed = createRouteSkipBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Pick a route and real start and end dates." });
+      }
+      const { routeId, startDate, endDate } = parsed.data;
+      const reason = parsed.data.reason ? parsed.data.reason : null;
+      const companyId = user.companyId;
+      if (!companyId) {
+        return res.status(400).json({ message: "No company assigned" });
+      }
+      const route = await getRouteInCompany(routeId, companyId);
+      if (!route) {
+        return res.status(404).json({ message: "Route not found" });
+      }
+      if (route.isActive === false) {
+        return res.status(409).json({ message: ROUTE_ARCHIVED_MESSAGE });
+      }
+
+      const company = await storage.getCompanyById(companyId);
+      const today = companyToday(company);
+      if (endDate < startDate) {
+        return res.status(400).json({ message: "The end date can't be before the start date." });
+      }
+      if (dayDiff(startDate, endDate) + 1 > ROUTE_SKIP_MAX_DAYS) {
+        return res.status(400).json({ message: `A no-bus period can be at most ${ROUTE_SKIP_MAX_DAYS} days.` });
+      }
+      if (startDate < today) {
+        return res.status(400).json({ message: "The start date can't be in the past." });
+      }
+      if (startDate > addDays(today, 365)) {
+        return res.status(400).json({ message: "The start date must be within the next year." });
+      }
+
+      const text = routeSkipNoticeText(route.name, startDate, endDate, reason);
+      const result = await storage.createRouteSkipWithNotice(
+        { companyId, routeId, startDate, endDate, reason, createdById: user.id },
+        { type: 'route_change', title: text.title, message: text.body, routeId, busId: null, createdById: user.id, companyId, isGlobal: false },
+      );
+      if ('overlap' in result) {
+        return res.status(409).json({ message: "This route already has a no-bus day in these dates." });
+      }
+
+      // A push failure must not fail the request: the skip and notice are saved.
+      try {
+        const recipientIds = await storage.getAlertRecipients(companyId, routeId);
+        if (recipientIds.length > 0) {
+          const payload = routeSkipPayload(text.title, text.body);
+          await pushToRecipients('route_skip', companyId, recipientIds.map((id) => ({ userId: id, payload })));
+        }
+      } catch (pushError) {
+        console.error("Error sending route skip push", pgError(pushError)?.code);
+      }
+
+      res.status(201).json(toRouteSkipDto({ ...result.skip, routeName: route.name }, today));
+    } catch (error) {
+      console.error("Error creating route skip", pgError(error)?.code);
+      res.status(500).json({ message: "Failed to save the no-bus dates" });
+    }
+  });
+
+  app.get('/api/route-skips', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || !isAdminRole(user.role)) {
+        return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
+      const companyId = user.companyId;
+      if (!companyId) return res.json([]);
+      const routeIdParam = typeof req.query.routeId === 'string' && req.query.routeId.length > 0 ? req.query.routeId : undefined;
+      if (routeIdParam && !(await getRouteInCompany(routeIdParam, companyId))) {
+        return res.status(404).json({ message: "Route not found" });
+      }
+      const today = companyToday(await storage.getCompanyById(companyId));
+      const rows = await storage.getUpcomingRouteSkips(companyId, today, routeIdParam ? [routeIdParam] : undefined);
+      res.json(rows.map((r) => toRouteSkipDto(r, today)));
+    } catch (error) {
+      console.error("Error listing route skips", pgError(error)?.code);
+      res.status(500).json({ message: "Failed to load the no-bus dates" });
+    }
+  });
+
+  app.delete('/api/route-skips/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || !isAdminRole(user.role)) {
+        return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
+      const skip = await storage.getRouteSkipById(req.params.id);
+      if (!skip || !user.companyId || skip.companyId !== user.companyId) {
+        return res.status(404).json({ message: "Not found" });
+      }
+      const companyId = user.companyId;
+      const today = companyToday(await storage.getCompanyById(companyId));
+      if (skip.endDate < today) {
+        return res.status(409).json({ message: "This no-bus period is already over." });
+      }
+      const route = await storage.getRouteById(skip.routeId);
+      const text = routeSkipCancelNoticeText(route?.name ?? 'Your route', skip.startDate, skip.endDate);
+      const result = await storage.cancelRouteSkipWithNotice(skip.id, companyId, {
+        type: 'route_change', title: text.title, message: text.body, routeId: skip.routeId, busId: null, createdById: user.id, companyId, isGlobal: false,
+      });
+      if (!result.deleted) {
+        return res.status(404).json({ message: "Not found" });
+      }
+
+      try {
+        const recipientIds = await storage.getAlertRecipients(companyId, skip.routeId);
+        if (recipientIds.length > 0) {
+          const payload = routeSkipCancelPayload(text.title, text.body);
+          await pushToRecipients('route_skip_cancel', companyId, recipientIds.map((id) => ({ userId: id, payload })));
+        }
+      } catch (pushError) {
+        console.error("Error sending route skip cancel push", pgError(pushError)?.code);
+      }
+
+      res.json({ cancelled: true });
+    } catch (error) {
+      console.error("Error cancelling route skip", pgError(error)?.code);
+      res.status(500).json({ message: "Failed to cancel the no-bus dates" });
+    }
+  });
+
+  // Parent: current + upcoming skips on the routes of the caller's linked
+  // children (links only), one query per company (normally one).
+  app.get('/api/parent/route-skips', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || !isParentRole(user.role)) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+      const children = await getParentChildren(user);
+      const byCompany = new Map<string, Map<string, string[]>>();
+      for (const child of children) {
+        if (!child.companyId || !child.routeId) continue;
+        let routesOf = byCompany.get(child.companyId);
+        if (!routesOf) {
+          routesOf = new Map();
+          byCompany.set(child.companyId, routesOf);
+        }
+        const names = routesOf.get(child.routeId) ?? [];
+        if (!names.includes(child.firstName)) names.push(child.firstName);
+        routesOf.set(child.routeId, names);
+      }
+      const out: Array<RouteSkipDto & { childFirstNames: string[] }> = [];
+      for (const [companyId, routesOf] of Array.from(byCompany.entries())) {
+        const today = companyToday(await storage.getCompanyById(companyId));
+        const rows = await storage.getUpcomingRouteSkips(companyId, today, Array.from(routesOf.keys()));
+        for (const r of rows) {
+          out.push({ ...toRouteSkipDto(r, today), childFirstNames: routesOf.get(r.routeId) ?? [] });
+        }
+      }
+      out.sort((a, b) => (a.startDate < b.startDate ? -1 : a.startDate > b.startDate ? 1 : 0));
+      res.json(out);
+    } catch (error) {
+      console.error("Error listing parent route skips", pgError(error)?.code);
+      res.status(500).json({ message: "Failed to load the no-bus dates" });
+    }
+  });
+
+  // Driver: current + upcoming skips on the caller's routes (routes.driverId)
+  // plus the shift route. Information only.
+  app.get('/api/driver/route-skips', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || !isDriverRole(user.role)) {
+        return res.status(403).json({ message: "Unauthorized" });
+      }
+      const companyId = user.companyId;
+      if (!companyId) return res.json([]);
+      const [own, shift] = await Promise.all([
+        storage.getRoutesByDriverId(user.id),
+        shiftRouteIfInTenant(user),
+      ]);
+      const routeIds = new Set<string>();
+      for (const r of own) if (r.companyId === companyId) routeIds.add(r.id);
+      if (shift && shift.companyId === companyId) routeIds.add(shift.id);
+      const today = companyToday(await storage.getCompanyById(companyId));
+      const rows = await storage.getUpcomingRouteSkips(companyId, today, Array.from(routeIds));
+      res.json(rows.map((r) => toRouteSkipDto(r, today)));
+    } catch (error) {
+      console.error("Error listing driver route skips", pgError(error)?.code);
+      res.status(500).json({ message: "Failed to load the no-bus dates" });
     }
   });
 

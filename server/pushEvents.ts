@@ -129,3 +129,39 @@ export function alertPayload(title: string, message: string, adminType: string):
   if (adminType === 'delay') category = 'DELAY';
   return { title, body: message, sound: 'default', category, channelId: 'bus_updates', data: { type: 'alert' } };
 }
+
+// Q359: "Mon, Dec 22" for one day, "Mon, Dec 22 to Fri, Jan 2" for a range.
+// Dates are company-local 'YYYY-MM-DD' strings; formatting them at UTC
+// midnight in UTC means the label never shifts a day.
+function routeSkipDay(d: string): string {
+  return new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
+    .format(new Date(`${d}T00:00:00Z`));
+}
+export function routeSkipDateLabel(start: string, end: string): string {
+  return start === end ? routeSkipDay(start) : `${routeSkipDay(start)} to ${routeSkipDay(end)}`;
+}
+
+/** Notice + push text for a new skip: "No bus on Route 5 on Mon, Dec 22." (+ " reason"). */
+export function routeSkipNoticeText(routeName: string, start: string, end: string, reason?: string | null): { title: string; body: string } {
+  const when = start === end ? `on ${routeSkipDateLabel(start, end)}` : `from ${routeSkipDay(start)} to ${routeSkipDay(end)}`;
+  const tail = reason ? ` ${reason}` : '';
+  return { title: 'No bus service', body: `No bus on ${routeName} ${when}.${tail}` };
+}
+
+/** Notice + push text when a current or upcoming skip is cancelled. */
+export function routeSkipCancelNoticeText(routeName: string, start: string, end: string): { title: string; body: string } {
+  return {
+    title: 'Bus service is back on',
+    body: `${routeName} is running again on the dates that were cancelled (${routeSkipDateLabel(start, end)}).`,
+  };
+}
+
+/** Same shape as alertPayload; data is exactly { type: 'alert' }. */
+export function routeSkipPayload(title: string, body: string): PushPayload {
+  return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' } };
+}
+
+/** The cancel push: same shape, data exactly { type: 'alert' }. */
+export function routeSkipCancelPayload(title: string, body: string): PushPayload {
+  return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' } };
+}

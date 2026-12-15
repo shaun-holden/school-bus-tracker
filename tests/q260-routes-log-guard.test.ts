@@ -149,7 +149,7 @@ const ALLOW: Array<{ file: ServerFile; call: string; why: string }> = [
 // Per-file console-call counts. These move with real changes: update them
 // when a log line is deliberately added or removed.
 const COUNTS: Record<ServerFile, number> = {
-  'routes.ts': 218,
+  'routes.ts': 225,
   'app.ts': 5,
   'customAuth.ts': 15,
   'storage.ts': 19,
@@ -170,7 +170,7 @@ describe('Q260 server/routes.ts error logs', () => {
     expect(offenders).toEqual([]);
   });
 
-  it('the parser sees every console call (218 today, so a removed log fails here too)', () => {
+  it('the parser sees every console call (225 today, so a removed log fails here too)', () => {
     expect(callsByFile['routes.ts']).toHaveLength(COUNTS['routes.ts']);
   });
 });

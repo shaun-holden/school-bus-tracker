@@ -142,6 +142,7 @@ export const STEPS: readonly Step[] = [
   { table: "admin_requests", company: true, refs: [r("driver_id", "users")] },
   { table: "driver_invitations", company: true, refs: [r("driver_id", "users")] },
   { table: "invitations", company: true, refs: [r("invited_by_id", "users")] },
+  { table: "route_skips", company: true, refs: [r("route_id", "routes"), r("created_by_id", "users")] },
   { table: "parent_notifications", company: true, refs: [r("route_id", "routes"), r("bus_id", "buses"), r("created_by_id", "users"), r("target_parent_id", "users")], set: "notices" },
   { table: "link_codes", company: true, refs: [r("student_id", "students"), r("created_by_id", "users")], set: "linkCodes" },
   { table: "students", company: true, refs: [r("parent_id", "users"), r("school_id", "schools"), r("route_id", "routes"), r("stop_id", "stops")], set: "students" },
