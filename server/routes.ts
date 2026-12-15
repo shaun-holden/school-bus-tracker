@@ -3445,7 +3445,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // it over; nothing is written until the caller resends with
       // takeOver: true. Only the current driver's first name is sent, and
       // only when that driver is in the route's company.
-      if (checkInRoute.driverId && checkInRoute.driverId !== driverId && req.body?.takeOver !== true) {
+      if (checkInRoute.driverId && checkInRoute.driverId !== selectedDriver.id && req.body?.takeOver !== true) {
         const currentDriver = await storage.getUser(checkInRoute.driverId);
         const sameCompany = !!currentDriver && currentDriver.companyId === checkInRoute.companyId;
         const currentDriverFirstName = sameCompany && currentDriver.firstName ? currentDriver.firstName : null;
