@@ -97,6 +97,9 @@ import {
   type InsertBusJourney,
   routeStopCompletions,
   type RouteStopCompletion,
+  routeSkips,
+  type RouteSkip,
+  type InsertRouteSkip,
   type InsertRouteStopCompletion,
 } from "@shared/schema";
 import { db } from "./db";
@@ -110,7 +113,7 @@ export type DbExecutor = typeof db | Parameters<Parameters<typeof db.transaction
 // default names). Retries and the "already linked" mapping match by name.
 export const LINK_CODE_UNIQUE_CONSTRAINT = 'link_codes_code_unique';
 export const PARENT_CHILD_UNIQUE_CONSTRAINT = 'parent_child_links_parent_id_student_id_unique';
-import { eq, ne, not, and, desc, asc, gt, sql, or, inArray, isNull, isNotNull, exists, notExists, getTableColumns, type SQL, type SQLWrapper, type AnyColumn } from "drizzle-orm";
+import { eq, ne, not, and, desc, asc, gt, gte, lte, sql, or, inArray, isNull, isNotNull, exists, notExists, getTableColumns, type SQL, type SQLWrapper, type AnyColumn } from "drizzle-orm";
 
 // Tenant calendar-day predicate. Day columns are `timestamp without time zone`
 // holding UTC wall time (drizzle writes toISOString()). The inner
@@ -282,6 +285,12 @@ export interface IStorage {
 
   // Parent notification operations
   createParentNotification(notification: InsertParentNotification): Promise<ParentNotification>;
+
+  // Q359 route skips ("not running" dates)
+  createRouteSkipWithNotice(skip: InsertRouteSkip, notice: InsertParentNotification): Promise<{ skip: RouteSkip; notice: ParentNotification } | { overlap: true }>;
+  getRouteSkipById(id: string): Promise<RouteSkip | undefined>;
+  getUpcomingRouteSkips(companyId: string, today: string, routeIds?: string[]): Promise<Array<RouteSkip & { routeName: string }>>;
+  cancelRouteSkipWithNotice(id: string, companyId: string, notice: InsertParentNotification): Promise<{ deleted: boolean; notice?: ParentNotification }>;
   getAllNotifications(companyId?: string): Promise<ParentNotification[]>;
   getNotificationsByRouteId(routeId: string): Promise<ParentNotification[]>;
   getNotificationsForParent(parentId: string, limit?: number): Promise<ParentNotification[]>;
@@ -1951,6 +1960,65 @@ export class DatabaseStorage implements IStorage {
   async createParentNotification(notification: InsertParentNotification): Promise<ParentNotification> {
     const [newNotification] = await db.insert(parentNotifications).values(notification).returning();
     return newNotification;
+  }
+
+  // Q359: one transaction under a per-route advisory lock: refuse an
+  // overlapping skip (a touching range is fine), else insert the skip and its
+  // notice. A double-tap on Save gives one row and one notice.
+  async createRouteSkipWithNotice(skip: InsertRouteSkip, notice: InsertParentNotification): Promise<{ skip: RouteSkip; notice: ParentNotification } | { overlap: true }> {
+    const lockKey = `route-skip:${skip.routeId}`;
+    return await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+      const clash = await tx
+        .select({ id: routeSkips.id })
+        .from(routeSkips)
+        .where(and(
+          eq(routeSkips.routeId, skip.routeId),
+          lte(routeSkips.startDate, skip.endDate),
+          gte(routeSkips.endDate, skip.startDate),
+        ))
+        .limit(1);
+      if (clash.length > 0) return { overlap: true as const };
+      const [newSkip] = await tx.insert(routeSkips).values(skip).returning();
+      const [newNotice] = await tx.insert(parentNotifications).values(notice).returning();
+      return { skip: newSkip, notice: newNotice };
+    });
+  }
+
+  async getRouteSkipById(id: string): Promise<RouteSkip | undefined> {
+    const [row] = await db.select().from(routeSkips).where(eq(routeSkips.id, id));
+    return row;
+  }
+
+  // Q359: current + upcoming skips (endDate >= today, company-local) of one
+  // company, optionally only for routeIds. One indexed query.
+  async getUpcomingRouteSkips(companyId: string, today: string, routeIds?: string[]): Promise<Array<RouteSkip & { routeName: string }>> {
+    if (routeIds && routeIds.length === 0) return [];
+    const rows = await db
+      .select({ skip: routeSkips, routeName: routes.name })
+      .from(routeSkips)
+      .innerJoin(routes, eq(routes.id, routeSkips.routeId))
+      .where(and(
+        eq(routeSkips.companyId, companyId),
+        gte(routeSkips.endDate, today),
+        routeIds ? inArray(routeSkips.routeId, routeIds) : undefined,
+      ))
+      .orderBy(asc(routeSkips.startDate), asc(routeSkips.createdAt));
+    return rows.map((r) => ({ ...r.skip, routeName: r.routeName }));
+  }
+
+  // Q359: delete the skip (keyed on id AND companyId) and write the "back on"
+  // notice in one transaction. No notice when nothing was deleted.
+  async cancelRouteSkipWithNotice(id: string, companyId: string, notice: InsertParentNotification): Promise<{ deleted: boolean; notice?: ParentNotification }> {
+    return await db.transaction(async (tx) => {
+      const gone = await tx
+        .delete(routeSkips)
+        .where(and(eq(routeSkips.id, id), eq(routeSkips.companyId, companyId)))
+        .returning({ id: routeSkips.id });
+      if (gone.length === 0) return { deleted: false };
+      const [newNotice] = await tx.insert(parentNotifications).values(notice).returning();
+      return { deleted: true, notice: newNotice };
+    });
   }
 
   async getAllNotifications(companyId?: string): Promise<ParentNotification[]> {

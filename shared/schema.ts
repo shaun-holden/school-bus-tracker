@@ -11,6 +11,7 @@ import {
   decimal,
   pgEnum,
   unique,
+  date,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -788,6 +789,44 @@ export const insertNotificationReadSchema = createInsertSchema(notificationReads
   id: true, 
   readAt: true 
 });
+
+// Q359: an admin marks a whole route as not running for a company-local date
+// or range (inclusive). Dates are company-local calendar days, stored as
+// Postgres date ('YYYY-MM-DD' strings); no timestamps, no time zone math.
+export const routeSkips = pgTable("route_skips", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").references(() => companies.id).notNull(),
+  routeId: varchar("route_id").references(() => routes.id, { onDelete: 'cascade' }).notNull(),
+  startDate: date("start_date", { mode: 'string' }).notNull(),
+  endDate: date("end_date", { mode: 'string' }).notNull(),
+  reason: varchar("reason", { length: 100 }),
+  createdById: varchar("created_by_id").references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("IDX_route_skips_route_end").on(table.routeId, table.endDate),
+  index("IDX_route_skips_company_end").on(table.companyId, table.endDate),
+]);
+
+export type RouteSkip = typeof routeSkips.$inferSelect;
+export type InsertRouteSkip = typeof routeSkips.$inferInsert;
+
+// A real calendar date: 'YYYY-MM-DD' that survives a UTC round trip
+// (2026-02-30 does not).
+const calendarDateString = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((v) => {
+    const d = new Date(`${v}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+  });
+
+export const createRouteSkipBodySchema = z.object({
+  routeId: z.string().min(1),
+  startDate: calendarDateString,
+  endDate: calendarDateString,
+  reason: z.string().trim().max(100).nullable().optional(),
+});
+export type CreateRouteSkipBody = z.infer<typeof createRouteSkipBodySchema>;
 
 // ============================================
 // PARENT-CHILD LINKING SYSTEM

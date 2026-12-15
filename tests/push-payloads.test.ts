@@ -159,3 +159,42 @@ describe('pushToRecipients', () => {
     err.mockRestore();
   });
 });
+
+// Q359 additions: route skip ("not running") label and payloads.
+import {
+  routeSkipDateLabel,
+  routeSkipNoticeText,
+  routeSkipCancelNoticeText,
+  routeSkipPayload,
+  routeSkipCancelPayload,
+} from '../server/pushEvents';
+
+describe('Q359 route skip label and payloads', () => {
+  it('labels one day as "Mon, Dec 22" (UTC-anchored, never a day off)', () => {
+    expect(routeSkipDateLabel('2025-12-22', '2025-12-22')).toBe('Mon, Dec 22');
+    expect(routeSkipDateLabel('2026-03-01', '2026-03-01')).toBe('Sun, Mar 1');
+  });
+
+  it('labels a range across a year boundary as "Mon, Dec 22 to Fri, Jan 2"', () => {
+    expect(routeSkipDateLabel('2025-12-22', '2026-01-02')).toBe('Mon, Dec 22 to Fri, Jan 2');
+  });
+
+  it('builds the notice text for one day, a range with a reason, and a cancel', () => {
+    expect(routeSkipNoticeText('Route 5', '2025-12-22', '2025-12-22')).toEqual({ title: 'No bus service', body: 'No bus on Route 5 on Mon, Dec 22.' });
+    expect(routeSkipNoticeText('Route 5', '2025-12-22', '2026-01-02', 'Winter break')).toEqual({
+      title: 'No bus service',
+      body: 'No bus on Route 5 from Mon, Dec 22 to Fri, Jan 2. Winter break',
+    });
+    expect(routeSkipCancelNoticeText('Route 5', '2025-12-22', '2025-12-22')).toEqual({
+      title: 'Bus service is back on',
+      body: 'Route 5 is running again on the dates that were cancelled (Mon, Dec 22).',
+    });
+  });
+
+  it('both route skip payloads have the alert shape with data exactly { type: "alert" }', () => {
+    for (const p of [routeSkipPayload('No bus service', 'b'), routeSkipCancelPayload('Bus service is back on', 'b')]) {
+      expect(p.data).toEqual({ type: 'alert' });
+      expect(p).toMatchObject({ sound: 'default', category: 'ALERT', channelId: 'bus_updates', body: 'b' });
+    }
+  });
+});
