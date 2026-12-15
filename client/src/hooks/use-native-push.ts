@@ -89,6 +89,8 @@ const FOREGROUND_QUERY_KEYS = [
   "/api/notifications",
   "/api/messages/unread-count",
   "/api/messages/conversations",
+  // Q359: the parent's no-pickup banner.
+  "/api/parent/route-skips",
 ];
 
 type NativePushUser = { id?: string | null; role?: string | null; _masterAdminImpersonating?: boolean } | null | undefined;

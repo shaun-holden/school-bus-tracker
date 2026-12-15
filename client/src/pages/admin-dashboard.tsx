@@ -42,6 +42,7 @@ import { JourneyReports } from "@/components/admin/JourneyReports";
 import { LinkCodeButton } from "@/components/admin/LinkCodeManager";
 import { ParentAccounts } from "@/components/admin/ParentAccounts";
 import { HelpCenter } from "@/components/shared/HelpCenter";
+import { RouteSkipsPanel } from "@/components/admin/RouteSkipsPanel";
 import { GettingStarted, useGettingStartedData, requiredStepsDone, markTimezoneChecked, DEFAULT_TIMEZONE } from "@/components/admin/GettingStarted";
 
 // Form schema for adding buses
@@ -4717,6 +4718,9 @@ export default function AdminDashboard() {
                   </AlertDialog>
                 </CardContent>
               </Card>
+
+              {/* Q359: No bus days */}
+              <RouteSkipsPanel />
             </div>
           </TabsContent>
 
