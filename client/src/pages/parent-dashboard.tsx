@@ -9,6 +9,7 @@ import ParentQuickActions from "@/components/parent/ParentQuickActions";
 import { LinkCodeEntry } from "@/components/parent/LinkCodeEntry";
 import { MessagingPortal } from "@/components/shared/MessagingPortal";
 import { HelpCenter } from "@/components/shared/HelpCenter";
+import { RouteSkipBanner } from "@/components/parent/RouteSkipBanner";
 import { BluetoothCheckIn } from "@/components/parent/BluetoothCheckIn";
 import { NotificationCenter } from "@/components/parent/NotificationCenter";
 import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
@@ -166,6 +167,9 @@ export default function ParentDashboard() {
         <div className="mb-6">
           <NotificationCenter />
         </div>
+
+        {/* Q359: no-pickup days on a linked child's route */}
+        <RouteSkipBanner />
 
         <LiveTrackingCard />
         

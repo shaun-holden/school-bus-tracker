@@ -37,6 +37,7 @@ import { Loader2, Send } from "lucide-react";
 import { formatStoredDate } from "@/lib/localDate";
 import { dropoffState, dropoffErrorText } from "@/lib/dropoff";
 import { HelpCenter } from "@/components/shared/HelpCenter";
+import { RouteSkipBanner } from "@/components/driver/RouteSkipBanner";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
 // (?view=driver), so a Driver + Admin gets a driver's data here while the
@@ -1746,6 +1747,8 @@ export default function DriverDashboard() {
 
           {/* Overview Tab */}
           <TabsContent value="overview">
+            {/* Q359: no-bus days (information only) */}
+            <RouteSkipBanner />
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Current Route Status */}
               <Card>
