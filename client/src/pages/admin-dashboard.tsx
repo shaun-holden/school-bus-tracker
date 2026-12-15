@@ -363,7 +363,7 @@ function DriverTasksSection({ drivers }: { drivers: any }) {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to create task",
+        description: friendlyErrorText(error, "Failed to create task"),
         variant: "destructive",
       });
     },
@@ -666,7 +666,7 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to send notification",
+        description: friendlyErrorText(error, "Failed to send notification"),
         variant: "destructive",
       });
     },
@@ -693,7 +693,7 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to send alert to drivers",
+        description: friendlyErrorText(error, "Failed to send alert to drivers"),
         variant: "destructive",
       });
     },
@@ -756,7 +756,7 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error.message || "Failed to create task",
+        description: friendlyErrorText(error, "Failed to create task"),
         variant: "destructive",
       });
     },
@@ -1788,7 +1788,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to create route",
+        description: friendlyErrorText(error, "Failed to create route"),
         variant: "destructive",
       });
     },
@@ -1833,7 +1833,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to update route",
+        description: friendlyErrorText(error, "Failed to update route"),
         variant: "destructive",
       });
     },
@@ -2259,7 +2259,7 @@ export default function AdminDashboard() {
       console.error("Create driver error");
       toast({
         title: "Error",
-        description: error?.message || "Failed to add driver",
+        description: friendlyErrorText(error, "Failed to add driver"),
         variant: "destructive",
       });
     },
@@ -2286,7 +2286,7 @@ export default function AdminDashboard() {
       console.error("Edit driver error");
       toast({
         title: "Error",
-        description: error?.message || "Failed to update driver",
+        description: friendlyErrorText(error, "Failed to update driver"),
         variant: "destructive",
       });
     },
@@ -2315,7 +2315,7 @@ export default function AdminDashboard() {
     onError: (error: any) => {
       toast({
         title: "Error",
-        description: error?.message || "Failed to send invitation",
+        description: friendlyErrorText(error, "Failed to send invitation"),
         variant: "destructive",
       });
     },
@@ -2341,7 +2341,7 @@ export default function AdminDashboard() {
       console.error("Deactivate driver error");
       toast({
         title: "Error",
-        description: error?.message || "Failed to deactivate driver",
+        description: friendlyErrorText(error, "Failed to deactivate driver"),
         variant: "destructive",
       });
     },
@@ -2384,7 +2384,7 @@ export default function AdminDashboard() {
       console.error("Send invitation error");
       toast({
         title: "Error",
-        description: error?.message || "Failed to send invitation",
+        description: friendlyErrorText(error, "Failed to send invitation"),
         variant: "destructive",
       });
     },
@@ -2434,7 +2434,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to create school",
+        description: friendlyErrorText(error, "Failed to create school"),
         variant: "destructive",
       });
     },
@@ -2453,7 +2453,7 @@ export default function AdminDashboard() {
       toast({ title: "Success", description: "School updated successfully." });
     },
     onError: (error: any) => {
-      toast({ title: "Error", description: error?.message || "Failed to update school", variant: "destructive" });
+      toast({ title: "Error", description: friendlyErrorText(error, "Failed to update school"), variant: "destructive" });
     },
   });
 
@@ -2471,7 +2471,7 @@ export default function AdminDashboard() {
       toast({ title: "Success", description: "School deleted successfully." });
     },
     onError: (error: any) => {
-      toast({ title: "Error", description: error?.message || "Failed to delete school", variant: "destructive" });
+      toast({ title: "Error", description: friendlyErrorText(error, "Failed to delete school"), variant: "destructive" });
     },
   });
 
@@ -2485,7 +2485,7 @@ export default function AdminDashboard() {
       toast({ title: "Success", description: "Homebase address updated." });
     },
     onError: (error: any) => {
-      toast({ title: "Error", description: error?.message || "Failed to update homebase", variant: "destructive" });
+      toast({ title: "Error", description: friendlyErrorText(error, "Failed to update homebase"), variant: "destructive" });
     },
   });
 
@@ -2561,7 +2561,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to update bus",
+        description: friendlyErrorText(error, "Failed to update bus"),
         variant: "destructive",
       });
     },
@@ -2657,7 +2657,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Bus is associated with active route and cannot be deleted",
+        description: friendlyErrorText(error, "Bus is associated with active route and cannot be deleted"),
         variant: "destructive",
       });
     },
@@ -2691,7 +2691,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to add school to route",
+        description: friendlyErrorText(error, "Failed to add school to route"),
         variant: "destructive",
       });
     },
@@ -2730,7 +2730,7 @@ export default function AdminDashboard() {
       }
       toast({
         title: "Error",
-        description: error?.message || "Failed to assign route to driver",
+        description: friendlyErrorText(error, "Failed to assign route to driver"),
         variant: "destructive",
       });
     },
@@ -2770,13 +2770,13 @@ export default function AdminDashboard() {
       if (error?.message?.includes("already assigned to Bus")) {
         toast({
           title: "Duplicate Assignment",
-          description: error.message,
+          description: friendlyErrorText(error),
           variant: "destructive",
         });
       } else {
         toast({
           title: "Error",
-          description: error?.message || "Failed to assign bus to driver",
+          description: friendlyErrorText(error, "Failed to assign bus to driver"),
           variant: "destructive",
         });
       }
@@ -3040,7 +3040,7 @@ export default function AdminDashboard() {
       if (error?.message?.includes("already exists")) {
         errorMessage = "Bus number already exists in the fleet";
       } else if (error?.message) {
-        errorMessage = error.message;
+        errorMessage = friendlyErrorText(error, "Failed to add bus to fleet");
       }
       
       toast({
