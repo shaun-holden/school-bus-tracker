@@ -147,6 +147,9 @@ export type CheckInProfile = Pick<User,
   | 'lastCheckInTime'
   | 'assignedRouteId'>;
 
+// Q379: the only user columns the conversations name rule needs (no email).
+export type UserNameRow = Pick<User, 'id' | 'firstName' | 'lastName' | 'role'>;
+
 // Trimmed parent row for admin-facing linked-parent lists (SEC-12).
 export type LinkedParentSummary = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'>;
 
@@ -374,6 +377,7 @@ export interface IStorage {
   sendDirectMessage(message: InsertDirectMessage): Promise<DirectMessage>;
   getConversation(userId1: string, userId2: string, studentId?: string, companyId?: string): Promise<DirectMessage[]>;
   getConversationsForUser(userId: string, companyId?: string): Promise<{ recipientId: string; recipientName: string; lastMessage: string; unreadCount: number; lastMessageAt: Date }[]>;
+  getUsersByIds(ids: string[]): Promise<UserNameRow[]>;
   markMessageAsRead(messageId: string, recipientId: string): Promise<DirectMessage | undefined>;
   markConversationAsRead(userId: string, otherUserId: string, companyId?: string): Promise<void>;
   getUnreadMessageCount(userId: string, companyId?: string): Promise<number>;
@@ -2897,6 +2901,16 @@ export class DatabaseStorage implements IStorage {
       .orderBy(asc(directMessages.createdAt));
   }
 
+  // Q379: id, names and role only (never the email) for a set of ids, in
+  // one query. A missing id is simply absent from the result.
+  async getUsersByIds(ids: string[]): Promise<UserNameRow[]> {
+    if (ids.length === 0) return [];
+    return await db
+      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, role: users.role })
+      .from(users)
+      .where(inArray(users.id, ids));
+  }
+
   async getConversationsForUser(userId: string, companyId?: string): Promise<{ recipientId: string; recipientName: string; lastMessage: string; unreadCount: number; lastMessageAt: Date }[]> {
     const conditions = [
       or(
@@ -2927,11 +2941,15 @@ export class DatabaseStorage implements IStorage {
 
     const conversations: { recipientId: string; recipientName: string; lastMessage: string; unreadCount: number; lastMessageAt: Date }[] = [];
 
+    // Q379 (LEAK-6): every other user in ONE query, not one getUser per chat.
+    const otherUsers = await this.getUsersByIds(Array.from(conversationsMap.keys()));
+    const otherUserById = new Map(otherUsers.map((u) => [u.id, u]));
+
     for (const [otherUserId, data] of conversationsMap) {
       const lastMsg = data.messages[0];
       const unreadCount = data.messages.filter(m => m.recipientId === userId && !m.isRead).length;
       
-      const otherUser = await this.getUser(otherUserId);
+      const otherUser = otherUserById.get(otherUserId);
       // Never expose an email; a master admin always shows as "School staff".
       let recipientName = 'Unknown';
       if (otherUser) {
