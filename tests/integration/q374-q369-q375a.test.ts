@@ -93,6 +93,62 @@ describe('Q374 check-in takes the route first', () => {
   });
 });
 
+// Q374c: the bus assignment also runs before the driver goes on duty, and a
+// false (its real failure shape) or a throw stops the check-in with a 500.
+describe('Q374c check-in takes the bus before going on duty', () => {
+  const CHECK_IN_BODY = () => ({
+    driverId: h.ids.driverA, routeId: h.ids.routeA, busId: h.ids.busA,
+    fuelLevel: 'Full', interiorClean: true, exteriorClean: true,
+  });
+  const BUS_FAIL = { message: "Couldn't assign the bus. Please try again." };
+
+  async function expectNothingWritten(busBefore: typeof buses.$inferSelect): Promise<void> {
+    const d = await userRow(h.ids.driverA);
+    expect(d.isOnDuty).toBe(false);
+    expect(d.dutyStartTime).toBeNull();
+    expect(d.assignedRouteId).toBe(h.ids.routeA);
+    expect(d.lastCheckInTime).toBeNull();
+    const busAfter = await busRow(h.ids.busA);
+    expect(busAfter.driverId).toBe(busBefore.driverId);
+    expect(busAfter.currentRouteId).toBe(busBefore.currentRouteId);
+    expect(busAfter.status).toBe(busBefore.status);
+    expect(busAfter.fuelLevel).toBe(busBefore.fuelLevel);
+  }
+
+  it('assignDriverToBus returns false → 500, the driver is NOT on duty, assignedRouteId and the bus unchanged (red if the `busAssigned !== true` result check is dropped, or the bus assign runs after updateDriverProfile again)', async () => {
+    const busBefore = await busRow(h.ids.busA);
+    const spy = vi.spyOn(storage, 'assignDriverToBus').mockResolvedValueOnce(false);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await driverA.post('/api/driver-check-in').send(CHECK_IN_BODY());
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual(BUS_FAIL);
+    await expectNothingWritten(busBefore);
+  });
+
+  it('assignDriverToBus throws (unexpected) → the same 500, nothing written (red if the catch around the bus assign stops returning the 500)', async () => {
+    const busBefore = await busRow(h.ids.busA);
+    vi.spyOn(storage, 'assignDriverToBus').mockRejectedValueOnce(Object.assign(new Error('q374c made-up failure'), { code: 'XX000' }));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const res = await driverA.post('/api/driver-check-in').send(CHECK_IN_BODY());
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual(BUS_FAIL);
+    await expectNothingWritten(busBefore);
+  });
+
+  it('a normal check-in still gives 200 and the bus names the driver, on the route (control)', async () => {
+    const res = await driverA.post('/api/driver-check-in').send(CHECK_IN_BODY());
+    expect(res.status).toBe(200);
+    const d = await userRow(h.ids.driverA);
+    expect(d.isOnDuty).toBe(true);
+    expect(d.assignedRouteId).toBe(h.ids.routeA);
+    const bus = await busRow(h.ids.busA);
+    expect(bus.driverId).toBe(h.ids.driverA);
+    expect(bus.currentRouteId).toBe(h.ids.routeA);
+    expect(bus.status).toBe('on_route');
+  });
+});
+
 describe('Q369 a master going off duty writes no shift report', () => {
   it('an impersonating master on → off: no shift report, no journey completion in the school (red if the `!masterCaller` check on the off path is removed)', async () => {
     expect((await master.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({})).status).toBe(200);
