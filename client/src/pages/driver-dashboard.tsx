@@ -17,8 +17,9 @@ import AppNavigation from "@/components/shared/Navigation";
 import { MessagingPortal } from "@/components/shared/MessagingPortal";
 import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
 import { parseInitialTab } from "@/lib/pushRoutes";
-import { Link, useSearch } from "wouter";
+import { Link, useSearch, useLocation } from "wouter";
 import { showViewSwitch } from "@/lib/driverView";
+import { writeLastView } from "@/lib/driverView";
 import { Geolocation } from "@capacitor/geolocation";
 import { useQuery, useMutation, type QueryFunctionContext } from "@tanstack/react-query";
 import { apiRequest, queryClient, getQueryFn } from "@/lib/queryClient";
@@ -388,6 +389,21 @@ export default function DriverDashboard() {
     if (tab) setActiveTab(tab);
   }, [search]);
   const [isOnDuty, setIsOnDuty] = useState((user as any)?.isOnDuty || false);
+  // Q384: Admin view while on duty asks first (location sending stops there).
+  const [confirmAdminView, setConfirmAdminView] = useState(false);
+  const [, navigate] = useLocation();
+  const goToAdminView = () => {
+    if ((user as any)?.id != null) writeLastView((user as any).id, 'admin');
+    navigate('/');
+  };
+  const handleAdminViewClick = (event: React.MouseEvent) => {
+    if (isOnDuty) {
+      event.preventDefault();
+      setConfirmAdminView(true);
+      return;
+    }
+    if ((user as any)?.id != null) writeLastView((user as any).id, 'admin');
+  };
   const [showDutyDialog, setShowDutyDialog] = useState(false);
   const [showCheckInDialog, setShowCheckInDialog] = useState(false);
   // Q373: the route belongs to another driver; ask before taking it over.
@@ -1255,7 +1271,7 @@ export default function DriverDashboard() {
             <div className="flex items-center space-x-3">
               {/* Q294: a Driver + Admin can switch back to the admin dashboard. */}
               {showViewSwitch(user) && (
-                <Button asChild size="sm" variant="secondary" data-testid="button-admin-view">
+                <Button asChild size="sm" variant="secondary" data-testid="button-admin-view" onClick={handleAdminViewClick}>
                   <Link href="/">
                     <Settings className="w-4 h-4 mr-2" />
                     Admin view
@@ -2835,6 +2851,24 @@ export default function DriverDashboard() {
           </Form>
         </DialogContent>
       </Dialog>
+
+      {/* Q384: on duty, Admin view asks first; staying is the default */}
+      <AlertDialog open={confirmAdminView} onOpenChange={setConfirmAdminView}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Switch to Admin view?</AlertDialogTitle>
+            <AlertDialogDescription>
+              You're on duty. Your bus location stops updating while you're in Admin view.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-stay-driver-view">Stay in Driver view</AlertDialogCancel>
+            <AlertDialogAction data-testid="button-switch-admin-view" onClick={goToAdminView}>
+              Switch anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Q373: confirm taking over another driver's route */}
       <AlertDialog open={!!routeTakeover} onOpenChange={(open) => { if (!open) setRouteTakeover(null); }}>

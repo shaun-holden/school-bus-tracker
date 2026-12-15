@@ -52,6 +52,8 @@ interface BusData {
   fuelLevel?: string | null;
   capacity?: number;
   driverId?: string | null;
+  // Q386c: the driver's first name when the caller has it (the parent map).
+  driverName?: string | null;
   lastUpdated?: string | null;
 }
 
@@ -59,6 +61,18 @@ interface DriverData {
   id: string;
   firstName?: string;
   lastName?: string;
+}
+
+// Q386c: a name passed with the bus wins; else the driverId lookup as before.
+// Pure (a unit test compiles it from this file).
+function driverLabel(
+  bus: { driverName?: string | null; driverId?: string | null },
+  drivers: DriverData[],
+): string {
+  if (typeof bus.driverName === 'string' && bus.driverName.trim() !== '') return bus.driverName.trim();
+  if (!bus.driverId) return 'Unassigned';
+  const driver = drivers.find(d => d.id === bus.driverId);
+  return driver ? `${driver.firstName || ''} ${driver.lastName || ''}`.trim() : 'Unknown';
 }
 
 interface BusTrackingMapProps {
@@ -157,11 +171,7 @@ export function BusTrackingMap({
     return filtered;
   }, [buses, showOnlyActive]);
 
-  const getDriverName = (driverId: string | null | undefined): string => {
-    if (!driverId) return 'Unassigned';
-    const driver = drivers.find(d => d.id === driverId);
-    return driver ? `${driver.firstName || ''} ${driver.lastName || ''}`.trim() : 'Unknown';
-  };
+  const getDriverName = (bus: BusData): string => driverLabel(bus, drivers);
 
   return (
     <div style={{ height, width: '100%' }} className="relative isolate z-0 rounded-lg overflow-hidden border">
@@ -212,7 +222,7 @@ export function BusTrackingMap({
                   <div className="flex items-center gap-1">
                     <User className="w-4 h-4 text-gray-500" />
                     <span className="text-gray-600">Driver:</span>
-                    <span className="ml-auto">{getDriverName(bus.driverId)}</span>
+                    <span className="ml-auto">{getDriverName(bus)}</span>
                   </div>
                   
                   {bus.speed && parseFloat(bus.speed) > 0 && (

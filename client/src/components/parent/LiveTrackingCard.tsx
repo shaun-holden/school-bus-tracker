@@ -21,6 +21,8 @@ interface ChildBusData {
     longitude: string | null;
     speed: string | null;
     lastUpdated: string | null;
+    // Q386c: the driver's first name (or null); optional until the server sends it.
+    driverFirstName?: string | null;
   } | null;
   route: {
     id: string;
@@ -349,7 +351,8 @@ export default function LiveTrackingCard() {
                           currentLatitude: bus.latitude,
                           currentLongitude: bus.longitude,
                           speed: bus.speed,
-                          lastUpdated: bus.lastUpdated
+                          lastUpdated: bus.lastUpdated,
+                          driverName: bus.driverFirstName ?? null
                         }]}
                         height="200px"
                         center={[parseFloat(bus.latitude), parseFloat(bus.longitude)]}

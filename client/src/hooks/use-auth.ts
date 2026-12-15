@@ -6,6 +6,7 @@ import { clearPushToken, getPushToken, logoutBody, runWhileLoggingOut, setPushTo
 import { LOGOUT_FAILED_KEY } from "@/lib/logoutFlag";
 import { clearPendingRole, clearJustSignedUp, markJustSignedUp } from "@/lib/pendingRole";
 import { clearPaidFlag } from "@/lib/onboardingRoute";
+import { clearLastView } from "@/lib/driverView";
 import { toast } from "@/hooks/use-toast";
 import type { User } from "@shared/schema";
 
@@ -234,7 +235,8 @@ export function useAuth() {
           await clearNativePushAfterLogout(token, loggedOut);
           // Q226/Q231: the role pick and the sign-up marker on this device never
           // carry over to the next person, whether or not the logout request worked.
-          // Q238: nor does the paid flag.
+          // Q238: nor does the paid flag. Q384: nor does the remembered Driver view.
+          clearLastView();
           clearPaidFlag();
           clearPendingRole();
           clearJustSignedUp();
