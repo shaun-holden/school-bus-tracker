@@ -1374,65 +1374,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Driver assignments
-  app.get('/api/driver-assignments', isAuthenticated, async (req, res) => {
-    try {
-      // Mock driver assignments
-      const mockAssignments = [
-        {
-          id: '1',
-          routeName: 'Route A3 - Morning',
-          busNumber: '42',
-          startTime: '7:30 AM',
-          endTime: '9:00 AM',
-          studentCount: 23,
-          status: 'active',
-        },
-        {
-          id: '2',
-          routeName: 'Route A3 - Afternoon',
-          busNumber: '42',
-          startTime: '3:00 PM',
-          endTime: '4:30 PM',
-          studentCount: 23,
-          status: 'scheduled',
-        }
-      ];
-      res.json(mockAssignments);
-    } catch (error) {
-      console.error("Error fetching driver assignments:", errorCode(error));
-      res.status(500).json({ message: "Failed to fetch driver assignments" });
-    }
-  });
-
-  // Maintenance requests
-  app.get('/api/maintenance-requests', isAuthenticated, async (req, res) => {
-    try {
-      // Mock maintenance requests
-      const mockMaintenanceRequests = [
-        {
-          id: '1',
-          busNumber: '42',
-          issue: 'Brake inspection needed',
-          status: 'approved',
-          requestedAt: new Date(Date.now() - 86400000).toISOString(),
-        },
-        {
-          id: '2',
-          busNumber: '38',
-          issue: 'Air conditioning repair',
-          status: 'pending',
-          requestedAt: new Date(Date.now() - 172800000).toISOString(),
-        }
-      ];
-      res.json(mockMaintenanceRequests);
-    } catch (error) {
-      console.error("Error fetching maintenance requests:", errorCode(error));
-      res.status(500).json({ message: "Failed to fetch maintenance requests" });
-    }
-  });
-
-  // Create maintenance request
   // Acknowledge admin request
   app.patch('/api/admin-requests/:id/acknowledge', isAuthenticated, async (req: any, res) => {
     try {
@@ -5101,6 +5042,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid routeId" });
       }
       const storedRouteId: string | null = (hasId(routeId) ? routeId : null) || user.assignedRouteId || null;
+      // Q115: no route to store (no body routeId, no assignedRouteId) → the
+      // same 404 as the route gate below, nothing stored (a null-route row
+      // reaches no parent). The gate below is unchanged.
+      if (!storedRouteId) {
+        return res.status(404).json({ message: "Route not found" });
+      }
       if (storedRouteId) {
         // Q91 r3: on-duty + active shift route only (assignedRouteId is cleared on
         // clock-off; isOnDuty guards the swallowed-reset edge). No getRoutesByDriverId.
