@@ -3475,12 +3475,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try {
         const assigned = await storage.assignDriverToRoute(driverId, routeId);
         if (assigned !== true) {
+          console.error("Check-in: route assign returned false", { routeId });
           return res.status(500).json({ message: "Couldn't assign the route. Please try again." });
         }
         console.log(`Assigned driver ${driverId} to route ${routeId}`);
       } catch (routeError) {
         console.error("Error assigning driver to route:", errorCode(routeError));
         return res.status(500).json({ message: "Couldn't assign the route. Please try again." });
+      }
+
+      // Q374c: the bus next, also before the driver goes on duty.
+      // assignDriverToBus reports a failure as false (it catches its own
+      // errors); an unexpected throw gets the same 500.
+      try {
+        const busAssigned = await storage.assignDriverToBus(driverId, busId);
+        if (busAssigned !== true) {
+          console.error("Check-in: bus assign returned false", { busId });
+          return res.status(500).json({ message: "Couldn't assign the bus. Please try again." });
+        }
+        console.log(`Assigned driver ${driverId} to bus ${busId}`);
+      } catch (busError) {
+        console.error("Error assigning bus to driver:", errorCode(busError));
+        return res.status(500).json({ message: "Couldn't assign the bus. Please try again." });
       }
 
       // Update the selected driver's profile with check-in data
@@ -3495,15 +3511,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       const updatedDriver = await storage.updateDriverProfile(driverId, updatedData);
-      
-      // Assign the selected bus to the selected driver
-      try {
-        await storage.assignDriverToBus(driverId, busId);
-        console.log(`Assigned driver ${driverId} to bus ${busId}`);
-      } catch (busError) {
-        console.error("Error assigning bus to driver:", errorCode(busError));
-        // Continue with check-in even if bus assignment fails
-      }
       
       // Update the selected bus fuel level
       try {
