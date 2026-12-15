@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { friendlyErrorText } from "@/lib/errorText";
 import { deviceTodayHint, formatSkipDates, ROUTE_SKIP_REASON_MAX, type RouteSkipDto } from "@/lib/routeSkips";
@@ -32,6 +33,10 @@ const SKIPS_KEY = ["/api/route-skips"];
 
 export function RouteSkipsPanel() {
   const { toast } = useToast();
+  // Q375b: an unscoped master admin (no school) can't add a no-bus day (the
+  // server answers 400 "No company assigned"), so the form isn't shown.
+  const { user } = useAuth();
+  const noSchool = (user as any)?.role === "master_admin" && !(user as any)?._masterAdminImpersonating;
   const [routeId, setRouteId] = useState("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -97,6 +102,9 @@ export function RouteSkipsPanel() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        {noSchool ? (
+          <p className="text-sm text-gray-600" data-testid="text-route-skips-open-school">Open a school first to add no bus days.</p>
+        ) : (
         <form
           className="grid grid-cols-1 md:grid-cols-2 gap-4"
           onSubmit={(e) => {
@@ -154,6 +162,8 @@ export function RouteSkipsPanel() {
               onChange={(e) => setReason(e.target.value)}
               data-testid="input-route-skip-reason"
             />
+            {/* Q375b: the reason goes to families in the notice and push. */}
+            <p className="text-xs text-gray-500" data-testid="hint-route-skip-reason">Families see this. Don't include names.</p>
           </div>
           <div className="md:col-span-2">
             <Button type="submit" disabled={!canSave} data-testid="button-save-route-skip">
@@ -161,6 +171,7 @@ export function RouteSkipsPanel() {
             </Button>
           </div>
         </form>
+        )}
 
         <div className="space-y-2">
           <h4 className="font-medium">Current and upcoming</h4>
