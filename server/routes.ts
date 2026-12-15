@@ -24,7 +24,7 @@ import { z } from "zod";
 import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
-import { pushToRecipients, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
+import { pushToRecipients, logParentSkip, staleBusView, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging, isMessagingDriverRole } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 import { safeIssues } from "./zodIssues";
@@ -4121,6 +4121,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q114: isOnDuty is the authoritative off-duty block (the clock-off
       // assignedRouteId reset can be skipped or swallowed).
       if (!user.isOnDuty || !routeId) {
+        logParentSkip('E2', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId });
         return res.status(400).json({ message: "No route assigned to driver" });
       }
 
@@ -4149,6 +4150,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         schoolOnRoute = stops.some(s => s.schoolId === schoolId);
       }
       if (!schoolOnRoute || !(await isSchoolInCompany(schoolId, routeCompanyId))) {
+        logParentSkip('E2', 'school_mismatch', { companyId: routeCompanyId, routeId });
         return res.status(404).json({ message: "School not found" });
       }
 
@@ -4173,6 +4175,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try {
         const school = await storage.getSchoolById(schoolId);
         const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { schoolId });
+        if (recipients.length === 0) logParentSkip('E2', 'no_recipients', { companyId: routeCompanyId, routeId }, tz);
         if (recipients.length > 0) {
           await storage.createSystemNotifications(recipients.map(r => ({
             companyId: routeCompanyId,
@@ -4186,6 +4189,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           })));
         }
         // Push only for the first arrival of the day (created).
+        if (!created) logParentSkip('E2', 'already_sent', { companyId: routeCompanyId, routeId }, tz);
         if (created) {
           await pushToRecipients('school_arrival', routeCompanyId, targetsPerParent(recipients, (names) => schoolArrivalPayload(school?.name, names, schoolId)));
         }
@@ -4224,6 +4228,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // (Q114; same 404 as a missing visit).
       const existing = await storage.getSchoolVisitById(visitId);
       if (!user.isOnDuty || !existing || existing.driverId !== user.id) {
+        if (!user.isOnDuty) logParentSkip('E3', 'not_on_duty', { companyId: user.companyId, routeId: existing?.routeId });
         return res.status(404).json({ message: "Visit not found" });
       }
 
@@ -4262,6 +4267,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try {
         const school = await storage.getSchoolById(visit.schoolId);
         const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, visit.routeId, { schoolId: visit.schoolId });
+        if (recipients.length === 0) logParentSkip('E3', 'no_recipients', { companyId: routeCompanyId, routeId: visit.routeId }, tz);
         if (recipients.length > 0) {
           await storage.createSystemNotifications(recipients.map(r => ({
             companyId: routeCompanyId,
@@ -4275,6 +4281,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           })));
         }
         // Push only for the first departure (departed_at was NULL).
+        if (!departed) logParentSkip('E3', 'already_sent', { companyId: routeCompanyId, routeId: visit.routeId }, tz);
         if (departed) {
           await pushToRecipients('school_departure', routeCompanyId, targetsPerParent(recipients, (names) => schoolDeparturePayload(school?.name, names, visit.id)));
         }
@@ -4404,6 +4411,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Q114: off duty (even with a stale assignedRouteId) marks nothing.
       if (!user.isOnDuty || !routeId) {
+        logParentSkip('E4', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId });
         return res.status(400).json({ message: "No route assigned to driver" });
       }
 
@@ -4423,6 +4431,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // by POSTing an arbitrary studentId.
       const student = await storage.getStudentById(studentId);
       if (!student || student.routeId !== routeId) {
+        logParentSkip('E4', 'student_not_on_route', { companyId: user.companyId, routeId, studentId });
         return res.status(404).json({ message: "Student not found on your route" });
       }
       // Q134: the shift route is NOT implicitly in the caller's company (an
@@ -4442,9 +4451,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // request.
       const routeCompanyId = route.companyId;
       const routeInCallerTenant = !!routeCompanyId && !isOutsideCallerTenant(user, routeCompanyId);
+      if (status === 'present' && previousStatus === 'present') {
+        logParentSkip('E4', 'already_sent', { companyId: routeCompanyId, routeId, studentId }, tz);
+      }
       if (routeCompanyId && routeInCallerTenant && status === 'present' && previousStatus !== 'present') {
         try {
           const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { studentIds: [studentId] });
+          if (recipients.length === 0) logParentSkip('E4', 'no_recipients', { companyId: routeCompanyId, routeId, studentId }, tz);
           if (recipients.length > 0) {
             await storage.createSystemNotifications(recipients.map(r => ({
               companyId: routeCompanyId,
@@ -4491,6 +4504,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const routeId = user.assignedRouteId;
       // Q114: on duty only; same 404 as a student off the shift route.
       if (!user.isOnDuty || !student || !routeId || student.routeId !== routeId) {
+        logParentSkip('E5', !user.isOnDuty ? 'not_on_duty' : !routeId ? 'no_route' : 'student_not_on_route', { companyId: user.companyId, routeId, studentId });
         return res.status(404).json({ message: "Student not found" });
       }
 
@@ -4511,9 +4525,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ message: "Student isn't marked present today" });
       }
 
+      if (result !== 'dropped') logParentSkip('E5', 'already_sent', { companyId: routeCompanyId, routeId, studentId }, tz);
       if (result === 'dropped') {
         try {
           const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { studentIds: [studentId] });
+          if (recipients.length === 0) logParentSkip('E5', 'no_recipients', { companyId: routeCompanyId, routeId, studentId }, tz);
           if (recipients.length > 0) {
             await storage.createSystemNotifications(recipients.map(r => ({
               companyId: routeCompanyId,
@@ -4714,12 +4730,44 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .filter(b => b.currentRouteId && b.companyId && routesById.get(b.currentRouteId)?.companyId === b.companyId)
         .map(b => [b.currentRouteId as string, b]));
 
-      const childrenWithBuses = children.map(child => {
-        const route = child.routeId ? routesById.get(child.routeId) : undefined;
+      const busForChild = (child: (typeof children)[number]) => {
         const routeBus = child.routeId ? busesByRouteId.get(child.routeId) : undefined;
         // Q155: and only when the bus is the child's own company's.
-        const bus = routeBus && routeBus.companyId === child.companyId ? routeBus : undefined;
+        return routeBus && routeBus.companyId === child.companyId ? routeBus : undefined;
+      };
+
+      // Q386s: the first name of each shown bus's driver. One getUsersByIds
+      // call for all the drivers (names and role, no email), plus one
+      // getAllDrivers per distinct bus company (in practice one: a parent's
+      // children are in the parent's company) to confirm the driver is in the
+      // BUS's company. A driver of another company, a non-driver or no driver
+      // gives null.
+      const shownBuses = children.map(busForChild).filter((b): b is NonNullable<typeof b> => !!b);
+      const driverIds = Array.from(new Set(shownBuses.map(b => b.driverId).filter((x): x is string => !!x)));
+      const driverCompanyIds = Array.from(new Set(shownBuses.filter(b => b.driverId && b.companyId).map(b => b.companyId as string)));
+      const [driverRows, companyDriverLists] = driverIds.length === 0
+        ? [[], []]
+        : await Promise.all([
+          storage.getUsersByIds(driverIds),
+          Promise.all(driverCompanyIds.map(cid => storage.getAllDrivers(cid))),
+        ]);
+      const driverById = new Map(driverRows.map(u => [u.id, u]));
+      const companyDriverKeys = new Set(companyDriverLists.flat().map(d => `${d.companyId}|${d.id}`));
+      const driverFirstNameFor = (bus: { driverId: string | null; companyId: string | null }): string | null => {
+        if (!bus.driverId || !bus.companyId) return null;
+        if (!companyDriverKeys.has(`${bus.companyId}|${bus.driverId}`)) return null;
+        const driver = driverById.get(bus.driverId);
+        if (!driver || (driver.role !== 'driver' && driver.role !== 'driver_admin')) return null;
+        return driver.firstName?.trim() || null;
+      };
+      const now = Date.now();
+
+      const childrenWithBuses = children.map(child => {
+        const route = child.routeId ? routesById.get(child.routeId) : undefined;
+        const bus = busForChild(child);
         const stop = child.stopId ? stopsById.get(child.stopId) : undefined;
+        // Q385s: a silent on_route bus is shown idle with no speed (response only).
+        const live = bus ? staleBusView(bus, now) : undefined;
 
         return {
           student: {
@@ -4728,14 +4776,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
             lastName: child.lastName,
             grade: child.grade,
           },
-          bus: bus ? {
+          bus: bus && live ? {
             id: bus.id,
             busNumber: bus.busNumber,
-            status: bus.status,
+            status: live.status,
             latitude: bus.currentLatitude,
             longitude: bus.currentLongitude,
-            speed: bus.speed,
+            speed: live.speed,
             lastUpdated: bus.lastUpdated,
+            driverFirstName: driverFirstNameFor(bus),
           } : null,
           route: route ? {
             id: route.id,
@@ -4833,6 +4882,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // A push failure must not fail the request: the row is already saved.
       try {
         const recipientIds = await storage.getAlertRecipients(companyId, shouldBeGlobal ? null : effectiveRouteId);
+        if (recipientIds.length === 0) logParentSkip('route_alert', 'no_recipients', { companyId, routeId: shouldBeGlobal ? null : effectiveRouteId });
         if (recipientIds.length > 0) {
           await pushToRecipients('alert', companyId, recipientIds.map((id) => ({ userId: id, payload: alertPayload(title, message, type) })));
         }
@@ -6060,6 +6110,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // failure is a 404 with nothing written. Q114: on duty only (isOnDuty is
       // authoritative; a stale assignedRouteId after a failed reset is refused).
       if (!user.isOnDuty || routeId !== user.assignedRouteId) {
+        logParentSkip('E1', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId });
         return res.status(404).json({ message: "Route not found" });
       }
       const route = await storage.getRouteById(routeId);
@@ -6069,6 +6120,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const routeCompanyId = route.companyId;
       const routeStop = await storage.getRouteStopById(routeStopId);
       if (!routeStop || routeStop.routeId !== routeId) {
+        // Q387: the stop isn't on this route.
+        logParentSkip('E1', 'no_stop', { companyId: routeCompanyId, routeId });
         return res.status(404).json({ message: "Stop not found" });
       }
 
@@ -6105,6 +6158,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // A notify failure must not 500 after the completion was written.
       try {
         const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { stopId: routeStopId });
+        if (recipients.length === 0) logParentSkip('E1', 'no_recipients', { companyId: routeCompanyId, routeId, busId: driverBus.id }, tz);
         if (recipients.length > 0) {
           await storage.createSystemNotifications(recipients.map(r => ({
             companyId: routeCompanyId,
@@ -6119,6 +6173,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           })));
         }
         // Push only for the first completion of this stop today.
+        if (!first) logParentSkip('E1', 'already_sent', { companyId: routeCompanyId, routeId, busId: driverBus.id }, tz);
         if (first) {
           await pushToRecipients('stop_arrival', routeCompanyId, targetsPerParent(recipients, (names) => stopArrivalPayload(routeStop.name, names, routeStopId)));
         }
@@ -6469,6 +6524,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // the authoritative duty flag, so an off-duty driver (routes.driverId still set,
       // or assignedRouteId left stale by a failed reset) is blocked either way.
       if (!user.isOnDuty || !user.assignedRouteId || routeId !== user.assignedRouteId) {
+        logParentSkip('BT', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId: user.assignedRouteId });
         return res.status(404).json({ message: "Check-in not found" });
       }
 
@@ -6538,6 +6594,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q102: an off-duty driver can't confirm drop-off or fire the "arrived
       // safely" notice. Same 404 as a missing check-in (mirrors confirm-boarded).
       if (!user.isOnDuty) {
+        logParentSkip('BT', 'not_on_duty', { companyId: user.companyId });
         return res.status(404).json({ message: "Check-in not found" });
       }
 

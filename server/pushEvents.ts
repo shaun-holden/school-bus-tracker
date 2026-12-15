@@ -165,3 +165,84 @@ export function routeSkipPayload(title: string, body: string): PushPayload {
 export function routeSkipCancelPayload(title: string, body: string): PushPayload {
   return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' } };
 }
+
+// Q385s: a parent never sees a silent bus as moving. An on_route bus whose
+// lastUpdated is more than STALE_BUS_MS old (or missing) is shown as idle with
+// no speed. Response only: the stored row is never changed, and every other
+// status (maintenance, emergency, inactive, idle) is passed through as it is.
+export const STALE_BUS_MS = 2 * 60 * 1000;
+
+export function staleBusView<S extends string | null, P extends string | null>(
+  bus: { status: S; speed: P; lastUpdated: Date | null },
+  now: number = Date.now(),
+): { status: S | 'idle'; speed: P | null } {
+  if (bus.status !== 'on_route') return { status: bus.status, speed: bus.speed };
+  const age = bus.lastUpdated ? now - bus.lastUpdated.getTime() : Infinity;
+  if (age > STALE_BUS_MS) return { status: 'idle', speed: null };
+  return { status: bus.status, speed: bus.speed };
+}
+
+// Q387: one ids-only line when a parent alert is skipped, so a missed alert
+// can be traced. Never names, emails, message text, tokens or coordinates.
+export type ParentSkipEvent = 'E1' | 'E2' | 'E3' | 'E4' | 'E5' | 'route_alert' | 'BT';
+export type ParentSkipReason =
+  | 'not_on_duty'
+  | 'no_route'
+  | 'student_not_on_route'
+  | 'no_stop'
+  | 'school_mismatch'
+  | 'not_parent'
+  | 'portal_off'
+  | 'no_recipients'
+  | 'already_sent';
+export interface ParentSkipIds {
+  companyId?: string | null;
+  routeId?: string | null;
+  studentId?: string | null;
+  busId?: string | null;
+}
+
+// Once per (event, reason, company, studentId or routeId) per company day:
+// E1 can repeat every few seconds. Capped; cleared when full.
+export const PARENT_SKIP_LOG_CAP = 5000;
+const parentSkipSeen = new Set<string>();
+
+/** Test hook: forget what was logged. */
+export function resetParentSkipLog(): void {
+  parentSkipSeen.clear();
+}
+
+/** Test hook: how many keys are held. */
+export function parentSkipLogSize(): number {
+  return parentSkipSeen.size;
+}
+
+function localDate(timezone: string, now: Date): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
+  } catch {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+export function logParentSkip(
+  event: ParentSkipEvent,
+  reason: ParentSkipReason,
+  ids: ParentSkipIds,
+  timezone: string = 'UTC',
+  now: Date = new Date(),
+): void {
+  const subject = ids.studentId ?? ids.routeId ?? '';
+  const key = `${event}|${reason}|${ids.companyId ?? ''}|${subject}|${localDate(timezone, now)}`;
+  if (parentSkipSeen.has(key)) return;
+  if (parentSkipSeen.size >= PARENT_SKIP_LOG_CAP) parentSkipSeen.clear();
+  parentSkipSeen.add(key);
+  console.log("Parent alert skipped", {
+    event,
+    reason,
+    companyId: ids.companyId ?? null,
+    routeId: ids.routeId ?? null,
+    studentId: ids.studentId ?? null,
+    busId: ids.busId ?? null,
+  });
+}
