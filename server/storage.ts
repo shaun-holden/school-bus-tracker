@@ -132,6 +132,21 @@ export function onLocalDay(column: SQLWrapper | AnyColumn, timezone: string, dat
 // this module; mapped to the plain failure reply.
 class LinkCodeParentRefused extends Error {}
 
+// Q378: thrown inside the check-in transaction when a write that must hit
+// exactly one row (the route, the new bus, the driver) hits none, so every
+// write of the check-in rolls back. Private to this module.
+class CheckInRowMissing extends Error {}
+
+// Q378: exactly the driver fields that check-in writes.
+export type CheckInProfile = Pick<User,
+  | 'isOnDuty'
+  | 'dutyStartTime'
+  | 'lastCheckInFuelLevel'
+  | 'lastCheckInInteriorClean'
+  | 'lastCheckInExteriorClean'
+  | 'lastCheckInTime'
+  | 'assignedRouteId'>;
+
 // Trimmed parent row for admin-facing linked-parent lists (SEC-12).
 export type LinkedParentSummary = Pick<User, 'id' | 'firstName' | 'lastName' | 'email'>;
 
@@ -233,6 +248,7 @@ export interface IStorage {
   updateBus(id: string, updates: Partial<InsertBus>): Promise<Bus | undefined>;
   updateBusFuelLevel(busId: string, fuelLevel: string): Promise<Bus | undefined>;
   assignDriverToBus(driverId: string, busId: string): Promise<boolean>;
+  checkInDriverAssignments(driverId: string, routeId: string, busId: string, companyId: string, profile: CheckInProfile): Promise<User | null>;
   assignDriverToRoute(driverId: string, routeId: string): Promise<boolean>;
   unassignDriverFromBus(driverId: string): Promise<boolean>;
   clearRouteFromOtherBuses(routeId: string, exceptBusId: string, companyId: string): Promise<void>;
@@ -1387,6 +1403,73 @@ export class DatabaseStorage implements IStorage {
     } catch (error) {
       console.error("Error assigning driver to route:", errorCode(error));
       return false;
+    }
+  }
+
+  // Q378: check-in's route, bus and driver writes in ONE transaction.
+  // Contract: never throws. Returns the updated driver on success, or null on
+  // any failure (a write that hit no row, or a database error); then NOTHING
+  // was written (the whole transaction rolled back). Only errorCode is logged.
+  // Callers must treat null (and, defensively, a throw) as failure.
+  // Inside the callback a 0-row result THROWS: drizzle commits whenever the
+  // callback returns and rolls back only on a throw.
+  async checkInDriverAssignments(
+    driverId: string,
+    routeId: string,
+    busId: string,
+    companyId: string,
+    profile: CheckInProfile,
+  ): Promise<User | null> {
+    try {
+      return await db.transaction(async (tx) => {
+        // 1. The route names this driver. FIRST: its row lock makes
+        //    concurrent check-ins on one route queue.
+        const [route] = await tx
+          .update(routes)
+          .set({ driverId, updatedAt: new Date() })
+          .where(eq(routes.id, routeId))
+          .returning({ id: routes.id });
+        if (!route) throw new CheckInRowMissing('route');
+
+        // 2. One bus per driver: clear the driver from EVERY bus (the new
+        //    one too), as assignDriverToBus does (Q152a reset). May be 0 rows.
+        await tx
+          .update(buses)
+          .set({ driverId: null, status: 'idle', currentRouteId: null, lastUpdated: new Date() })
+          .where(eq(buses.driverId, driverId));
+
+        // 3. At most one bus per route (Q152a): clear this route from the
+        //    company's OTHER buses. May be 0 rows.
+        await tx
+          .update(buses)
+          .set({ currentRouteId: null })
+          .where(and(
+            eq(buses.currentRouteId, routeId),
+            ne(buses.id, busId),
+            eq(buses.companyId, companyId),
+          ));
+
+        // 2b + 3b. The new bus: its driver, its route link, on_route.
+        const [bus] = await tx
+          .update(buses)
+          .set({ driverId, currentRouteId: routeId, status: 'on_route', lastUpdated: new Date() })
+          .where(eq(buses.id, busId))
+          .returning({ id: buses.id });
+        if (!bus) throw new CheckInRowMissing('bus');
+
+        // 4. The driver goes on duty.
+        const [driver] = await tx
+          .update(users)
+          .set({ ...profile, updatedAt: new Date() })
+          .where(eq(users.id, driverId))
+          .returning();
+        if (!driver) throw new CheckInRowMissing('driver');
+
+        return driver;
+      });
+    } catch (error) {
+      console.error("Check-in transaction rolled back:", errorCode(error));
+      return null;
     }
   }
 

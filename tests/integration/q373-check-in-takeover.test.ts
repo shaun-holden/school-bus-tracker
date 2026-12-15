@@ -80,7 +80,7 @@ beforeAll(async () => {
 });
 
 describe('Q373 check-in on another driver\'s route asks first', () => {
-  it('409 ROUTE_HAS_DRIVER with nothing written (red if the `takeOver !== true` check is removed, or moved after updateDriverProfile / the route, bus or journey writes)', async () => {
+  it('409 ROUTE_HAS_DRIVER with nothing written (red if the `takeOver !== true` check is removed, or moved after checkInDriverAssignments (the route, bus and duty transaction) / the journey writes)', async () => {
     const busBefore = await busRow(h.ids.busA);
     const res = await taker.post(CHECK_IN).send(body(takerId, h.ids.routeA, h.ids.busA));
     expect(res.status).toBe(409);

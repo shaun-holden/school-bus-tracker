@@ -1,6 +1,6 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
-import { storage, isPerParentCopy, emailBeforeArchive } from "./storage";
+import { storage, isPerParentCopy, emailBeforeArchive, type CheckInProfile } from "./storage";
 import { setupCustomAuth, isAuthenticated, authLimiter, registerLimiter } from "./customAuth";
 import { 
   insertStudentSchema,
@@ -18,6 +18,7 @@ import {
   notificationTypeEnum,
   createRouteSkipBodySchema,
   type RouteSkip,
+  type User,
 } from "@shared/schema";
 import { z } from "zod";
 import crypto from "crypto";
@@ -3467,40 +3468,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      // Q374: take the route FIRST (routes.driverId). If that fails, stop
-      // with nothing written, so the driver is never on duty on a route that
-      // still names the old driver (whose parents would message them).
-      // Q374b: assignDriverToRoute reports a failure as false (it catches its
-      // own errors); an unexpected throw gets the same 500.
-      try {
-        const assigned = await storage.assignDriverToRoute(driverId, routeId);
-        if (assigned !== true) {
-          console.error("Check-in: route assign returned false", { routeId });
-          return res.status(500).json({ message: "Couldn't assign the route. Please try again." });
-        }
-        console.log(`Assigned driver ${driverId} to route ${routeId}`);
-      } catch (routeError) {
-        console.error("Error assigning driver to route:", errorCode(routeError));
-        return res.status(500).json({ message: "Couldn't assign the route. Please try again." });
-      }
-
-      // Q374c: the bus next, also before the driver goes on duty.
-      // assignDriverToBus reports a failure as false (it catches its own
-      // errors); an unexpected throw gets the same 500.
-      try {
-        const busAssigned = await storage.assignDriverToBus(driverId, busId);
-        if (busAssigned !== true) {
-          console.error("Check-in: bus assign returned false", { busId });
-          return res.status(500).json({ message: "Couldn't assign the bus. Please try again." });
-        }
-        console.log(`Assigned driver ${driverId} to bus ${busId}`);
-      } catch (busError) {
-        console.error("Error assigning bus to driver:", errorCode(busError));
-        return res.status(500).json({ message: "Couldn't assign the bus. Please try again." });
-      }
-
-      // Update the selected driver's profile with check-in data
-      const updatedData = {
+      // Q378: the route, the bus (driver, route link, on_route) and the
+      // driver's duty fields in ONE transaction, after every check above.
+      // checkInDriverAssignments returns null on any failure and then nothing
+      // was written; a throw is treated the same.
+      const checkInProfile: CheckInProfile = {
         isOnDuty: true,
         dutyStartTime: new Date(),
         lastCheckInFuelLevel: fuelLevel,
@@ -3509,9 +3481,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lastCheckInTime: new Date(),
         assignedRouteId: routeId,
       };
+      let updatedDriver: User | null;
+      try {
+        updatedDriver = await storage.checkInDriverAssignments(driverId, routeId, busId, checkInBus.companyId, checkInProfile);
+      } catch (checkInError) {
+        console.error("Check-in: transaction threw", { driverId, routeId, busId, code: errorCode(checkInError) });
+        return res.status(500).json({ message: "Couldn't complete check-in. Please try again." });
+      }
+      if (!updatedDriver) {
+        console.error("Check-in: transaction failed", { driverId, routeId, busId });
+        return res.status(500).json({ message: "Couldn't complete check-in. Please try again." });
+      }
 
-      const updatedDriver = await storage.updateDriverProfile(driverId, updatedData);
-      
       // Update the selected bus fuel level
       try {
         await storage.updateBusFuelLevel(busId, fuelLevel);
@@ -3521,16 +3502,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Continue with check-in even if bus update fails
       }
       
-      // Set the bus's currentRouteId so parent tracking can find it.
-      // Q152a: first clear this route from any other bus of the company.
-      try {
-        await storage.clearRouteFromOtherBuses(routeId, busId, checkInBus.companyId);
-        await storage.updateBus(busId, { currentRouteId: routeId, status: 'on_route' });
-        console.log(`Set bus ${busId} currentRouteId to ${routeId}`);
-      } catch (busError) {
-        console.error("Error setting bus currentRouteId:", errorCode(busError));
-      }
-
       // Start bus journey tracking for admin reports
       try {
         // Journey belongs to the route's company (tz and homebase from it too).
