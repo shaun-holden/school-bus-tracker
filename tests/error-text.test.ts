@@ -31,4 +31,12 @@ describe('friendlyErrorText', () => {
   it('uses the caller-supplied fallback', () => {
     expect(friendlyErrorText(null, 'Invalid email or password')).toBe('Invalid email or password');
   });
+
+  it('Q381: a 500 with a JSON message shows just the message; an HTML body shows the site fallback', () => {
+    const fallback = 'Failed to check in. Please try again.';
+    expect(friendlyErrorText(new Error('500: {"message":"Couldn\'t assign the bus. Please try again."}'), fallback)).toBe(
+      "Couldn't assign the bus. Please try again.",
+    );
+    expect(friendlyErrorText(new Error('502: <html><body>Bad Gateway</body></html>'), fallback)).toBe(fallback);
+  });
 });
