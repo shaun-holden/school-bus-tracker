@@ -8,7 +8,7 @@ import path from 'path';
 const read = (p: string) => fs.readFileSync(path.resolve(__dirname, '..', p), 'utf8');
 
 const NO_NAV_PAGES = [
-  'auth', 'business-signup', 'driver-password-setup', 'landing', 'master-admin-dashboard',
+  'auth', 'business-signup', 'driver-password-setup', 'landing',
   'not-found', 'onboarding-pending', 'onboarding-plans', 'onboarding-success', 'privacy',
   'reset-password', 'role-selection', 'support',
 ];

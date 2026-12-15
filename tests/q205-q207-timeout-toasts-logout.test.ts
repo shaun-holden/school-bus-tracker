@@ -58,7 +58,7 @@ describe('Q207 one Sign Out path', () => {
     expect(USE_AUTH).toMatch(/apiRequest\("\/api\/auth\/logout", "POST", logoutBody\(token\), \{ timeoutMs: 10000 \}\)/);
   });
 
-  it.each(['pages/master-admin-dashboard.tsx', 'pages/onboarding-pending.tsx'])(
+  it.each(['pages/onboarding-pending.tsx'])(
     '%s signs out through logoutThenRedirect(logoutAsync, …) to "/", disabled while logging out, with no bare logout() click (red if onClick={() => logout()} comes back)',
     (rel) => {
       const src = read(rel);

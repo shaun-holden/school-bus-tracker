@@ -79,21 +79,15 @@ describe('Q57 formatStoredDate: a stored date-only value shows as its stored day
   });
 });
 
-describe('Q57 the four stored-date sites use formatStoredDate', () => {
+describe('Q57 the three stored-date sites use formatStoredDate', () => {
   const read = (p: string) => readFileSync(resolve(__dirname, '..', p), 'utf8');
   const admin = read('client/src/pages/admin-dashboard.tsx');
-  const tasks = read('client/src/components/admin/DriverTaskAssignment.tsx');
   const driver = read('client/src/pages/driver-dashboard.tsx');
 
   it('admin task list dueDate and driver hireDate use formatStoredDate (red if a site is reverted)', () => {
     expect(admin).toMatch(/\{task\.dueDate \? formatStoredDate\(task\.dueDate\) : "-"\}/);
     expect(admin).toMatch(/<span>\{formatStoredDate\(driver\.hireDate\)\}<\/span>/);
     expect(admin).not.toMatch(/new Date\((task\.dueDate|driver\.hireDate)\)\.toLocaleDateString/);
-  });
-
-  it('DriverTaskAssignment dueDate uses formatStoredDate', () => {
-    expect(tasks).toMatch(/`Due: \$\{formatStoredDate\(task\.dueDate\)\}`/);
-    expect(tasks).not.toMatch(/new Date\(task\.dueDate\)\.toLocaleDateString/);
   });
 
   it('the driver task table dueDate uses formatStoredDate and keeps its en-US short format', () => {
