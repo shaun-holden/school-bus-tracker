@@ -47,7 +47,29 @@ afterEach(() => {
 });
 
 describe('Q374 check-in takes the route first', () => {
-  it('assignDriverToRoute throws → 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if assignDriverToRoute runs after updateDriverProfile again)', async () => {
+  it('Q374b: assignDriverToRoute returns false (its real failure shape) → 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if the `assigned !== true` result check is dropped)', async () => {
+    const busBefore = await busRow(h.ids.busA);
+    const spy = vi.spyOn(storage, 'assignDriverToRoute').mockResolvedValueOnce(false);
+    const res = await driverA.post('/api/driver-check-in').send({
+      driverId: h.ids.driverA, routeId: h.ids.routeA, busId: h.ids.busA,
+      fuelLevel: 'Full', interiorClean: true, exteriorClean: true,
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: "Couldn't assign the route. Please try again." });
+    const d = await userRow(h.ids.driverA);
+    expect(d.isOnDuty).toBe(false);
+    expect(d.dutyStartTime).toBeNull();
+    expect(d.assignedRouteId).toBe(h.ids.routeA);
+    expect(d.lastCheckInTime).toBeNull();
+    const busAfter = await busRow(h.ids.busA);
+    expect(busAfter.driverId).toBe(busBefore.driverId);
+    expect(busAfter.currentRouteId).toBe(busBefore.currentRouteId);
+    expect(busAfter.fuelLevel).toBe(busBefore.fuelLevel);
+    expect(busAfter.status).toBe(busBefore.status);
+  });
+
+  it('assignDriverToRoute throws (unexpected) → the same 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if assignDriverToRoute runs after updateDriverProfile again)', async () => {
     const busBefore = await busRow(h.ids.busA);
     const spy = vi.spyOn(storage, 'assignDriverToRoute').mockRejectedValueOnce(Object.assign(new Error('q374 made-up failure'), { code: 'XX000' }));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -102,10 +124,21 @@ describe('Q369 a master going off duty writes no shift report', () => {
     expect(m.isOnDuty).toBe(false);
   });
 
-  it('an impersonating master on the driver skip list → 200 [] (red if the master check on GET /api/driver/route-skips is removed and a shift route leaks in)', async () => {
-    const res = await master.get('/api/driver/route-skips');
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual([]);
+  it("an impersonating master whose row has assignedRouteId = route A, with a current skip on route A → 200 [] (red if the `if (isMasterAdminUser(user)) return res.json([])` line on GET /api/driver/route-skips is removed: the shift route's skip would leak in)", async () => {
+    // Reachable: route A is the master's "shift route" in the impersonated
+    // school, and it has a skip running today.
+    await h.db.update(users).set({ assignedRouteId: h.ids.routeA }).where(eq(users.id, h.ids.master));
+    const [skip] = await h.db.insert(routeSkips)
+      .values({ companyId: h.ids.companyA, routeId: h.ids.routeA, startDate: aDay(0), endDate: aDay(0) })
+      .returning({ id: routeSkips.id });
+    try {
+      const res = await master.get('/api/driver/route-skips');
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([]);
+    } finally {
+      await h.db.delete(routeSkips).where(eq(routeSkips.id, skip.id));
+      await h.db.update(users).set({ assignedRouteId: null }).where(eq(users.id, h.ids.master));
+    }
   });
 
   it('an unscoped master on the driver skip list → 200 [] (never 403)', async () => {

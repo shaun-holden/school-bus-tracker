@@ -3470,8 +3470,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q374: take the route FIRST (routes.driverId). If that fails, stop
       // with nothing written, so the driver is never on duty on a route that
       // still names the old driver (whose parents would message them).
+      // Q374b: assignDriverToRoute reports a failure as false (it catches its
+      // own errors); an unexpected throw gets the same 500.
       try {
-        await storage.assignDriverToRoute(driverId, routeId);
+        const assigned = await storage.assignDriverToRoute(driverId, routeId);
+        if (assigned !== true) {
+          return res.status(500).json({ message: "Couldn't assign the route. Please try again." });
+        }
         console.log(`Assigned driver ${driverId} to route ${routeId}`);
       } catch (routeError) {
         console.error("Error assigning driver to route:", errorCode(routeError));
