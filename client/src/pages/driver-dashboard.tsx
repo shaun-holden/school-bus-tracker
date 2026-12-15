@@ -2841,7 +2841,11 @@ export default function DriverDashboard() {
           <AlertDialogHeader>
             <AlertDialogTitle>{routeTakeover?.message}</AlertDialogTitle>
             <AlertDialogDescription>
-              {routeTakeover?.firstName ? `${routeTakeover.firstName}'s` : "The other driver's"} families will message you until the route is moved back.
+              {/* Q361b: checking in someone else (a Driver + Admin or a master)
+                  → families message that driver, not the signed-in user. */}
+              {routeTakeover && routeTakeover.data.driverId !== (user as any)?.id
+                ? "Families on this route will message the driver you're checking in until the route is moved back."
+                : <>{routeTakeover?.firstName ? `${routeTakeover.firstName}'s` : "The other driver's"} families will message you until the route is moved back.</>}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -62,7 +62,8 @@ describe('Q368 Create New Route saves the typed stops', () => {
     const prepare = loadPrepareRouteStops();
     const r = prepare([
       { name: 'Depot', address: '1 Yard Rd', scheduledTime: ' 06:30 ' },
-      { name: '', address: '', scheduledTime: '07:00' },
+      // Q361b: a blank row has no time either (a time-only row now refuses).
+      { name: '', address: '', scheduledTime: '  ' },
       { name: ' Oak School Stop ', address: '2 Oak St', scheduledTime: '', schoolId: 's1' },
     ]);
     expect(r.halfFilled).toBe(false);
@@ -77,8 +78,10 @@ describe('Q368 Create New Route saves the typed stops', () => {
     // The dialog's submit checks first and returns before mutate (so before
     // POST /api/routes).
     const submit = between(ADMIN, '<form onSubmit={routeForm.handleSubmit((data) => {', 'createRouteMutation.mutate(data);');
-    expect(submit).toMatch(/if \(prepareRouteStops\(routeStops\)\.halfFilled\) \{/);
-    expect(submit).toContain('description: "Each stop needs a name and an address"');
+    // Q361b: the guard keeps the result so the toast can name the row.
+    expect(submit).toMatch(/const stopCheck = prepareRouteStops\(routeStops\);\s*if \(stopCheck\.halfFilled\) \{/);
+    expect(submit).toContain('description: halfFilledStopMessage(stopCheck.firstHalfFilled),');
+    expect(ADMIN).toContain('return "Each stop needs a name and an address";');
     expect(submit).toMatch(/variant: "destructive",\s*\}\);\s*return;\s*\}/);
   });
 });
