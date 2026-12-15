@@ -3192,7 +3192,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!isSelf && !isSameCompanyDriverAdmin && !isMasterAdminUser(user)) {
         return res.status(403).json({ message: "You can only check yourself in" });
       }
-      
+
+      // Q373: the route already belongs to another driver. Ask before taking
+      // it over; nothing is written until the caller resends with
+      // takeOver: true. Only the current driver's first name is sent, and
+      // only when that driver is in the route's company.
+      if (checkInRoute.driverId && checkInRoute.driverId !== driverId && req.body?.takeOver !== true) {
+        const currentDriver = await storage.getUser(checkInRoute.driverId);
+        const sameCompany = !!currentDriver && currentDriver.companyId === checkInRoute.companyId;
+        const currentDriverFirstName = sameCompany && currentDriver.firstName ? currentDriver.firstName : null;
+        const who = currentDriverFirstName ?? 'another driver';
+        return res.status(409).json({
+          code: 'ROUTE_HAS_DRIVER',
+          message: `This route belongs to ${who}. Take it over?`,
+          currentDriverFirstName,
+        });
+      }
+
       // Update the selected driver's profile with check-in data
       const updatedData = {
         isOnDuty: true,
