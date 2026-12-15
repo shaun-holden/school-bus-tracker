@@ -1,6 +1,9 @@
 // Q374: POST /api/driver-check-in takes the route (routes.driverId) FIRST; if
 // that fails it answers 500 and writes nothing, so the driver is never on
 // duty on a route that still names the old driver.
+// Q378: the route, bus and duty writes are now ONE call
+// (storage.checkInDriverAssignments, one transaction); these tests mock its
+// failure (null, or a throw).
 // Q369: an impersonating master going off duty (PATCH /api/driver/duty-status)
 // writes no shift report and no journey completion in the school.
 // Q375a: cancelling a skip that has already started names only the days from
@@ -47,16 +50,17 @@ afterEach(() => {
 });
 
 describe('Q374 check-in takes the route first', () => {
-  it('Q374b: assignDriverToRoute returns false (its real failure shape) → 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if the `assigned !== true` result check is dropped)', async () => {
+  it('Q374b/Q378: checkInDriverAssignments returns null (its real failure shape) → 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if the `!updatedDriver` result check is dropped)', async () => {
     const busBefore = await busRow(h.ids.busA);
-    const spy = vi.spyOn(storage, 'assignDriverToRoute').mockResolvedValueOnce(false);
+    const spy = vi.spyOn(storage, 'checkInDriverAssignments').mockResolvedValueOnce(null);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await driverA.post('/api/driver-check-in').send({
       driverId: h.ids.driverA, routeId: h.ids.routeA, busId: h.ids.busA,
       fuelLevel: 'Full', interiorClean: true, exteriorClean: true,
     });
     expect(spy).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ message: "Couldn't assign the route. Please try again." });
+    expect(res.body).toEqual({ message: "Couldn't complete check-in. Please try again." });
     const d = await userRow(h.ids.driverA);
     expect(d.isOnDuty).toBe(false);
     expect(d.dutyStartTime).toBeNull();
@@ -69,9 +73,9 @@ describe('Q374 check-in takes the route first', () => {
     expect(busAfter.status).toBe(busBefore.status);
   });
 
-  it('assignDriverToRoute throws (unexpected) → the same 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if assignDriverToRoute runs after updateDriverProfile again)', async () => {
+  it('checkInDriverAssignments throws (unexpected) → the same 500 and nothing is written: not on duty, assignedRouteId and the bus unchanged (red if the catch around checkInDriverAssignments stops returning the 500)', async () => {
     const busBefore = await busRow(h.ids.busA);
-    const spy = vi.spyOn(storage, 'assignDriverToRoute').mockRejectedValueOnce(Object.assign(new Error('q374 made-up failure'), { code: 'XX000' }));
+    const spy = vi.spyOn(storage, 'checkInDriverAssignments').mockRejectedValueOnce(Object.assign(new Error('q374 made-up failure'), { code: 'XX000' }));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await driverA.post('/api/driver-check-in').send({
       driverId: h.ids.driverA, routeId: h.ids.routeA, busId: h.ids.busA,
@@ -79,7 +83,7 @@ describe('Q374 check-in takes the route first', () => {
     });
     expect(spy).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(500);
-    expect(res.body).toEqual({ message: "Couldn't assign the route. Please try again." });
+    expect(res.body).toEqual({ message: "Couldn't complete check-in. Please try again." });
     const d = await userRow(h.ids.driverA);
     expect(d.isOnDuty).toBe(false);
     expect(d.dutyStartTime).toBeNull();
@@ -94,13 +98,14 @@ describe('Q374 check-in takes the route first', () => {
 });
 
 // Q374c: the bus assignment also runs before the driver goes on duty, and a
-// false (its real failure shape) or a throw stops the check-in with a 500.
+// failure stops the check-in with a 500. Q378: the bus writes are inside
+// checkInDriverAssignments; its null or a throw stops the check-in.
 describe('Q374c check-in takes the bus before going on duty', () => {
   const CHECK_IN_BODY = () => ({
     driverId: h.ids.driverA, routeId: h.ids.routeA, busId: h.ids.busA,
     fuelLevel: 'Full', interiorClean: true, exteriorClean: true,
   });
-  const BUS_FAIL = { message: "Couldn't assign the bus. Please try again." };
+  const BUS_FAIL = { message: "Couldn't complete check-in. Please try again." };
 
   async function expectNothingWritten(busBefore: typeof buses.$inferSelect): Promise<void> {
     const d = await userRow(h.ids.driverA);
@@ -115,9 +120,9 @@ describe('Q374c check-in takes the bus before going on duty', () => {
     expect(busAfter.fuelLevel).toBe(busBefore.fuelLevel);
   }
 
-  it('assignDriverToBus returns false → 500, the driver is NOT on duty, assignedRouteId and the bus unchanged (red if the `busAssigned !== true` result check is dropped, or the bus assign runs after updateDriverProfile again)', async () => {
+  it('checkInDriverAssignments returns null → 500, the driver is NOT on duty, assignedRouteId and the bus unchanged (red if the `!updatedDriver` result check is dropped, or the bus writes move out of checkInDriverAssignments)', async () => {
     const busBefore = await busRow(h.ids.busA);
-    const spy = vi.spyOn(storage, 'assignDriverToBus').mockResolvedValueOnce(false);
+    const spy = vi.spyOn(storage, 'checkInDriverAssignments').mockResolvedValueOnce(null);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await driverA.post('/api/driver-check-in').send(CHECK_IN_BODY());
     expect(spy).toHaveBeenCalledTimes(1);
@@ -126,9 +131,9 @@ describe('Q374c check-in takes the bus before going on duty', () => {
     await expectNothingWritten(busBefore);
   });
 
-  it('assignDriverToBus throws (unexpected) → the same 500, nothing written (red if the catch around the bus assign stops returning the 500)', async () => {
+  it('checkInDriverAssignments throws (unexpected) → the same 500, nothing written (red if the catch around checkInDriverAssignments stops returning the 500)', async () => {
     const busBefore = await busRow(h.ids.busA);
-    vi.spyOn(storage, 'assignDriverToBus').mockRejectedValueOnce(Object.assign(new Error('q374c made-up failure'), { code: 'XX000' }));
+    vi.spyOn(storage, 'checkInDriverAssignments').mockRejectedValueOnce(Object.assign(new Error('q374c made-up failure'), { code: 'XX000' }));
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const res = await driverA.post('/api/driver-check-in').send(CHECK_IN_BODY());
     expect(res.status).toBe(500);
