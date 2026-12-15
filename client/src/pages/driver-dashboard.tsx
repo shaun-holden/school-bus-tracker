@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -350,6 +351,28 @@ function shiftSummaryFromReply(reply: unknown, knownStart: Date | null) {
   };
 }
 
+// Q373: a check-in on another driver's route fails with
+// "409: {\"code\":\"ROUTE_HAS_DRIVER\",...}" (throwIfResNotOk). Returns the
+// server's question and the current driver's first name, or null for any
+// other error.
+function routeTakeoverFromError(error: unknown): { message: string; firstName: string | null } | null {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  const match = /^409: ([\s\S]*)$/.exec(text);
+  if (!match) return null;
+  try {
+    const body: unknown = JSON.parse(match[1]);
+    if (!body || typeof body !== "object") return null;
+    const b = body as { code?: unknown; message?: unknown; currentDriverFirstName?: unknown };
+    if (b.code !== "ROUTE_HAS_DRIVER" || typeof b.message !== "string") return null;
+    return {
+      message: b.message,
+      firstName: typeof b.currentDriverFirstName === "string" && b.currentDriverFirstName ? b.currentDriverFirstName : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function DriverDashboard() {
   const { toast } = useToast();
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -364,6 +387,12 @@ export default function DriverDashboard() {
   const [isOnDuty, setIsOnDuty] = useState((user as any)?.isOnDuty || false);
   const [showDutyDialog, setShowDutyDialog] = useState(false);
   const [showCheckInDialog, setShowCheckInDialog] = useState(false);
+  // Q373: the route belongs to another driver; ask before taking it over.
+  const [routeTakeover, setRouteTakeover] = useState<{
+    message: string;
+    firstName: string | null;
+    data: DriverCheckIn;
+  } | null>(null);
   const [selectedDriverId, setSelectedDriverId] = useState("");
   // Q363: built from the server's off-duty reply (shiftSummary), never from
   // cached data. totals is null when the reply had none ("Totals not available").
@@ -401,8 +430,9 @@ export default function DriverDashboard() {
 
   // Driver check-in mutation - ties all duty actions together
   const checkInMutation = useMutation({
-    mutationFn: async (data: DriverCheckIn) => {
-      // Perform check-in which also activates route
+    mutationFn: async (data: DriverCheckIn & { takeOver?: boolean }) => {
+      // Perform check-in which also activates route. A 409 (another driver's
+      // route) throws here, so activate-route runs only after a success.
       const result = await apiRequest("/api/driver-check-in", "POST", data);
       
       // Also activate route after check-in
@@ -415,6 +445,7 @@ export default function DriverDashboard() {
       return result;
     },
     onSuccess: async () => {
+      setRouteTakeover(null);
       // First, refetch user data to get updated assignedRouteId
       await queryClient.refetchQueries({ queryKey: ["/api/auth/user"] });
       
@@ -443,7 +474,7 @@ export default function DriverDashboard() {
         description: "You are now on duty with route activated. Drive safely!",
       });
     },
-    onError: (error) => {
+    onError: (error, variables) => {
       if (isUnauthorizedError(error)) {
         toast({
           title: "Unauthorized",
@@ -453,6 +484,14 @@ export default function DriverDashboard() {
         setTimeout(() => {
           window.location.href = "/auth";
         }, 500);
+        return;
+      }
+      // Q373: the route belongs to another driver; ask (AlertDialog) and keep
+      // the check-in dialog open.
+      const takeover = routeTakeoverFromError(error);
+      if (takeover) {
+        const { takeOver: _ignored, ...data } = variables;
+        setRouteTakeover({ ...takeover, data });
         return;
       }
       toast({
@@ -1692,33 +1731,11 @@ export default function DriverDashboard() {
                         </div>
                       </div>
                     ))}
-                    <div className="border-l-4 border-blue-500 pl-4 py-2">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <p className="font-medium">Route Change Notice</p>
-                          <p className="text-sm text-gray-600">Route A3 modified - new stop added at Maple Street</p>
-                        </div>
-                        <Badge variant="secondary">2 hrs ago</Badge>
-                      </div>
-                    </div>
-                    <div className="border-l-4 border-green-500 pl-4 py-2">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <p className="font-medium">Maintenance Approved</p>
-                          <p className="text-sm text-gray-600">Bus #42 scheduled for service tomorrow at 6 AM</p>
-                        </div>
-                        <Badge variant="secondary">4 hrs ago</Badge>
-                      </div>
-                    </div>
-                    <div className="border-l-4 border-yellow-500 pl-4 py-2">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <p className="font-medium">New Student Assignment</p>
-                          <p className="text-sm text-gray-600">Emily Johnson added to your route - pickup at Oak Avenue</p>
-                        </div>
-                        <Badge variant="secondary">1 day ago</Badge>
-                      </div>
-                    </div>
+                    {!(Array.isArray(adminRequests) && adminRequests.some((req: any) =>
+                      req.status === 'acknowledged' || req.status === 'completed'
+                    )) && (
+                      <p className="text-sm text-gray-500" data-testid="text-no-recent-communications">No recent communications</p>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -2808,6 +2825,30 @@ export default function DriverDashboard() {
           </Form>
         </DialogContent>
       </Dialog>
+
+      {/* Q373: confirm taking over another driver's route */}
+      <AlertDialog open={!!routeTakeover} onOpenChange={(open) => { if (!open) setRouteTakeover(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{routeTakeover?.message}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {routeTakeover?.firstName ? `${routeTakeover.firstName}'s` : "The other driver's"} families will message you until the route is moved back.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-cancel-route-takeover">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-confirm-route-takeover"
+              disabled={checkInMutation.isPending}
+              onClick={() => {
+                if (routeTakeover) checkInMutation.mutate({ ...routeTakeover.data, takeOver: true });
+              }}
+            >
+              Take over route
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Shift Summary Dialog */}
       <Dialog open={!!shiftSummary} onOpenChange={(open) => !open && setShiftSummary(null)}>
