@@ -61,13 +61,16 @@ describe('Q362 a stop filled from a school links the school to the new route', (
     expect(ADMIN).toMatch(/i === index \? \{ \.\.\.s, name: school\.name, address: school\.address \|\| '', schoolId: school\.id \} : s/);
 
     const create = between('const createRouteMutation = useMutation({', '// Route edit mutation');
-    expect(create).toMatch(/const stopSchoolIds = Array\.from\(new Set\(routeStops\.map\(\(s\) => s\.schoolId\)/);
+    // Q368: the school ids now come from the kept (non-blank) stop rows.
+    expect(create).toMatch(/const stopSchoolIds = Array\.from\(new Set\(keptStops\.map\(\(s\) => s\.schoolId\)/);
     const postAt = create.indexOf('apiRequest("/api/routes", "POST", routeData)');
     const linkAt = create.indexOf('apiRequest(`/api/routes/${route.id}/schools/${schoolId}`, "POST", {})');
     expect(postAt).toBeGreaterThan(-1);
     expect(linkAt, 'the school link runs after the route is created').toBeGreaterThan(postAt);
     expect(create).toMatch(/if \(linkedIds\.has\(schoolId\)\) continue;/);
-    expect(create).toContain("Route saved, but some schools weren't added to it: add them with Add School to Route");
+    // Q368 (I1): one failure toast now names what failed (stops and / or schools).
+    expect(create).toContain('if (schoolLinkFailed) failed.push("some schools");');
+    expect(create).toContain("Open Edit Route to check its stops and schools.");
   });
 });
 

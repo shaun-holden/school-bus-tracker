@@ -129,10 +129,17 @@ const asArray = (v: unknown): any[] => (Array.isArray(v) ? v : []);
  * The checklist's data from what the dashboard already loads. Adds only the
  * per-route schools queries (the same keys the route table's stop count
  * uses, so cached; one per route, never per student) and the Parents list
- * (the Parents tab's key). `loaded` is true once every input has settled.
+ * (the Parents tab's key). `loaded` is true once every input the
+ * default-tab decision needs (steps 1-8) has settled.
+ * Q368 (M1): no refetch on window focus. The per-route schools queries run
+ * until the default-tab decision is made (`decided`), then only while the
+ * Getting Started tab is open (`tabOpen`); the parents query (step 10, not
+ * required) runs only while the tab is open.
  */
 export function useGettingStartedData(input: {
   enabled: boolean;
+  tabOpen: boolean;
+  decided: boolean;
   myCompany: unknown;
   schools: unknown;
   buses: unknown;
@@ -148,13 +155,15 @@ export function useGettingStartedData(input: {
   const routeSchoolQueries = useQueries({
     queries: activeRoutes.map((r) => ({
       queryKey: ["/api/routes", r.id, "schools"],
-      enabled: input.enabled,
+      enabled: input.enabled && (!input.decided || input.tabOpen),
+      refetchOnWindowFocus: false,
       retry: false,
     })),
   });
   const parentsQuery = useQuery<unknown>({
     queryKey: ["/api/admin/parents"],
-    enabled: input.enabled,
+    enabled: input.enabled && input.tabOpen,
+    refetchOnWindowFocus: false,
     retry: false,
   });
 
@@ -181,8 +190,7 @@ export function useGettingStartedData(input: {
   const loaded = input.enabled
     && company !== null
     && [input.schools, input.buses, input.routes, input.activeDrivers, input.students].every(Array.isArray)
-    && routeSchoolQueries.every((q) => q.isFetched)
-    && parentsQuery.isFetched;
+    && routeSchoolQueries.every((q) => q.isFetched);
 
   return { data, loaded };
 }
