@@ -1785,8 +1785,8 @@ export default function DriverDashboard() {
             {/* Q383a: on duty only; information, no button */}
             {isOnDuty && (
               <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-blue-900" data-testid="banner-keep-screen-open">
-                <p className="font-medium">Keep this screen open while driving.</p>
-                <p className="text-sm">Your phone stays awake so families can see the bus. Locking the phone or switching apps stops the bus location.</p>
+                <p className="font-medium">Leave this screen open, then put the phone down.</p>
+                <p className="text-sm">Don't touch it while driving. The screen stays on so families can see the bus. Locking the phone or switching apps stops the bus location.</p>
               </div>
             )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

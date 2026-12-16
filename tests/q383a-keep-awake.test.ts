@@ -91,9 +91,11 @@ describe('Q383a driver-dashboard source pins', () => {
 
   it('the banner is inside the overview tab, after RouteSkipBanner and PushPermissionCard, and gated on isOnDuty (red if it shows off duty too)', () => {
     const overview = between('<TabsContent value="overview">', '</TabsContent>');
-    const banner = 'Keep this screen open while driving.';
+    const banner = 'Leave this screen open, then put the phone down.';
     expect(overview).toContain(banner);
-    expect(overview).toContain('Your phone stays awake so families can see the bus. Locking the phone or switching apps stops the bus location.');
+    expect(overview).toContain("Don't touch it while driving. The screen stays on so families can see the bus. Locking the phone or switching apps stops the bus location.");
+    // Q383b: the old title is gone (it read as a mixed message next to "Drive safely").
+    expect(src).not.toContain('Keep this screen open while driving.');
     const order = ['<RouteSkipBanner />', '<PushPermissionCard role="driver" />', banner].map((s) => overview.indexOf(s));
     expect(order.every((x) => x >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
