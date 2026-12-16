@@ -12,7 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 vi.mock('../server/storage', () => ({ storage: {} }));
 vi.mock('../server/pushService', () => ({ pushService: {} }));
 
-import { logParentSkip, resetParentSkipLog, parentSkipLogSize, PARENT_SKIP_LOG_CAP } from '../server/pushEvents';
+import { logParentSkip, resetParentSkipLog, parentSkipLogSize, PARENT_SKIP_LOG_CAP, SKIP_LOG_ID_MAX } from '../server/pushEvents';
 
 // Made-up ids only.
 const IDS = { companyId: 'co-q387', routeId: 'route-q387', studentId: 'student-q387', busId: 'bus-q387' };
@@ -77,5 +77,53 @@ describe('Q387 logParentSkip', () => {
     logParentSkip('E1', 'no_recipients', { companyId: 'co-q387', routeId: 'route-0' }, 'UTC', NOON);
     expect(parentSkipLogSize()).toBe(2);
     expect(lines()).toHaveLength(PARENT_SKIP_LOG_CAP + 2);
+  });
+});
+
+describe('Q387b logParentSkip id cleaning, local day and driverId', () => {
+  it('a 500-character id with a newline is logged cut to 64 characters with no newline (red if the 64-character cut or the control-character strip is removed)', () => {
+    const long = 'x'.repeat(30) + '\n' + 'y'.repeat(469);
+    expect(long).toHaveLength(500);
+    logParentSkip('E1', 'no_route', { companyId: 'co-q387', routeId: long }, 'UTC', NOON);
+    const routeId = (lines()[0][1] as { routeId: string }).routeId;
+    expect(routeId).toHaveLength(SKIP_LOG_ID_MAX);
+    expect(SKIP_LOG_ID_MAX).toBe(64);
+    expect(routeId).not.toMatch(/[\r\n]/);
+    expect(routeId).toBe('x'.repeat(30) + 'y'.repeat(34));
+  });
+
+  it('the once-per-day key uses the cleaned id: two ids equal in their first 64 characters log once', () => {
+    const base = 's'.repeat(64);
+    logParentSkip('E4', 'student_not_on_route', { companyId: 'co-q387', studentId: base + 'A' }, 'UTC', NOON);
+    logParentSkip('E4', 'student_not_on_route', { companyId: 'co-q387', studentId: base + 'B' }, 'UTC', NOON);
+    expect(lines()).toHaveLength(1);
+  });
+
+  it('an id that is only control characters is logged as null', () => {
+    logParentSkip('E4', 'student_not_on_route', { companyId: 'co-q387', studentId: '\n\r\t' }, 'UTC', NOON);
+    expect((lines()[0][1] as { studentId: string | null }).studentId).toBeNull();
+  });
+
+  it('two calls 1 minute apart across UTC midnight but on the same Chicago day log once (red if the key goes back to the UTC date)', () => {
+    const beforeUtcMidnight = new Date('2026-12-15T23:59:30Z'); // 17:59 in Chicago
+    const afterUtcMidnight = new Date('2026-12-16T00:00:30Z'); // 18:00 in Chicago, same day
+    logParentSkip('E1', 'not_on_duty', IDS, 'America/Chicago', beforeUtcMidnight);
+    logParentSkip('E1', 'not_on_duty', IDS, 'America/Chicago', afterUtcMidnight);
+    expect(lines()).toHaveLength(1);
+  });
+
+  it('driverId is logged when passed, cleaned the same way, and left out when not passed', () => {
+    logParentSkip('E2', 'not_on_duty', { companyId: 'co-q387', driverId: 'driver-q387\n' }, 'UTC', NOON);
+    logParentSkip('E2', 'no_route', { companyId: 'co-q387' }, 'UTC', NOON);
+    expect(lines()[0][1]).toEqual({
+      event: 'E2', reason: 'not_on_duty', companyId: 'co-q387', routeId: null, studentId: null, busId: null, driverId: 'driver-q387',
+    });
+    expect(lines()[1][1]).not.toHaveProperty('driverId');
+  });
+
+  it('two drivers refused the same way in one company on one day each log a line (driverId is in the key)', () => {
+    logParentSkip('BT', 'not_on_duty', { companyId: 'co-q387', driverId: 'driver-q387-1' }, 'UTC', NOON);
+    logParentSkip('BT', 'not_on_duty', { companyId: 'co-q387', driverId: 'driver-q387-2' }, 'UTC', NOON);
+    expect(lines()).toHaveLength(2);
   });
 });
