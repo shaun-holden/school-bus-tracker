@@ -27,9 +27,25 @@ export function isBusStale(
   return nowMs - last.getTime() > BUS_STALE_MS;
 }
 
-/** The phone's local clock time, e.g. "3:56 PM"; "" for a missing or invalid time. */
-export function formatClockTime(lastUpdated: Date | string | null | undefined): string {
+/**
+ * The phone's local clock time, e.g. "3:56 PM". When the time is not today on the
+ * phone's calendar (Q385e), the short weekday and date go first: "Mon Dec 14, 3:56 PM".
+ * "" for a missing or invalid time.
+ */
+export function formatClockTime(
+  lastUpdated: Date | string | null | undefined,
+  now: Date | number = Date.now(),
+): string {
   const last = parseBusTime(lastUpdated);
   if (!last) return "";
-  return last.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = last.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const today = typeof now === "number" ? new Date(now) : now;
+  const sameDay =
+    last.getFullYear() === today.getFullYear() &&
+    last.getMonth() === today.getMonth() &&
+    last.getDate() === today.getDate();
+  if (sameDay) return time;
+  const weekday = last.toLocaleDateString([], { weekday: "short" });
+  const month = last.toLocaleDateString([], { month: "short" });
+  return `${weekday} ${month} ${last.getDate()}, ${time}`;
 }

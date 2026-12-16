@@ -454,7 +454,8 @@ export default function LiveTrackingCard() {
                     </div>
                     <div className="text-center p-4 bg-green-50 rounded-lg">
                       <div className="text-2xl font-bold text-green-600" data-testid="current-speed">
-                        {bus.speed ? `${parseFloat(bus.speed).toFixed(0)} mph` : '--'}
+                        {/* Q385e: a silent bus never shows a speed (a parked bus keeps its last one) */}
+                        {!isStale && bus.speed ? `${parseFloat(bus.speed).toFixed(0)} mph` : '--'}
                       </div>
                       <div className="text-sm text-gray-600">Current Speed</div>
                     </div>

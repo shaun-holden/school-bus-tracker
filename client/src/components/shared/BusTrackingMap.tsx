@@ -228,7 +228,8 @@ export function BusTrackingMap({
                     <span className="ml-auto">{getDriverName(bus)}</span>
                   </div>
                   
-                  {bus.speed && parseFloat(bus.speed) > 0 && (
+                  {/* Q385e: no Speed row for a silent bus */}
+                  {!isStale && bus.speed && parseFloat(bus.speed) > 0 && (
                     <div className="flex items-center justify-between">
                       <span className="text-gray-600">Speed:</span>
                       <span>{parseFloat(bus.speed).toFixed(1)} mph</span>

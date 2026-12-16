@@ -44,8 +44,31 @@ describe("isBusStale (Q385c): more than 2 minutes since the last location", () =
 describe("formatClockTime (Q385c)", () => {
   it("returns the hour and the 2-digit minute", () => {
     const d = new Date(2026, 11, 15, 15, 6);
-    const text = formatClockTime(d.toISOString());
+    const text = formatClockTime(d.toISOString(), new Date(2026, 11, 15, 16, 0));
     expect(text).toMatch(/\b(3|15):06\b/);
+  });
+
+  it("Q385e: today → time only, no weekday or date", () => {
+    const now = new Date(2026, 11, 15, 16, 0);
+    const text = formatClockTime(new Date(2026, 11, 15, 15, 56).toISOString(), now);
+    expect(text).toMatch(/^(3:56|15:56)/);
+    expect(text).not.toMatch(/Mon|Tue|Dec|14|15,/);
+  });
+
+  it("Q385e: another day (yesterday) → short weekday and date first, e.g. Mon Dec 14, 3:56 PM", () => {
+    const now = new Date(2026, 11, 15, 8, 0);
+    const last = new Date(2026, 11, 14, 15, 56);
+    const text = formatClockTime(last.toISOString(), now);
+    const weekday = last.toLocaleDateString([], { weekday: "short" });
+    const month = last.toLocaleDateString([], { month: "short" });
+    expect(text.startsWith(`${weekday} ${month} 14, `)).toBe(true);
+    expect(text).toMatch(/(3|15):56/);
+  });
+
+  it("Q385e: same clock day number in another month or year is still another day", () => {
+    const now = new Date(2026, 11, 15, 16, 0);
+    expect(formatClockTime(new Date(2026, 10, 15, 15, 56).toISOString(), now)).toContain(" 15, ");
+    expect(formatClockTime(new Date(2025, 11, 15, 15, 56).toISOString(), now)).toContain(" 15, ");
   });
 
   it("returns an empty string for a missing or invalid time", () => {
@@ -80,6 +103,21 @@ describe("parent card and map popup (source pins)", () => {
     expect(MAP).toContain('{isStale ? "Not updating" : bus.status.replace(\'_\', \' \')}');
     expect(CARD).toContain("isStale={isStale}");
     expect(ADMIN).not.toContain("isStale");
+  });
+
+  it("Q385e: a stale bus with speed 35 shows -- in the speed tile (stale check in the tile)", () => {
+    const tile = CARD.slice(CARD.indexOf('data-testid="current-speed"'), CARD.indexOf("Current Speed</div>"));
+    expect(tile).toContain("{!isStale && bus.speed ? `${parseFloat(bus.speed).toFixed(0)} mph` : '--'}");
+    // The same expression, evaluated for a stale bus whose database row kept speed 35.
+    const show = (isStale: boolean, speed: string | null) =>
+      !isStale && speed ? `${parseFloat(speed).toFixed(0)} mph` : "--";
+    expect(show(true, "35")).toBe("--");
+    expect(show(false, "35")).toBe("35 mph");
+  });
+
+  it("Q385e: the map popup's Speed row is gated on !isStale", () => {
+    expect(MAP).toContain("{!isStale && bus.speed && parseFloat(bus.speed) > 0 && (");
+    expect(MAP.match(/<span className="text-gray-600">Speed:<\/span>/g)?.length).toBe(1);
   });
 
   it("the No bus assigned texts stay exactly as they were", () => {
