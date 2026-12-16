@@ -5,6 +5,7 @@ import { Wrench, AlertTriangle, Bus, Loader2, MapPin, CheckCircle2, Clock, Refre
 import { Button } from "@/components/ui/button";
 import { formatDistanceToNow } from "date-fns";
 import { BusTrackingMap } from "@/components/shared/BusTrackingMap";
+import { isBusStale, formatClockTime, parseBusTime } from "@/lib/busStale";
 
 interface ChildBusData {
   student: {
@@ -232,6 +233,10 @@ export default function LiveTrackingCard() {
         const statusDisplay = getStatusDisplay(busStatus);
         const isMaintenanceMode = busStatus === "maintenance";
         const isEmergencyMode = busStatus === "emergency";
+        // Q385c: no location for over 2 minutes reads "Not updating" (maintenance and
+        // emergency keep their own notices). lastSeen is the bus's own last update.
+        const lastSeen = parseBusTime(bus?.lastUpdated);
+        const isStale = !!bus && !isMaintenanceMode && !isEmergencyMode && isBusStale(bus.lastUpdated);
 
         const checkInStatus = getCheckInStatusForStudent(student.id);
 
@@ -251,7 +256,16 @@ export default function LiveTrackingCard() {
                   </div>
                 </div>
                 <div className="flex items-center">
-                  {bus ? (
+                  {bus && isStale ? (
+                    <div className="flex flex-col items-end" data-testid="bus-not-updating">
+                      <Badge variant="outline" className="bg-gray-100 text-gray-700 border-gray-300">
+                        Not updating
+                      </Badge>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Not updating since {formatClockTime(bus.lastUpdated)}
+                      </p>
+                    </div>
+                  ) : bus ? (
                     <>
                       {isMaintenanceMode ? (
                         <Wrench className="w-4 h-4 mr-2 text-orange-500" />
@@ -324,7 +338,9 @@ export default function LiveTrackingCard() {
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
                         <span className="text-xs text-gray-500">
-                          {dataUpdatedAt ? `Updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}` : ''}
+                          {lastSeen
+                            ? `Updated: ${formatDistanceToNow(lastSeen, { addSuffix: true })}`
+                            : dataUpdatedAt ? `Updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}` : ''}
                         </span>
                         <Badge variant="outline" className="text-xs">Auto-refresh: 30s</Badge>
                       </div>
@@ -357,6 +373,7 @@ export default function LiveTrackingCard() {
                         height="200px"
                         center={[parseFloat(bus.latitude), parseFloat(bus.longitude)]}
                         zoom={14}
+                        isStale={isStale}
                       />
                     ) : (
                       <div className="bg-gray-100 rounded-lg h-48 flex items-center justify-center">
@@ -437,7 +454,8 @@ export default function LiveTrackingCard() {
                     </div>
                     <div className="text-center p-4 bg-green-50 rounded-lg">
                       <div className="text-2xl font-bold text-green-600" data-testid="current-speed">
-                        {bus.speed ? `${parseFloat(bus.speed).toFixed(0)} mph` : '--'}
+                        {/* Q385e: a silent bus never shows a speed (a parked bus keeps its last one) */}
+                        {!isStale && bus.speed ? `${parseFloat(bus.speed).toFixed(0)} mph` : '--'}
                       </div>
                       <div className="text-sm text-gray-600">Current Speed</div>
                     </div>
