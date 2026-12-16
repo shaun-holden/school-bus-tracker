@@ -17,6 +17,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@capacitor-community/keep-awake": "8.0.1",
     "@capacitor/android": "8.6.2",
     "@capacitor/app": "^8.0.1",
     "@capacitor/cli": "8.6.2",
