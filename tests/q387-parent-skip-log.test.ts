@@ -5,6 +5,13 @@
 //
 // Each title names the clause whose deletion (or change) turns it red.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+
+// Q387c: pushEvents imports storage → db, which throws without a database
+// URL (CI's unit step has none). Mock both before the import, like
+// tests/push-payloads.test.ts; logParentSkip uses neither.
+vi.mock('../server/storage', () => ({ storage: {} }));
+vi.mock('../server/pushService', () => ({ pushService: {} }));
+
 import { logParentSkip, resetParentSkipLog, parentSkipLogSize, PARENT_SKIP_LOG_CAP } from '../server/pushEvents';
 
 // Made-up ids only.
