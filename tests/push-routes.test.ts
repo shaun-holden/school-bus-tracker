@@ -88,8 +88,9 @@ describe("shouldOfferPush: parent/driver on native only", () => {
     expect(shouldOfferPush({ role: "driver" }, false)).toBe(false);
   });
 
-  it("driver_admin, admin, master_admin, no role, no user → false (role allow-list)", () => {
-    for (const role of ["driver_admin", "admin", "master_admin", null, undefined, ""]) {
+  it("admin, master_admin, no role, no user → false (role allow-list)", () => {
+    // Q391a: driver_admin is now offered push (tests/q391ab-q392-client.test.ts).
+    for (const role of ["admin", "master_admin", null, undefined, ""]) {
       expect(shouldOfferPush({ role }, true)).toBe(false);
     }
     expect(shouldOfferPush(null, true)).toBe(false);
@@ -102,12 +103,12 @@ describe("shouldOfferPush: parent/driver on native only", () => {
   });
 });
 
-describe("shouldOfferWebPush (Q61): parent/driver only, no native flag", () => {
+describe("shouldOfferWebPush (Q61, Q391a): parent/driver/driver_admin only, no native flag", () => {
   it.each([
     ["parent", undefined, true],
     ["driver", undefined, true],
     ["admin", undefined, false],
-    ["driver_admin", undefined, false],
+    ["driver_admin", undefined, true],
     ["master_admin", undefined, false],
     ["master_admin", true, false],
     ["parent", true, false],

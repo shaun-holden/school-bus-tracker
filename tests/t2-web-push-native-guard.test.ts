@@ -131,7 +131,6 @@ describe("use-web-push (web and native push never both run; prompt only from a t
 
   it.each([
     [{ id: "u-admin", role: "admin" }],
-    [{ id: "u-dadmin", role: "driver_admin" }],
     [{ id: "u-master", role: "master_admin" }],
     [{ id: "u-imp", role: "parent", _masterAdminImpersonating: true }],
     [null],

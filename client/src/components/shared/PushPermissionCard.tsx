@@ -14,7 +14,7 @@ const TEXT: Record<"parent" | "driver", string> = {
 /**
  * Soft ask for push, on the phone app (useNativePush) and on the web
  * (useWebPush, Q61). Shows only when the permission is not yet asked (or
- * denied) for a logged-in parent or driver. The OS or browser prompt comes
+ * denied) for a logged-in parent, driver or Driver + Admin. The OS or browser prompt comes
  * only from "Turn on".
  */
 export function PushPermissionCard({ role }: { role: "parent" | "driver" }) {
@@ -46,7 +46,7 @@ export function PushPermissionCard({ role }: { role: "parent" | "driver" }) {
             {state === "denied" ? (
               <p className="text-sm text-gray-600 mt-1">
                 {isNative
-                  ? "Notifications are off. Turn them on in Settings > School Bus Tracker."
+                  ? "Alerts are off for this app. Turn them on in your phone's Settings."
                   : "Notifications are blocked for this site. Allow them in your browser's site settings."}
               </p>
             ) : (
