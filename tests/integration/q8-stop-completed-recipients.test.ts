@@ -95,10 +95,13 @@ describe('Q8 A4 recipients', () => {
 });
 
 // Round 2 (SHELL mutations 2c, 3b): a fresh completion of stopA1 on routeA.
+// Q393a decision A: notices are written only on the first completion of the
+// day, so the earlier completion is removed too (the re-tap is a first again).
 describe('Q8 round 2: stop-completed recipients, parent company and role', () => {
   const rowsNow = stopRows;
   beforeAll(async () => {
     await h.db.delete(systemNotifications).where(eq(systemNotifications.title, TITLE));
+    await h.db.delete(routeStopCompletions).where(eq(routeStopCompletions.routeStopId, h.ids.stopA1));
     const res = await driverA.post(URL).send({ routeId: h.ids.routeA, routeStopId: h.ids.stopA1, stopSequence: 1 });
     expect(res.status).toBe(200);
   });

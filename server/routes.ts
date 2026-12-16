@@ -19,7 +19,10 @@ import {
   createRouteSkipBodySchema,
   type RouteSkip,
   type User,
+  type Trip,
+  type TripEvent,
 } from "@shared/schema";
+import { tripLocalDate } from "./tripDay";
 import { z } from "zod";
 import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -161,6 +164,115 @@ function companyToday(company: { timezone?: string | null } | null | undefined):
   } catch (e) {
     if (e instanceof RangeError) return new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC' }).format(new Date());
     throw e;
+  }
+}
+
+// ============ Q393a: trip record helpers ============
+
+// The one log line of the trip record (where + an error code, nothing else).
+function logTripFailure(where: string, code: string): void {
+  console.error("Trip record write failed:", where, code);
+}
+
+// A copy of the person's name for the record (first + last), or null.
+function tripPersonName(u: { firstName?: string | null; lastName?: string | null }): string | null {
+  const name = `${u.firstName || ''} ${u.lastName || ''}`.trim();
+  return name ? name.slice(0, 200) : null;
+}
+
+type TripEventDto = Pick<TripEvent,
+  'id' | 'eventType' | 'routeStopId' | 'schoolId' | 'placeName' | 'plannedOrder' | 'occurredAt'
+  | 'recordedAt' | 'recordedByName' | 'source' | 'reason' | 'replacesEventId'>;
+type TripDto = Pick<Trip,
+  'id' | 'run' | 'localDate' | 'routeId' | 'busId' | 'status' | 'startedAt' | 'endedAt'
+  | 'childrenCheckedAt' | 'childrenCheckedByName'> & { events: TripEventDto[] };
+
+// Never companyId, and no user id other than the event ids.
+function toTripEventDto(e: TripEvent): TripEventDto {
+  return {
+    id: e.id,
+    eventType: e.eventType,
+    routeStopId: e.routeStopId,
+    schoolId: e.schoolId,
+    placeName: e.placeName,
+    plannedOrder: e.plannedOrder,
+    occurredAt: e.occurredAt,
+    recordedAt: e.recordedAt,
+    recordedByName: e.recordedByName,
+    source: e.source,
+    reason: e.reason,
+    replacesEventId: e.replacesEventId,
+  };
+}
+function toTripDto(trip: Trip, events: TripEvent[]): TripDto {
+  const sorted = [...events].sort((a, b) =>
+    a.occurredAt.getTime() - b.occurredAt.getTime() || a.recordedAt.getTime() - b.recordedAt.getTime());
+  return {
+    id: trip.id,
+    run: trip.run,
+    localDate: trip.localDate,
+    routeId: trip.routeId,
+    busId: trip.busId,
+    status: trip.status,
+    startedAt: trip.startedAt,
+    endedAt: trip.endedAt,
+    childrenCheckedAt: trip.childrenCheckedAt,
+    childrenCheckedByName: trip.childrenCheckedByName,
+    events: sorted.map(toTripEventDto),
+  };
+}
+
+// The caller's open trip of TODAY (company day) with no child check yet: the
+// I3 rule blocks Arrived at Homebase and going off duty while one exists. An
+// open trip of an earlier day never blocks.
+async function tripBlockingHomebase(user: { id: string; companyId: string | null }): Promise<boolean> {
+  const trip = await storage.getOpenTripForDriver(user.id);
+  if (!trip || trip.childrenCheckedAt) return false;
+  const company = await storage.getCompanyById(trip.companyId);
+  return trip.localDate === tripLocalDate(company?.timezone);
+}
+
+// After the bus is back: closes the caller's open trip when its child check is
+// done (whatever the journey's homebase stamp says). Never fails the request.
+async function closeOpenTripAtHomebase(user: { id: string; firstName?: string | null; lastName?: string | null }): Promise<void> {
+  const trip = await storage.getOpenTripForDriver(user.id);
+  if (!trip || !trip.childrenCheckedAt) return;
+  const closed = await storage.closeTrip(trip.id, { id: user.id, name: tripPersonName(user) });
+  if (!closed) logTripFailure('close', 'no_result');
+}
+
+// Q393a Goal 4: an existing handler adds its event to the caller's open trip
+// (only when one is open; once per stop or school per trip). The place name
+// and planned order are copied now. A failure is logged and never fails the
+// request.
+async function appendToOpenTrip(
+  user: { id: string; firstName?: string | null; lastName?: string | null },
+  eventType: 'stop_arrive' | 'stop_depart' | 'school_arrive' | 'school_depart',
+  place: { routeStopId?: string; schoolId?: string },
+): Promise<void> {
+  try {
+    const trip = await storage.getOpenTripForDriver(user.id);
+    if (!trip) return;
+    let placeName: string | null = null;
+    let plannedOrder: number | null = null;
+    if (place.routeStopId) {
+      const stop = await storage.getRouteStopById(place.routeStopId);
+      placeName = stop?.name ?? null;
+      plannedOrder = stop?.order ?? null;
+    } else if (place.schoolId) {
+      const school = await storage.getSchoolById(place.schoolId);
+      placeName = school?.name ?? null;
+    }
+    const added = await storage.addTripEventOnce(trip.id, eventType, place, {
+      placeName: placeName ? placeName.slice(0, 200) : null,
+      plannedOrder,
+      recordedById: user.id,
+      recordedByName: tripPersonName(user),
+      source: 'tap',
+    });
+    if (!added) logTripFailure(eventType, 'no_result');
+  } catch (error) {
+    logTripFailure(eventType, errorCode(error));
   }
 }
 
@@ -3172,6 +3284,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({ id: user.id, isOnDuty: user.isOnDuty, dutyStartTime: user.dutyStartTime });
       }
 
+      // Q393a I3: going off duty with an open trip of today needs its child
+      // check first. Nothing is written.
+      const goingOff = !desired && !!user.isOnDuty;
+      if (goingOff && !isMasterAdminUser(user) && await tripBlockingHomebase(user)) {
+        return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
+      }
+
       // If driver is going off duty, create shift report
       if (!isOnDuty && user.isOnDuty && user.dutyStartTime) {
         // Hoisted out of the shift-report try below so the journey-completion
@@ -3306,6 +3425,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Continue with duty status update even if reset fails
         }
         shiftSummary = summary;
+      }
+
+      // Q393a: going off duty is also arriving at homebase: close the checked
+      // trip (the journey is stamped directly above, not through the endpoint).
+      if (goingOff && !isMasterAdminUser(user)) {
+        await closeOpenTripAtHomebase(user);
       }
       
       const updatedData = {
@@ -4163,6 +4288,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const tz = company?.timezone || 'UTC';
       const { visit, created } = await storage.recordSchoolArrival(userId, schoolId, routeId, tz, routeCompanyId);
 
+      // Q393a: the open trip (if any) gets its school_arrive once, even when
+      // today's visit already existed (a PM trip).
+      await appendToOpenTrip(user, 'school_arrive', { schoolId });
+
       // Update bus journey with arrive_school event
       try {
         const assignedBus = await storage.getBusByDriverId(userId);
@@ -4181,7 +4310,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const school = await storage.getSchoolById(schoolId);
         const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { schoolId });
         if (recipients.length === 0) logParentSkip('E2', 'no_recipients', { companyId: routeCompanyId, routeId }, tz);
-        if (recipients.length > 0) {
+        // Q393a decision A: in-app notices only on the first arrival of the day.
+        if (created && recipients.length > 0) {
           await storage.createSystemNotifications(recipients.map(r => ({
             companyId: routeCompanyId,
             senderId: userId,
@@ -4253,6 +4383,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!today || !visit) {
         return res.status(404).json({ message: "Visit not found" });
       }
+
+      // Q393a: the open trip (if any) gets its school_depart once, also on a
+      // second departure of the same visit.
+      await appendToOpenTrip(user, 'school_depart', { schoolId: visit.schoolId });
 
       // Update bus journey with depart_school event
       try {
@@ -4335,6 +4469,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - drivers only" });
       }
 
+      // Q393a I3: an open trip of today needs its child check first. Nothing
+      // is written.
+      if (await tripBlockingHomebase(user)) {
+        return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
+      }
+
       const assignedBus = await storage.getBusByDriverId(userId);
       if (!assignedBus) {
         return res.status(400).json({ message: "No bus assigned to driver" });
@@ -4350,6 +4490,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const updated = await storage.updateJourneyEvent(todayJourney.id, 'arrive_homebase');
+      // Q393a: close the checked trip, even when the journey's homebase time
+      // was already stamped (once per day, so a PM trip finds it set).
+      await closeOpenTripAtHomebase(user);
       res.json(updated);
     } catch (error) {
       console.error("Error recording arrive-homebase:", errorCode(error));
@@ -6159,12 +6302,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         stopSequence,
       }, tz);
 
+      // Q393a: the open trip (if any) gets its stop_arrive once, even when this
+      // is not the first completion of the day (a PM trip).
+      await appendToOpenTrip(user, 'stop_arrive', { routeStopId });
+
       // Notify parents of this route's students at this stop (one bulk insert).
       // A notify failure must not 500 after the completion was written.
+      // Q393a decision A: in-app notices only on the first completion of the day.
       try {
         const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { stopId: routeStopId });
         if (recipients.length === 0) logParentSkip('E1', 'no_recipients', { companyId: routeCompanyId, routeId, busId: driverBus.id }, tz);
-        if (recipients.length > 0) {
+        if (first && recipients.length > 0) {
           await storage.createSystemNotifications(recipients.map(r => ({
             companyId: routeCompanyId,
             senderId: userId,
@@ -6190,6 +6338,339 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error marking stop as completed:", errorCode(error));
       res.status(500).json({ message: "Failed to mark stop" });
+    }
+  });
+
+  // ============ Q393a: TRIP RECORD ROUTES ============
+  // Driver and driver_admin only: a master admin (impersonating or not) gets
+  // 403 (isDriverRole lets master_admin through, so it is refused by name).
+
+  // The caller as a trip driver, or null after a 403.
+  async function tripDriverCaller(req: any, res: any): Promise<User | null> {
+    const user = await getCaller(req);
+    if (!user || !isDriverRole(user.role) || isMasterAdminUser(user)) {
+      res.status(403).json({ message: "Only drivers can record trips" });
+      return null;
+    }
+    return user;
+  }
+
+  // The mark-stop-completed guards: on duty, the assigned route, the route in
+  // the caller's company. null = answer 404.
+  async function tripDriverRoute(user: User, routeId: string) {
+    if (!user.isOnDuty || routeId !== user.assignedRouteId) return null;
+    const route = await storage.getRouteById(routeId);
+    if (!route || !route.companyId || isOutsideCallerTenant(user, route.companyId)) return null;
+    return { ...route, companyId: route.companyId };
+  }
+
+  // The school is on the route (route.schoolId, routeSchools or a stop's
+  // schoolId) and in the route's company.
+  async function isSchoolOnRoute(route: { id: string; schoolId: string | null; companyId: string }, schoolId: string): Promise<boolean> {
+    let onRoute = route.schoolId === schoolId;
+    if (!onRoute) onRoute = (await storage.getSchoolsByRouteId(route.id)).some(s => s.id === schoolId);
+    if (!onRoute) onRoute = (await storage.getStopsByRouteId(route.id)).some(s => s.schoolId === schoolId);
+    return onRoute && (await isSchoolInCompany(schoolId, route.companyId));
+  }
+
+  // The caller's own trip in the caller's company, with its events; null = 404.
+  async function callerTrip(user: User, tripId: string) {
+    const found = await storage.getTripWithEvents(tripId);
+    if (!found || found.trip.driverId !== user.id) return null;
+    if (!user.companyId || found.trip.companyId !== user.companyId) return null;
+    return found;
+  }
+
+  async function tripDtoById(tripId: string): Promise<TripDto | null> {
+    const found = await storage.getTripWithEvents(tripId);
+    return found ? toTripDto(found.trip, found.events) : null;
+  }
+
+  const startTripBodySchema = z.object({
+    routeId: z.string().min(1),
+    run: z.enum(['am', 'pm']),
+  }).strict();
+
+  app.post('/api/driver/trips/start', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await tripDriverCaller(req, res);
+      if (!user) return;
+      const parsed = startTripBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Route and run are required" });
+      const { routeId, run } = parsed.data;
+      const route = await tripDriverRoute(user, routeId);
+      if (!route) return res.status(404).json({ message: "Route not found" });
+
+      const company = await storage.getCompanyById(route.companyId);
+      const bus = await storage.getBusByDriverId(user.id);
+      const started = await storage.startTrip({
+        companyId: route.companyId,
+        driverId: user.id,
+        driverName: tripPersonName(user),
+        busId: bus?.id ?? null,
+        busNumber: bus?.busNumber ? bus.busNumber.slice(0, 50) : null,
+        routeId,
+        routeName: route.name ? route.name.slice(0, 200) : null,
+        run,
+        localDate: tripLocalDate(company?.timezone),
+      });
+      if (!started) {
+        logTripFailure('start', 'no_result');
+        return res.status(500).json({ message: "Failed to start the trip" });
+      }
+      const trip = await tripDtoById(started.trip.id);
+      if (!trip) return res.status(500).json({ message: "Failed to start the trip" });
+      if (started.result === 'open') {
+        return res.status(409).json({ code: 'TRIP_OPEN', message: "A trip is already open", trip });
+      }
+      res.status(201).json({ trip });
+    } catch (error) {
+      logTripFailure('start', errorCode(error));
+      res.status(500).json({ message: "Failed to start the trip" });
+    }
+  });
+
+  app.get('/api/driver/trips/current', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await tripDriverCaller(req, res);
+      if (!user) return;
+      const open = await storage.getOpenTripForDriver(user.id);
+      if (!open || !user.companyId || open.companyId !== user.companyId) return res.json({ trip: null });
+      const trip = await tripDtoById(open.id);
+      res.json({ trip });
+    } catch (error) {
+      logTripFailure('current', errorCode(error));
+      res.status(500).json({ message: "Failed to load the trip" });
+    }
+  });
+
+  const stopSkipBodySchema = z.object({
+    routeId: z.string().min(1),
+    routeStopId: z.string().min(1).optional(),
+    schoolId: z.string().min(1).optional(),
+  }).strict().refine((b) => (b.routeStopId ? 1 : 0) + (b.schoolId ? 1 : 0) === 1);
+
+  // Decision H: "Skip this stop today". Saved in the trip record only: no
+  // parent push, no notices.
+  app.post('/api/driver/stop-skip', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await tripDriverCaller(req, res);
+      if (!user) return;
+      const parsed = stopSkipBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "A route and one stop or school are required" });
+      const { routeId, routeStopId, schoolId } = parsed.data;
+      const route = await tripDriverRoute(user, routeId);
+      if (!route) return res.status(404).json({ message: "Route not found" });
+
+      let placeName: string | null = null;
+      let plannedOrder: number | null = null;
+      if (routeStopId) {
+        const stop = await storage.getRouteStopById(routeStopId);
+        if (!stop || stop.routeId !== routeId) return res.status(404).json({ message: "Stop not found" });
+        placeName = stop.name;
+        plannedOrder = stop.order;
+      } else if (schoolId) {
+        if (!(await isSchoolOnRoute(route, schoolId))) return res.status(404).json({ message: "School not found" });
+        placeName = (await storage.getSchoolById(schoolId))?.name ?? null;
+      }
+
+      const open = await storage.getOpenTripForDriver(user.id);
+      if (!open || open.companyId !== route.companyId) {
+        return res.status(409).json({ code: 'NO_TRIP', message: "Tap Leave homebase first" });
+      }
+      const eventType = routeStopId ? 'stop_skip' : 'school_skip';
+      const place = routeStopId ? { routeStopId } : { schoolId };
+      const added = await storage.addTripEventOnce(open.id, eventType, place, {
+        placeName: placeName ? placeName.slice(0, 200) : null,
+        plannedOrder,
+        recordedById: user.id,
+        recordedByName: tripPersonName(user),
+        source: 'tap',
+      });
+      if (!added || added.result === 'not_found') {
+        logTripFailure(eventType, 'no_result');
+        return res.status(500).json({ message: "Failed to skip the stop" });
+      }
+      if (added.result === 'added') return res.json({ event: toTripEventDto(added.event) });
+      // A repeat tap: the event that is already there.
+      const found = await storage.getTripWithEvents(open.id);
+      const existing = found?.events.find(e => e.eventType === eventType
+        && (routeStopId ? e.routeStopId === routeStopId : e.schoolId === schoolId));
+      if (!existing) return res.status(500).json({ message: "Failed to skip the stop" });
+      res.json({ event: toTripEventDto(existing) });
+    } catch (error) {
+      logTripFailure('stop_skip', errorCode(error));
+      res.status(500).json({ message: "Failed to skip the stop" });
+    }
+  });
+
+  const stopDepartureBodySchema = z.object({
+    routeStopId: z.string().min(1),
+    routeId: z.string().min(1),
+  }).strict();
+
+  // Decision B: the bus left a pickup stop. The time is saved; no push, no notices.
+  app.post('/api/driver/stop-departure', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await tripDriverCaller(req, res);
+      if (!user) return;
+      const parsed = stopDepartureBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Route stop ID and route ID are required" });
+      const { routeStopId, routeId } = parsed.data;
+      const route = await tripDriverRoute(user, routeId);
+      if (!route) return res.status(404).json({ message: "Route not found" });
+      const stop = await storage.getRouteStopById(routeStopId);
+      if (!stop || stop.routeId !== routeId) return res.status(404).json({ message: "Stop not found" });
+
+      const company = await storage.getCompanyById(route.companyId);
+      const tz = company?.timezone || 'UTC';
+      const result = await storage.markStopDeparted(routeStopId, routeId, user.id, tz);
+      if (!result) {
+        logTripFailure('stop_departure', 'no_result');
+        return res.status(500).json({ message: "Failed to record the departure" });
+      }
+      if (result === 'not_arrived') return res.status(409).json({ code: 'NOT_ARRIVED', message: "Not arrived yet" });
+      await appendToOpenTrip(user, 'stop_depart', { routeStopId });
+      res.json({ success: true, result });
+    } catch (error) {
+      logTripFailure('stop_departure', errorCode(error));
+      res.status(500).json({ message: "Failed to record the departure" });
+    }
+  });
+
+  // I3: "I walked the bus and no child is on board". The caller's own open
+  // trip in the caller's company. Deliberately NO on-duty or assignedRouteId
+  // check: a mid-trip route change must never trap the driver (I3 blocks both
+  // homebase and going off duty).
+  app.post('/api/driver/trips/:id/children-checked', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await tripDriverCaller(req, res);
+      if (!user) return;
+      const found = await storage.getTripWithEvents(String(req.params.id));
+      if (!found || found.trip.driverId !== user.id) return res.status(404).json({ message: "Trip not found" });
+      if (!user.companyId || found.trip.companyId !== user.companyId) return res.status(404).json({ message: "Trip not found" });
+      const checked = await storage.markChildrenChecked(found.trip.id, { id: user.id, name: tripPersonName(user) });
+      if (!checked) {
+        logTripFailure('children_checked', 'no_result');
+        return res.status(500).json({ message: "Failed to save the check" });
+      }
+      if (checked.result === 'not_found') return res.status(404).json({ message: "Trip not found" });
+      if (checked.result === 'not_open') return res.status(409).json({ code: 'TRIP_NOT_OPEN', message: "This trip is closed" });
+      const trip = await tripDtoById(found.trip.id);
+      if (!trip) return res.status(500).json({ message: "Failed to save the check" });
+      res.json({ trip });
+    } catch (error) {
+      logTripFailure('children_checked', errorCode(error));
+      res.status(500).json({ message: "Failed to save the check" });
+    }
+  });
+
+  const adminCloseTripBodySchema = z.object({
+    reason: z.string().trim().min(3).max(200),
+  }).strict();
+
+  // 5b: the office closes a trip when the driver's phone died. The trip
+  // becomes incomplete with an admin_fix auto_closed event and the reason.
+  app.post('/api/admin/trips/:id/close', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || (user.role !== 'admin' && user.role !== 'driver_admin') || isMasterAdminUser(user)) {
+        return res.status(403).json({ message: "Admins only" });
+      }
+      const parsed = adminCloseTripBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "A reason of 3 to 200 characters is required" });
+      const found = await storage.getTripWithEvents(String(req.params.id));
+      if (!found || !user.companyId || found.trip.companyId !== user.companyId) {
+        return res.status(404).json({ message: "Trip not found" });
+      }
+      const closed = await storage.closeTripIncomplete(found.trip.id, { id: user.id, name: tripPersonName(user) }, parsed.data.reason);
+      if (!closed) {
+        logTripFailure('admin_close', 'no_result');
+        return res.status(500).json({ message: "Failed to close the trip" });
+      }
+      if (closed.result === 'not_found') return res.status(404).json({ message: "Trip not found" });
+      if (closed.result !== 'closed') return res.status(409).json({ code: 'TRIP_NOT_OPEN', message: "This trip is already closed" });
+      const trip = await tripDtoById(found.trip.id);
+      if (!trip) return res.status(500).json({ message: "Failed to close the trip" });
+      res.json({ trip });
+    } catch (error) {
+      logTripFailure('admin_close', errorCode(error));
+      res.status(500).json({ message: "Failed to close the trip" });
+    }
+  });
+
+  const LATE_EVENT_TYPES = ['stop_arrive', 'stop_depart', 'stop_skip', 'school_arrive', 'school_depart', 'school_skip'] as const;
+  const lateEventBodySchema = z.object({
+    eventType: z.enum(LATE_EVENT_TYPES),
+    routeStopId: z.string().min(1).optional(),
+    schoolId: z.string().min(1).optional(),
+    occurredAt: z.string().datetime({ offset: true }),
+    reason: z.string().trim().min(3).max(200),
+  }).strict().refine((b) => b.eventType.startsWith('stop_')
+    ? !!b.routeStopId && !b.schoolId
+    : !!b.schoolId && !b.routeStopId);
+
+  // I4: the driver adds a missed time the same (company) day, with a reason.
+  // Added as a new row (source late_driver); nothing is overwritten.
+  app.post('/api/driver/trips/:id/late-event', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await tripDriverCaller(req, res);
+      if (!user) return;
+      const parsed = lateEventBodySchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ message: "Event, place, time and a reason of 3 to 200 characters are required" });
+      const { eventType, routeStopId, schoolId, occurredAt, reason } = parsed.data;
+      if (!user.isOnDuty) return res.status(404).json({ message: "Trip not found" });
+      const found = await callerTrip(user, String(req.params.id));
+      if (!found) return res.status(404).json({ message: "Trip not found" });
+      const { trip } = found;
+
+      const company = await storage.getCompanyById(trip.companyId);
+      if (trip.localDate !== tripLocalDate(company?.timezone)) {
+        return res.status(409).json({ code: 'NOT_TODAY', message: "Only a trip of today can get a missed time" });
+      }
+      const at = new Date(occurredAt);
+      if (at.getTime() < trip.startedAt.getTime() || at.getTime() > Date.now()) {
+        return res.status(400).json({ message: "The time must be between the trip start and now" });
+      }
+
+      // The place must be on the trip's route.
+      const route = await storage.getRouteById(trip.routeId);
+      if (!route || !route.companyId || isOutsideCallerTenant(user, route.companyId)) {
+        return res.status(404).json({ message: "Route not found" });
+      }
+      let placeName: string | null = null;
+      let plannedOrder: number | null = null;
+      if (routeStopId) {
+        const stop = await storage.getRouteStopById(routeStopId);
+        if (!stop || stop.routeId !== trip.routeId) return res.status(404).json({ message: "Stop not found" });
+        placeName = stop.name;
+        plannedOrder = stop.order;
+      } else if (schoolId) {
+        if (!(await isSchoolOnRoute({ ...route, companyId: route.companyId }, schoolId))) {
+          return res.status(404).json({ message: "School not found" });
+        }
+        placeName = (await storage.getSchoolById(schoolId))?.name ?? null;
+      }
+
+      const event = await storage.addTripEvent(trip.id, trip.companyId, eventType, {
+        routeStopId: routeStopId ?? null,
+        schoolId: schoolId ?? null,
+        placeName: placeName ? placeName.slice(0, 200) : null,
+        plannedOrder,
+        occurredAt: at,
+        recordedById: user.id,
+        recordedByName: tripPersonName(user),
+        source: 'late_driver',
+        reason,
+      });
+      if (!event) {
+        logTripFailure('late_event', 'no_result');
+        return res.status(500).json({ message: "Failed to add the time" });
+      }
+      res.status(201).json({ event: toTripEventDto(event) });
+    } catch (error) {
+      logTripFailure('late_event', errorCode(error));
+      res.status(500).json({ message: "Failed to add the time" });
     }
   });
 

@@ -149,7 +149,7 @@ const ALLOW: Array<{ file: ServerFile; call: string; why: string }> = [
 // Per-file console-call counts. These move with real changes: update them
 // when a log line is deliberately added or removed.
 const COUNTS: Record<ServerFile, number> = {
-  'routes.ts': 219,
+  'routes.ts': 220,
   'app.ts': 5,
   'customAuth.ts': 15,
   'storage.ts': 20,
