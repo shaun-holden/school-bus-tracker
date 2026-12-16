@@ -221,6 +221,18 @@ export interface ParentSkipIds {
   // Q391c: push-level skips only.
   userId?: string;
   platform?: string;
+  // Q387b: the calling driver's own id, on driver refusals.
+  driverId?: string | null;
+}
+
+// Q387b: some ids come straight from a driver's request body (E1 routeId,
+// E4/E5 studentId) with no length limit. Every logged id goes through here:
+// a string, no control characters, at most 64 characters; empty → null.
+export const SKIP_LOG_ID_MAX = 64;
+function cleanLogId(v: unknown): string | null {
+  if (v === null || v === undefined) return null;
+  const s = String(v).replace(/[\u0000-\u001f\u007f-\u009f]/g, '').slice(0, SKIP_LOG_ID_MAX);
+  return s.length > 0 ? s : null;
 }
 
 // Once per (event, reason, company, studentId or routeId) per company day:
@@ -254,19 +266,32 @@ export function logParentSkip(
   timezone: string = 'UTC',
   now: Date = new Date(),
 ): void {
-  const subject = ids.studentId ?? ids.routeId ?? (ids.userId ? `${ids.userId}|${ids.platform ?? ''}` : '');
-  const key = `${event}|${reason}|${ids.companyId ?? ''}|${subject}|${localDate(timezone, now)}`;
+  // Q387b: the key and the line use the cleaned ids only.
+  const c = {
+    companyId: cleanLogId(ids.companyId),
+    routeId: cleanLogId(ids.routeId),
+    studentId: cleanLogId(ids.studentId),
+    busId: cleanLogId(ids.busId),
+    userId: cleanLogId(ids.userId),
+    platform: cleanLogId(ids.platform),
+    driverId: cleanLogId(ids.driverId),
+  };
+  const subject = c.studentId ?? c.routeId ?? (c.userId ? `${c.userId}|${c.platform ?? ''}` : '');
+  // Q387b: the company's local day (the tz the caller passes; UTC only when none).
+  const day = localDate(timezone || 'UTC', now);
+  const key = `${event}|${reason}|${c.companyId ?? ''}|${subject}|${c.driverId ?? ''}|${day}`;
   if (parentSkipSeen.has(key)) return;
   if (parentSkipSeen.size >= PARENT_SKIP_LOG_CAP) parentSkipSeen.clear();
   parentSkipSeen.add(key);
   console.log("Parent alert skipped", {
     event,
     reason,
-    companyId: ids.companyId ?? null,
-    routeId: ids.routeId ?? null,
-    studentId: ids.studentId ?? null,
-    busId: ids.busId ?? null,
-    ...(ids.userId ? { userId: ids.userId } : {}),
-    ...(ids.platform ? { platform: ids.platform } : {}),
+    companyId: c.companyId,
+    routeId: c.routeId,
+    studentId: c.studentId,
+    busId: c.busId,
+    ...(c.userId ? { userId: c.userId } : {}),
+    ...(c.platform ? { platform: c.platform } : {}),
+    ...(c.driverId ? { driverId: c.driverId } : {}),
   });
 }

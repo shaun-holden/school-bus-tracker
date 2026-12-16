@@ -2574,14 +2574,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
+      // Q390: an allow-list. A driver gets its own bus; an admin role or a
+      // master (impersonating or not) gets the company list; anyone else
+      // (parent, no role) gets [] (parents use /api/parent/children-buses).
       let buses;
       if (user.role === 'driver') {
         const bus = await storage.getBusByDriverId(userId);
         buses = bus ? [bus] : [];
-      } else {
+      } else if (isAdminRole(user.role) || isMasterAdminUser(user)) {
         const scope = companyScope(user);
         if (scope === null) return res.json([]);
         buses = await storage.getAllBuses(scope);
+      } else {
+        return res.json([]);
       }
 
       res.json(buses);
@@ -4121,7 +4126,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q114: isOnDuty is the authoritative off-duty block (the clock-off
       // assignedRouteId reset can be skipped or swallowed).
       if (!user.isOnDuty || !routeId) {
-        logParentSkip('E2', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId });
+        logParentSkip('E2', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, driverId: user.id, routeId });
         return res.status(400).json({ message: "No route assigned to driver" });
       }
 
@@ -4228,7 +4233,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // (Q114; same 404 as a missing visit).
       const existing = await storage.getSchoolVisitById(visitId);
       if (!user.isOnDuty || !existing || existing.driverId !== user.id) {
-        if (!user.isOnDuty) logParentSkip('E3', 'not_on_duty', { companyId: user.companyId, routeId: existing?.routeId });
+        if (!user.isOnDuty) logParentSkip('E3', 'not_on_duty', { companyId: user.companyId, driverId: user.id, routeId: existing?.routeId });
         return res.status(404).json({ message: "Visit not found" });
       }
 
@@ -4411,7 +4416,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Q114: off duty (even with a stale assignedRouteId) marks nothing.
       if (!user.isOnDuty || !routeId) {
-        logParentSkip('E4', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId });
+        logParentSkip('E4', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, driverId: user.id, routeId });
         return res.status(400).json({ message: "No route assigned to driver" });
       }
 
@@ -4431,7 +4436,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // by POSTing an arbitrary studentId.
       const student = await storage.getStudentById(studentId);
       if (!student || student.routeId !== routeId) {
-        logParentSkip('E4', 'student_not_on_route', { companyId: user.companyId, routeId, studentId });
+        logParentSkip('E4', 'student_not_on_route', { companyId: user.companyId, driverId: user.id, routeId, studentId });
         return res.status(404).json({ message: "Student not found on your route" });
       }
       // Q134: the shift route is NOT implicitly in the caller's company (an
@@ -4504,7 +4509,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const routeId = user.assignedRouteId;
       // Q114: on duty only; same 404 as a student off the shift route.
       if (!user.isOnDuty || !student || !routeId || student.routeId !== routeId) {
-        logParentSkip('E5', !user.isOnDuty ? 'not_on_duty' : !routeId ? 'no_route' : 'student_not_on_route', { companyId: user.companyId, routeId, studentId });
+        logParentSkip('E5', !user.isOnDuty ? 'not_on_duty' : !routeId ? 'no_route' : 'student_not_on_route', { companyId: user.companyId, driverId: user.id, routeId, studentId });
         return res.status(404).json({ message: "Student not found" });
       }
 
@@ -6110,7 +6115,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // failure is a 404 with nothing written. Q114: on duty only (isOnDuty is
       // authoritative; a stale assignedRouteId after a failed reset is refused).
       if (!user.isOnDuty || routeId !== user.assignedRouteId) {
-        logParentSkip('E1', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId });
+        logParentSkip('E1', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, driverId: user.id, routeId });
         return res.status(404).json({ message: "Route not found" });
       }
       const route = await storage.getRouteById(routeId);
@@ -6524,7 +6529,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // the authoritative duty flag, so an off-duty driver (routes.driverId still set,
       // or assignedRouteId left stale by a failed reset) is blocked either way.
       if (!user.isOnDuty || !user.assignedRouteId || routeId !== user.assignedRouteId) {
-        logParentSkip('BT', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, routeId: user.assignedRouteId });
+        logParentSkip('BT', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, driverId: user.id, routeId: user.assignedRouteId });
         return res.status(404).json({ message: "Check-in not found" });
       }
 
@@ -6594,7 +6599,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q102: an off-duty driver can't confirm drop-off or fire the "arrived
       // safely" notice. Same 404 as a missing check-in (mirrors confirm-boarded).
       if (!user.isOnDuty) {
-        logParentSkip('BT', 'not_on_duty', { companyId: user.companyId });
+        logParentSkip('BT', 'not_on_duty', { companyId: user.companyId, driverId: user.id });
         return res.status(404).json({ message: "Check-in not found" });
       }
 
