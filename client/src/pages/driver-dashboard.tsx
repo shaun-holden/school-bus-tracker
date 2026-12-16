@@ -391,6 +391,8 @@ export default function DriverDashboard() {
   const [isOnDuty, setIsOnDuty] = useState((user as any)?.isOnDuty || false);
   // Q384: Admin view while on duty asks first (location sending stops there).
   const [confirmAdminView, setConfirmAdminView] = useState(false);
+  // Q392: driving-safety popup before going on duty.
+  const [showSafetyDialog, setShowSafetyDialog] = useState(false);
   const [, navigate] = useLocation();
   const goToAdminView = () => {
     if ((user as any)?.id != null) writeLastView((user as any).id, 'admin');
@@ -1028,8 +1030,8 @@ export default function DriverDashboard() {
 
   const toggleDutyStatus = () => {
     if (!isOnDuty) {
-      // Show check-in dialog when going on duty
-      setShowCheckInDialog(true);
+      // Q392: going on duty shows the driving-safety popup first; its OK opens check-in
+      setShowSafetyDialog(true);
     } else {
       // Go off duty immediately
       toggleDutyMutation.mutate(false);
@@ -1766,6 +1768,8 @@ export default function DriverDashboard() {
           <TabsContent value="overview">
             {/* Q359: no-bus days (information only) */}
             <RouteSkipBanner />
+            {/* Q391b: the alert card on the main tab too, until alerts are on */}
+            <PushPermissionCard role="driver" />
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Current Route Status */}
               <Card>
@@ -2851,6 +2855,29 @@ export default function DriverDashboard() {
           </Form>
         </DialogContent>
       </Dialog>
+
+      {/* Q392: driving-safety popup; only OK goes on to check-in */}
+      <AlertDialog open={showSafetyDialog} onOpenChange={setShowSafetyDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Drive safely</AlertDialogTitle>
+            <AlertDialogDescription>
+              For safety, do not use the app while driving. Only use it when parked safely.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction
+              data-testid="button-safety-ok"
+              onClick={() => {
+                setShowSafetyDialog(false);
+                setShowCheckInDialog(true);
+              }}
+            >
+              OK
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Q384: on duty, Admin view asks first; staying is the default */}
       <AlertDialog open={confirmAdminView} onOpenChange={setConfirmAdminView}>
