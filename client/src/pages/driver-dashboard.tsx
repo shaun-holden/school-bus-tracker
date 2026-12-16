@@ -40,6 +40,7 @@ import { formatStoredDate } from "@/lib/localDate";
 import { dropoffState, dropoffErrorText } from "@/lib/dropoff";
 import { HelpCenter } from "@/components/shared/HelpCenter";
 import { RouteSkipBanner } from "@/components/driver/RouteSkipBanner";
+import { setKeepAwake } from "@/lib/keepAwake";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
 // (?view=driver), so a Driver + Admin gets a driver's data here while the
@@ -389,6 +390,17 @@ export default function DriverDashboard() {
     if (tab) setActiveTab(tab);
   }, [search]);
   const [isOnDuty, setIsOnDuty] = useState((user as any)?.isOnDuty || false);
+
+  // Q383a: the screen stays awake while on duty (the location timer stops
+  // when the phone locks). The cleanup lets it sleep again: off duty,
+  // leaving this screen, or logout (which unmounts it).
+  useEffect(() => {
+    if (!isOnDuty) return;
+    void setKeepAwake(true);
+    return () => {
+      void setKeepAwake(false);
+    };
+  }, [isOnDuty]);
   // Q384: Admin view while on duty asks first (location sending stops there).
   const [confirmAdminView, setConfirmAdminView] = useState(false);
   // Q392: driving-safety popup before going on duty.
@@ -1770,6 +1782,13 @@ export default function DriverDashboard() {
             <RouteSkipBanner />
             {/* Q391b: the alert card on the main tab too, until alerts are on */}
             <PushPermissionCard role="driver" />
+            {/* Q383a: on duty only; information, no button */}
+            {isOnDuty && (
+              <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-blue-900" data-testid="banner-keep-screen-open">
+                <p className="font-medium">Keep this screen open while driving.</p>
+                <p className="text-sm">Your phone stays awake so families can see the bus. Locking the phone or switching apps stops the bus location.</p>
+              </div>
+            )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Current Route Status */}
               <Card>
