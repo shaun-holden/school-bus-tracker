@@ -82,6 +82,8 @@ interface BusTrackingMapProps {
   center?: [number, number];
   zoom?: number;
   showOnlyActive?: boolean;
+  // Q385c: the parent card's silent bus; the popup badge reads "Not updating".
+  isStale?: boolean;
 }
 
 function MapBoundsUpdater({ buses }: { buses: BusData[] }) {
@@ -157,7 +159,8 @@ export function BusTrackingMap({
   height = "400px", 
   center = [33.749, -84.388],
   zoom = 10,
-  showOnlyActive = false
+  showOnlyActive = false,
+  isStale = false
 }: BusTrackingMapProps) {
   const busesWithLocation = useMemo(() => {
     let filtered = buses.filter(
@@ -208,7 +211,7 @@ export function BusTrackingMap({
                   <div className="flex items-center justify-between">
                     <span className="text-gray-600">Status:</span>
                     <Badge variant={getStatusBadgeVariant(bus.status) as any}>
-                      {bus.status.replace('_', ' ')}
+                      {isStale ? "Not updating" : bus.status.replace('_', ' ')}
                     </Badge>
                   </div>
                   
