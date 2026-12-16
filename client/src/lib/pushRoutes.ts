@@ -46,6 +46,7 @@ export function pushRoutes(type: unknown, role: string | null | undefined): stri
 
 // The driver dashboard's tab values (driver-dashboard.tsx <TabsTrigger value=…>).
 export const DRIVER_TABS = [
+  "run",
   "overview",
   "admin-requests",
   "students",
