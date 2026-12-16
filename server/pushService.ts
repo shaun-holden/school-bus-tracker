@@ -672,12 +672,30 @@ export class PushService {
     await this.sendToDevices(tokens, payload);
   }
 
-  // Send push notification to multiple users
-  async sendToUsers(userIds: string[], payload: PushPayload): Promise<void> {
+  // Send push notification to multiple users.
+  // Q391c: also says what was skipped, ids only (never a token): noDevice =
+  // users with no active token; providerOff = tokens whose provider isn't
+  // configured (APNs for ios, FCM otherwise); sent = tokens a send started for.
+  // pushEvents logs it. Detected inline: no new method or export (the
+  // integration mock-completeness test), no new query.
+  async sendToUsers(
+    userIds: string[],
+    payload: PushPayload,
+  ): Promise<{ sent: number; noDevice: string[]; providerOff: Array<{ userId: string; platform: string }> }> {
     const ids = Array.from(new Set(userIds));
-    if (ids.length === 0) return;
+    if (ids.length === 0) return { sent: 0, noDevice: [], providerOff: [] };
     const tokens = await storage.getDeviceTokensForUsers(ids);
+    const withToken = new Set(tokens.map((t) => t.userId));
+    const noDevice = ids.filter((id) => !withToken.has(id));
+    const providerOff: Array<{ userId: string; platform: string }> = [];
+    let sent = 0;
+    for (const t of dedupeTokens(tokens)) {
+      const off = t.platform === "ios" ? !this.apnsReady || !this.apnsHost : !this.fcmReady;
+      if (off) providerOff.push({ userId: t.userId, platform: t.platform });
+      else sent++;
+    }
     await this.sendToDevices(tokens, payload);
+    return { sent, noDevice, providerOff };
   }
 
   private alertPayload(title: string, message: string, type: string, data: Record<string, unknown>): PushPayload {

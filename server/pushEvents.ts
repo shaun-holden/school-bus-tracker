@@ -29,8 +29,23 @@ export async function pushToRecipients(
 
   for (const g of Array.from(groups.values())) {
     // Fire-and-forget: not awaited.
-    pushService.sendToUsers(Array.from(g.userIds), g.payload).catch(() => console.error("Push send failed", { event }));
+    pushService
+      .sendToUsers(Array.from(g.userIds), g.payload)
+      .then((r) => logPushResult(event, companyId, r))
+      .catch(() => console.error("Push send failed", { event }));
   }
+}
+
+type SendSummary = Awaited<ReturnType<typeof pushService.sendToUsers>>;
+
+// Q391c: what the send skipped, ids only (never a token), once per company
+// day through logParentSkip; then the count actually sent. An undefined
+// result (test mocks) logs nothing.
+function logPushResult(event: string, companyId: string | null | undefined, r: SendSummary | undefined): void {
+  if (!r) return;
+  for (const userId of r.noDevice) logParentSkip(event, 'no_device', { companyId, userId });
+  for (const p of r.providerOff) logParentSkip(event, 'provider_off', { companyId, userId: p.userId, platform: p.platform });
+  console.log("Push sent", { event, companyId, sent: r.sent });
 }
 
 /** "Ava", "Ava and Leo", "Ava, Leo and 1 more". Duplicates removed, order kept. */
@@ -194,12 +209,18 @@ export type ParentSkipReason =
   | 'not_parent'
   | 'portal_off'
   | 'no_recipients'
-  | 'already_sent';
+  | 'already_sent'
+  // Q391c: push-level skips (pushToRecipients' event names, e.g. 'boarded').
+  | 'no_device'
+  | 'provider_off';
 export interface ParentSkipIds {
   companyId?: string | null;
   routeId?: string | null;
   studentId?: string | null;
   busId?: string | null;
+  // Q391c: push-level skips only.
+  userId?: string;
+  platform?: string;
 }
 
 // Once per (event, reason, company, studentId or routeId) per company day:
@@ -226,13 +247,14 @@ function localDate(timezone: string, now: Date): string {
 }
 
 export function logParentSkip(
-  event: ParentSkipEvent,
+  // Q391c: also a pushToRecipients event name ('boarded', 'message', …).
+  event: ParentSkipEvent | string,
   reason: ParentSkipReason,
   ids: ParentSkipIds,
   timezone: string = 'UTC',
   now: Date = new Date(),
 ): void {
-  const subject = ids.studentId ?? ids.routeId ?? '';
+  const subject = ids.studentId ?? ids.routeId ?? (ids.userId ? `${ids.userId}|${ids.platform ?? ''}` : '');
   const key = `${event}|${reason}|${ids.companyId ?? ''}|${subject}|${localDate(timezone, now)}`;
   if (parentSkipSeen.has(key)) return;
   if (parentSkipSeen.size >= PARENT_SKIP_LOG_CAP) parentSkipSeen.clear();
@@ -244,5 +266,7 @@ export function logParentSkip(
     routeId: ids.routeId ?? null,
     studentId: ids.studentId ?? null,
     busId: ids.busId ?? null,
+    ...(ids.userId ? { userId: ids.userId } : {}),
+    ...(ids.platform ? { platform: ids.platform } : {}),
   });
 }
