@@ -559,6 +559,7 @@ export const schoolVisits = pgTable("school_visits", {
   departedAt: timestamp("departed_at"),
   visitDate: timestamp("visit_date").defaultNow(),
   notes: varchar("notes"),
+  run: varchar("run", { length: 2, enum: ["am", "pm"] }), // Q397: 'am' | 'pm'; NULL (older rows) counts as am
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -573,6 +574,7 @@ export const studentAttendance = pgTable("student_attendance", {
   attendanceDate: timestamp("attendance_date").defaultNow(),
   status: varchar("status", { enum: ["present", "absent"] }).notNull(),
   droppedOffAt: timestamp("dropped_off_at"), // T4b E5: set once when the driver drops the child off (status stays 'present')
+  run: varchar("run", { length: 2, enum: ["am", "pm"] }), // Q397: 'am' | 'pm'; NULL (older rows) counts as am
   notes: text("notes"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -1186,6 +1188,7 @@ export const routeStopCompletions = pgTable("route_stop_completions", {
   arrivedAt: timestamp("arrived_at").notNull(),
   departedAt: timestamp("departed_at"),
   stopSequence: integer("stop_sequence"),
+  run: varchar("run", { length: 2, enum: ["am", "pm"] }), // Q397: 'am' | 'pm'; NULL (older rows) counts as am
   createdAt: timestamp("created_at").defaultNow(),
 });
 

@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { studentAttendance } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
+import { runForTime } from '../../server/tripDay';
 import { inArray } from 'drizzle-orm';
 import { users } from '@shared/schema';
 
@@ -61,7 +62,7 @@ describe('Q47 driver marks carry the route company', () => {
   it('a legacy NULL-company mark from today, re-marked, gets company A and becomes visible to adminA (coalesce on the update path)', async () => {
     const [legacy] = await h.db
       .insert(studentAttendance)
-      .values({ companyId: null, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status: 'absent', attendanceDate: new Date() })
+      .values({ companyId: null, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status: 'absent', attendanceDate: new Date(), run: runForTime('America/Chicago') })
       .returning({ id: studentAttendance.id });
     const res = await driverA.post('/api/student-attendance').send({ studentId: h.ids.studentA, status: 'present' });
     expect(res.status).toBe(200);

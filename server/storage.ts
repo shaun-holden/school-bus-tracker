@@ -111,6 +111,7 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { MESSAGING_DRIVER_ROLES } from "./tenant";
+import { runForTime } from "./tripDay";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 
 /** `db` or a transaction handle from `db.transaction` (Q237). */
@@ -136,6 +137,15 @@ export function onLocalDay(column: SQLWrapper | AnyColumn, timezone: string, dat
 // days (fromDate and toDate are YYYY-MM-DD). All values are bound parameters.
 export function onLocalDayRange(column: SQLWrapper | AnyColumn, timezone: string, fromDate: string, toDate: string): SQL {
   return sql`((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timezone})::date BETWEEN ${fromDate}::date AND ${toDate}::date`;
+}
+
+// Q397 (D6): a row of this run. NULL (rows from before the run column) counts
+// as 'am'.
+export type RunName = 'am' | 'pm';
+export function runMatches(column: SQLWrapper | AnyColumn, run: RunName): SQL {
+  return run === 'am'
+    ? (or(sql`${column} = 'am'`, isNull(column as AnyColumn)) as SQL)
+    : sql`${column} = 'pm'`;
 }
 
 // Q240/Q242: thrown inside the useLinkCode transaction when the parent can't
@@ -332,15 +342,15 @@ export interface IStorage {
   
   // School visit operations for driver arrivals/departures
   getSchoolVisitsByDriverRoute(driverId: string, routeId: string): Promise<SchoolVisit[]>;
-  recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone?: string, companyId?: string | null): Promise<{ visit: SchoolVisit; created: boolean }>;
+  recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone?: string, companyId?: string | null, run?: RunName): Promise<{ visit: SchoolVisit; created: boolean }>;
   getSchoolVisitById(id: string): Promise<SchoolVisit | undefined>;
   recordSchoolDeparture(visitId: string, timezone?: string): Promise<{ visit?: SchoolVisit; today: boolean; departed: boolean }>;
   getTodaysSchoolVisits(driverId: string, timezone?: string): Promise<SchoolVisit[]>;
 
   // Student attendance operations
   getTodaysStudentAttendance(driverId: string, routeId: string, timezone?: string): Promise<StudentAttendance[]>;
-  markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone?: string, companyId?: string | null): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }>;
-  markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }>;
+  markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone?: string, companyId?: string | null, run?: RunName): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }>;
+  markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string, run?: RunName): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }>;
   getAttendanceByRoute(routeId: string, dateString?: string, timezone?: string): Promise<StudentAttendance[]>;
   getAllAttendanceData(companyId?: string, timezone?: string): Promise<StudentAttendance[]>;
   getTodaysAttendanceForStudents(studentIds: string[], timezone?: string): Promise<StudentAttendance[]>;
@@ -486,12 +496,13 @@ export interface IStorage {
   getBusJourneysByBus(busId: string, limit?: number): Promise<BusJourney[]>;
 
   // Route stop completion tracking
-  markStopCompleted(data: { routeStopId: string; routeId: string; driverId: string; busId: string; companyId: string; stopSequence: number }, timezone?: string): Promise<{ completion: RouteStopCompletion; first: boolean }>;
-  getTodayCompletedStops(routeId: string, timezone?: string): Promise<RouteStopCompletion[]>;
-  getLastCompletedStop(routeId: string, timezone?: string): Promise<RouteStopCompletion | undefined>;
+  markStopCompleted(data: { routeStopId: string; routeId: string; driverId: string; busId: string; companyId: string; stopSequence: number; run?: RunName }, timezone?: string): Promise<{ completion: RouteStopCompletion; first: boolean }>;
+  // Q397: run given → only that run's completions; omitted → the whole day.
+  getTodayCompletedStops(routeId: string, timezone?: string, run?: RunName): Promise<RouteStopCompletion[]>;
+  getLastCompletedStop(routeId: string, timezone?: string, run?: RunName): Promise<RouteStopCompletion | undefined>;
   // Q393a: stamps departed_at on today's newest completion of the stop by this
   // driver (once). null = the write failed.
-  markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone?: string): Promise<StopDepartedResult | null>;
+  markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone?: string, run?: RunName): Promise<StopDepartedResult | null>;
 
   // Q393a trip record. Add-only: no method updates or deletes a trip_events
   // row, and trips rows change only through the methods below. Each returns
@@ -1785,7 +1796,8 @@ export class DatabaseStorage implements IStorage {
   // (key built in JS, bound): find today's visit (tenant day via onLocalDay)
   // and stamp arrivedAt, or insert one. created = this call inserted, so only
   // the first arrival of the day pushes. Every read/write uses tx.
-  async recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone: string = 'UTC', companyId?: string | null): Promise<{ visit: SchoolVisit; created: boolean }> {
+  // Q397: one visit per (day, run); run omitted → the clock run.
+  async recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone: string = 'UTC', companyId?: string | null, run: RunName = runForTime(timezone)): Promise<{ visit: SchoolVisit; created: boolean }> {
     const now = new Date();
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
     const lockKey = `visit:${driverId}:${schoolId}:${routeId}`;
@@ -1804,7 +1816,8 @@ export class DatabaseStorage implements IStorage {
           eq(schoolVisits.driverId, driverId),
           eq(schoolVisits.schoolId, schoolId),
           eq(schoolVisits.routeId, routeId),
-          onLocalDay(schoolVisits.visitDate, timezone, dateString)
+          onLocalDay(schoolVisits.visitDate, timezone, dateString),
+          runMatches(schoolVisits.run, run)
         ))
         .orderBy(desc(schoolVisits.createdAt))
         .limit(1);
@@ -1830,6 +1843,7 @@ export class DatabaseStorage implements IStorage {
           routeId,
           arrivedAt: now,
           visitDate: now,
+          run,
         })
         .returning();
       return { visit: newVisit, created: true };
@@ -1905,7 +1919,8 @@ export class DatabaseStorage implements IStorage {
   // (key built in JS, bound). previousStatus = today's row status before this
   // update, or null when this call inserted, so the caller can push only on a
   // transition to present. Every read/write uses tx.
-  async markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone: string = 'UTC', companyId?: string | null): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }> {
+  // Q397: one row per (day, run); run omitted → the clock run.
+  async markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone: string = 'UTC', companyId?: string | null, run: RunName = runForTime(timezone)): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }> {
     const today = new Date();
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(today);
     const lockKey = `att:${studentId}:${driverId}:${routeId}`;
@@ -1923,7 +1938,8 @@ export class DatabaseStorage implements IStorage {
           eq(studentAttendance.studentId, studentId),
           eq(studentAttendance.driverId, driverId),
           eq(studentAttendance.routeId, routeId),
-          onLocalDay(studentAttendance.attendanceDate, timezone, dateString)
+          onLocalDay(studentAttendance.attendanceDate, timezone, dateString),
+          runMatches(studentAttendance.run, run)
         ))
         .orderBy(desc(studentAttendance.createdAt))
         .limit(1);
@@ -1959,6 +1975,7 @@ export class DatabaseStorage implements IStorage {
           status,
           attendanceDate: today,
           companyId: companyId ?? null,
+          run,
         })
         .returning();
       return { attendance: newAttendance, previousStatus: null };
@@ -1969,7 +1986,8 @@ export class DatabaseStorage implements IStorage {
   // onLocalDay, newest first). no_row / not_present write nothing. The update
   // is guarded by status = 'present' AND dropped_off_at IS NULL, so only the
   // first drop-off stamps it (dropped); a repeat re-reads the row (already).
-  async markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }> {
+  // Q397: this run's row only; run omitted → the clock run.
+  async markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string, run: RunName = runForTime(timezone)): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }> {
     const now = new Date();
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
 
@@ -1980,7 +1998,8 @@ export class DatabaseStorage implements IStorage {
         eq(studentAttendance.studentId, studentId),
         eq(studentAttendance.driverId, driverId),
         eq(studentAttendance.routeId, routeId),
-        onLocalDay(studentAttendance.attendanceDate, timezone, dateString)
+        onLocalDay(studentAttendance.attendanceDate, timezone, dateString),
+        runMatches(studentAttendance.run, run)
       ))
       .orderBy(desc(studentAttendance.createdAt))
       .limit(1);
@@ -3954,8 +3973,11 @@ export class DatabaseStorage implements IStorage {
     driverId: string;
     busId: string;
     companyId: string;
-    stopSequence: number
+    stopSequence: number;
+    // Q397: first = no completion of this stop in this (day, run); omitted → the clock run.
+    run?: RunName;
   }, timezone: string = 'UTC'): Promise<{ completion: RouteStopCompletion; first: boolean }> {
+    const run: RunName = data.run ?? runForTime(timezone);
     // Store wall-clock for both fields (instead of UTC-midnight + now);
     // the read side projects through onLocalDay to bucket by tenant day.
     const now = new Date();
@@ -3970,7 +3992,8 @@ export class DatabaseStorage implements IStorage {
         .from(routeStopCompletions)
         .where(and(
           eq(routeStopCompletions.routeStopId, data.routeStopId),
-          onLocalDay(routeStopCompletions.completionDate, timezone, todayString)
+          onLocalDay(routeStopCompletions.completionDate, timezone, todayString),
+          runMatches(routeStopCompletions.run, run)
         ))
         .limit(1);
 
@@ -3985,13 +4008,14 @@ export class DatabaseStorage implements IStorage {
           stopSequence: data.stopSequence,
           completionDate: now,
           arrivedAt: now,
+          run,
         })
         .returning();
       return { completion, first: existing.length === 0 };
     });
   }
 
-  async getTodayCompletedStops(routeId: string, timezone: string = 'UTC'): Promise<RouteStopCompletion[]> {
+  async getTodayCompletedStops(routeId: string, timezone: string = 'UTC', run?: RunName): Promise<RouteStopCompletion[]> {
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
     return await db
       .select()
@@ -3999,13 +4023,14 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(routeStopCompletions.routeId, routeId),
-          onLocalDay(routeStopCompletions.completionDate, timezone, dateString)
+          onLocalDay(routeStopCompletions.completionDate, timezone, dateString),
+          run ? runMatches(routeStopCompletions.run, run) : undefined
         )
       )
       .orderBy(asc(routeStopCompletions.stopSequence));
   }
 
-  async getLastCompletedStop(routeId: string, timezone: string = 'UTC'): Promise<RouteStopCompletion | undefined> {
+  async getLastCompletedStop(routeId: string, timezone: string = 'UTC', run?: RunName): Promise<RouteStopCompletion | undefined> {
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
     const [lastStop] = await db
       .select()
@@ -4013,7 +4038,8 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(routeStopCompletions.routeId, routeId),
-          onLocalDay(routeStopCompletions.completionDate, timezone, dateString)
+          onLocalDay(routeStopCompletions.completionDate, timezone, dateString),
+          run ? runMatches(routeStopCompletions.run, run) : undefined
         )
       )
       .orderBy(desc(routeStopCompletions.stopSequence))
@@ -4023,7 +4049,9 @@ export class DatabaseStorage implements IStorage {
 
   // Q393a (decision B): the bus left the stop. Only today's (tenant day)
   // newest completion of this stop by this driver is stamped, and only once.
-  async markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone: string = 'UTC'): Promise<StopDepartedResult | null> {
+  // Q397: only this run's arrival can be departed (a PM "left" with only an
+  // AM arrival is not_arrived); run omitted → the clock run.
+  async markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone: string = 'UTC', run: RunName = runForTime(timezone)): Promise<StopDepartedResult | null> {
     try {
       const now = new Date();
       const todayString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
@@ -4037,6 +4065,7 @@ export class DatabaseStorage implements IStorage {
             eq(routeStopCompletions.routeId, routeId),
             eq(routeStopCompletions.driverId, driverId),
             onLocalDay(routeStopCompletions.completionDate, timezone, todayString),
+            runMatches(routeStopCompletions.run, run),
           ))
           .orderBy(desc(routeStopCompletions.arrivedAt))
           .limit(1);
