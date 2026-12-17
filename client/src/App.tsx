@@ -121,11 +121,16 @@ function Router() {
   }, [pushTapCount, isLoading, user, navigate]);
 
   // Q46: Android back button / back swipe goes back in the app, else minimises.
+  // Q384b: the role is read at event time too, from a ref kept in step with the user.
+  const backRoleRef = useRef<string | null>(null);
+  useEffect(() => {
+    backRoleRef.current = user?.role ?? null;
+  }, [user?.role]);
   useEffect(() => {
     if (Capacitor.getPlatform() !== "android") return;
     const handle = CapacitorApp.addListener("backButton", ({ canGoBack }) => {
       // Q384: the path is read at event time (this effect has [] deps).
-      if (backButtonAction(canGoBack, window.location.pathname) === "back") window.history.back();
+      if (backButtonAction(canGoBack, window.location.pathname, backRoleRef.current) === "back") window.history.back();
       else void CapacitorApp.minimizeApp();
     });
     return () => {

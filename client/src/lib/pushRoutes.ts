@@ -86,9 +86,10 @@ export function shouldOfferWebPush(user: PushUser): boolean {
 }
 
 /** Android back button: go back inside the app when possible, else minimise (never exit to a blank page). */
-export function backButtonAction(canGoBack: boolean, path?: string): "back" | "minimize" {
+export function backButtonAction(canGoBack: boolean, path?: string, role?: string | null): "back" | "minimize" {
   // Q384: on the driver screen, back never leaves it (that would stop location
   // sending); it minimises instead. Exact match: /driver/password-setup keeps back.
-  if (path === "/driver") return "minimize";
+  // Q384b (decision D): only for a driver or a Driver + Admin; anyone else follows the normal rule.
+  if (path === "/driver" && (role === "driver" || role === "driver_admin")) return "minimize";
   return canGoBack ? "back" : "minimize";
 }

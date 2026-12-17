@@ -274,6 +274,8 @@ export function useAuth() {
         } catch {
           // storage unavailable
         }
+        // Q384b: the same device markers as logout, the remembered Driver view included.
+        clearLastView();
         clearPaidFlag();
         clearPendingRole();
         clearJustSignedUp();

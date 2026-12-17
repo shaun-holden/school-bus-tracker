@@ -26,9 +26,10 @@ function between(src: string, start: string, end: string): string {
 }
 
 describe('Q384 backButtonAction: the driver screen never goes back', () => {
-  it('on /driver → minimize, even when it can go back (red if the /driver rule is dropped)', () => {
-    expect(backButtonAction(true, '/driver')).toBe('minimize');
-    expect(backButtonAction(false, '/driver')).toBe('minimize');
+  it('on /driver → minimize for a driver, even when it can go back (red if the /driver rule is dropped)', () => {
+    // Q384b: the rule now takes the role (only driver and driver_admin).
+    expect(backButtonAction(true, '/driver', 'driver')).toBe('minimize');
+    expect(backButtonAction(false, '/driver', 'driver')).toBe('minimize');
   });
 
   it('elsewhere, and on /driver/password-setup (exact match), as before', () => {
@@ -40,7 +41,8 @@ describe('Q384 backButtonAction: the driver screen never goes back', () => {
   });
 
   it('App.tsx passes the path read at event time', () => {
-    expect(APP).toContain('backButtonAction(canGoBack, window.location.pathname)');
+    // Q384b: and the role, from a ref.
+    expect(APP).toContain('backButtonAction(canGoBack, window.location.pathname, backRoleRef.current)');
   });
 });
 
