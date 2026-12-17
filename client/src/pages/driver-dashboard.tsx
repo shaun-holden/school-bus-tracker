@@ -382,6 +382,15 @@ function routeTakeoverFromError(error: unknown): { message: string; firstName: s
   }
 }
 
+// Q393n2: the check-in reply is the driver who was checked in (trimmed), or null.
+type CheckInReply = {
+  id: string;
+  firstName: string | null;
+  lastName: string | null;
+  assignedRouteId: string | null;
+  isOnDuty: boolean;
+} | null;
+
 // The check-in form's empty values (Q395b: the dialog opens with the caller as driverId).
 const CHECK_IN_DEFAULTS: DriverCheckIn = {
   driverId: "",
@@ -500,7 +509,7 @@ export default function DriverDashboard() {
       
       return result;
     },
-    onSuccess: async (result: any) => {
+    onSuccess: async (result: CheckInReply) => {
       setRouteTakeover(null);
       // First, refetch user data to get updated assignedRouteId
       await queryClient.refetchQueries({ queryKey: ["/api/auth/user"] });
@@ -682,7 +691,7 @@ export default function DriverDashboard() {
   const assignedRouteId = (user as any)?.assignedRouteId;
 
   // Q395b: today's open trip for the Run tab's no-route branch (RunView reads the same key).
-  const { data: dashTripData, isError: dashTripError } = useQuery<{ trip: Trip | null }>({
+  const { data: dashTripData, isError: dashTripError, refetch: retryDashTrip } = useQuery<{ trip: Trip | null }>({
     queryKey: TRIP_KEY,
     enabled: !!user && isOnDuty,
     retry: false,
@@ -1034,7 +1043,8 @@ export default function DriverDashboard() {
         } catch (e) {
           console.log("Route activation skipped - no bus/route assigned");
         }
-      } else {
+      } else if (!result?.unchanged) {
+        // Q393n2: not when the server says the driver was already off duty.
         try {
           await apiRequest("/api/driver/deactivate-route", "POST", {});
         } catch (e) {
@@ -1556,9 +1566,12 @@ export default function DriverDashboard() {
                 )}
                 {/* Q395c: a failed trip read is an error, never "no trip" */}
                 {isOnDuty && dashTripError && (
-                  <p className="text-sm text-red-700 text-center" data-testid="text-run-trip-error">
-                    Couldn't load the trip. Pull to refresh or try again.
-                  </p>
+                  <div className="space-y-2 text-center" data-testid="text-run-trip-error">
+                    <p className="text-sm text-red-700">Couldn't load the trip.</p>
+                    <Button variant="outline" className="h-12" onClick={() => void retryDashTrip()} data-testid="button-run-trip-retry">
+                      Try again
+                    </Button>
+                  </div>
                 )}
                 <Card>
                   <CardContent className="p-6 text-center text-gray-600">

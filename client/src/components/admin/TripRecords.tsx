@@ -156,6 +156,23 @@ const EVENT_LABELS: Record<string, string> = {
   void: "removed",
 };
 
+/** Decision F: the types the office may fix (never the child check or a closed-by-the-office row). */
+export const FIXABLE_EVENT_TYPES = [
+  "stop_arrive",
+  "stop_depart",
+  "school_arrive",
+  "school_depart",
+  "stop_skip",
+  "school_skip",
+  "depart_homebase",
+  "arrive_homebase",
+] as const;
+
+/** A row can be fixed when its type is fixable and it isn't itself an office fix (void included). */
+export function isFixableEvent(e: Pick<TripEventItem, "eventType" | "source">): boolean {
+  return (FIXABLE_EVENT_TYPES as readonly string[]).includes(e.eventType) && e.source !== "admin_fix";
+}
+
 export function eventLabel(eventType: string): string {
   return EVENT_LABELS[eventType] ?? eventType;
 }
@@ -516,7 +533,7 @@ export function TripRecords() {
                           </TableCell>
                           {allowFix && (
                             <TableCell className="print:hidden">
-                              {!replaced && e.eventType !== "void" && (
+                              {!replaced && isFixableEvent(e) && (
                                 <Button size="sm" variant="outline" onClick={() => openFix(e)} data-testid={`button-fix-time-${e.id}`}>
                                   Fix a time
                                 </Button>

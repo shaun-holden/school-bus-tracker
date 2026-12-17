@@ -241,7 +241,9 @@ export function firstNameLabels(students: NamedStudent[] | null | undefined): Ma
   for (const s of list) {
     const first = (s.firstName ?? "").trim();
     const initial = (s.lastName ?? "").trim().charAt(0).toUpperCase();
-    labels.set(s.id, (count.get(first.toLowerCase()) ?? 0) > 1 && initial ? `${first} ${initial}.` : first);
+    // Q393n2: an empty or blank first name shows as "Student".
+    const shown = first || "Student";
+    labels.set(s.id, (count.get(first.toLowerCase()) ?? 0) > 1 && initial ? `${shown} ${initial}.` : shown);
   }
   return labels;
 }
