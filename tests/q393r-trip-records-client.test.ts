@@ -150,11 +150,13 @@ describe("print and CSV (R-C)", () => {
 
   it("the CSV uses the raw fetch(apiUrl(...), credentials include) pattern and a blob download", () => {
     const dl = between(TRIPS, "const downloadCsv = async () => {", "\n  };");
-    expect(dl).toContain("fetch(apiUrl(`/api/reports/trips.csv?date=${encodeURIComponent(date)}`), { credentials: \"include\" })");
+    // Q399b1 (T6): the path also carries the Bus/Driver filters (pinned in q399b1-admin-tidy).
+    expect(dl).toContain("let csvPath = `/api/reports/trips.csv?date=${encodeURIComponent(date)}`;");
+    expect(dl).toContain("fetch(apiUrl(csvPath), { credentials: \"include\" })");
     expect(dl).toContain("URL.createObjectURL(blob)");
     expect(dl).toContain("a.download = `trips-${date}.csv`;");
-    // Q393p2 (C4): revoked a second after the click (Safari).
-    expect(dl).toContain("setTimeout(() => URL.revokeObjectURL(url), 1000);");
+    // Q393p2 (C4) / Q399b1: revoked 60 s after the click (Safari, slow phones).
+    expect(dl).toContain("setTimeout(() => URL.revokeObjectURL(url), 60000);");
   });
 });
 

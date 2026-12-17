@@ -96,8 +96,11 @@ const zoneOffsetMs = (utcMs: number, timeZone: string) => wallParts(utcMs, timeZ
 
 /**
  * A wall time ("HH:MM") on a date in the school's zone, as an ISO instant. null when the input is bad.
- * Across a DST change: a repeated time (fall back) takes the FIRST one (daylight time);
- * a time that doesn't exist (the spring gap) moves forward by the gap (02:30 → 03:30).
+ * Across a DST change, for US zones (west of UTC): a repeated time (fall back) takes the
+ * FIRST one (daylight time); a time that doesn't exist (the spring gap) moves forward by
+ * the gap (02:30 → 03:30). For zones EAST of UTC it is the other way round: a repeated
+ * time takes the LATER one, and a gap time moves back (Q399b1; the server accepts either,
+ * so this is only fixed if a school outside the US signs up).
  */
 export function zonedTimeToIso(localDate: string, hhmm: string, timeZone: string): string | null {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(localDate);

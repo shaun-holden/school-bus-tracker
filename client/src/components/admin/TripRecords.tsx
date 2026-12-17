@@ -141,7 +141,8 @@ export function TripRecords() {
     }
     const occurredAt = zonedTimeToIso(detail.trip.localDate, fixTime, detailZone);
     if (!occurredAt) {
-      setFixError("Pick a new time, or remove this time.");
+      // Q399b1: a removed (void) row offers no "Remove this time", only a time to put back.
+      setFixError(fixing.event.eventType === "void" ? "Pick the time to put back." : "Pick a new time, or remove this time.");
       return;
     }
     fixMutation.mutate({ replacesEventId: rootId(fixing.event), occurredAt, reason: fixReason.trim() });
@@ -151,7 +152,11 @@ export function TripRecords() {
   const downloadCsv = async () => {
     setDownloading(true);
     try {
-      const res = await fetch(apiUrl(`/api/reports/trips.csv?date=${encodeURIComponent(date)}`), { credentials: "include" });
+      // Q399b1 (T6): the file follows the screen's Bus and Driver filters (an older server ignores them).
+      let csvPath = `/api/reports/trips.csv?date=${encodeURIComponent(date)}`;
+      if (busFilter !== "all") csvPath += `&busId=${encodeURIComponent(busFilter)}`;
+      if (driverFilter !== "all") csvPath += `&driverId=${encodeURIComponent(driverFilter)}`;
+      const res = await fetch(apiUrl(csvPath), { credentials: "include" });
       if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -161,8 +166,8 @@ export function TripRecords() {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      // Q393p2 (C4): Safari needs the URL a moment after the click.
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      // Q393p2 (C4): Safari needs the URL after the click; Q399b1: a slow phone may read a big file for a while.
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (err) {
       toast({ title: "Error", description: friendlyErrorText(err, "Couldn't download the CSV. Please try again."), variant: "destructive" });
     } finally {

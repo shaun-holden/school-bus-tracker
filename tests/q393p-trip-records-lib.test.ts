@@ -60,6 +60,10 @@ describe("zonedTimeToIso", () => {
     expect(zonedTimeToIso("2026-11-01", "01:30", "America/Chicago")).toBe("2026-11-01T06:30:00.000Z");
   });
 
+  it("Q399b1, documented as it behaves today: Europe/London's fall-back 01:30 takes the LATER one (GMT, 01:30Z), not BST's 00:30Z", () => {
+    expect(zonedTimeToIso("2026-10-25", "01:30", "Europe/London")).toBe("2026-10-25T01:30:00.000Z");
+  });
+
   it("ordinary days in Chicago (CST and CDT) and Asia/Tokyo (+09:00)", () => {
     expect(zonedTimeToIso("2026-12-17", "07:30", "America/Chicago")).toBe("2026-12-17T13:30:00.000Z");
     expect(zonedTimeToIso("2026-07-01", "07:30", "America/Chicago")).toBe("2026-07-01T12:30:00.000Z");
