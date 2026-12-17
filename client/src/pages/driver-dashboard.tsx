@@ -40,6 +40,8 @@ import { formatStoredDate } from "@/lib/localDate";
 import { dropoffState, dropoffErrorText } from "@/lib/dropoff";
 import { HelpCenter } from "@/components/shared/HelpCenter";
 import { RouteSkipBanner } from "@/components/driver/RouteSkipBanner";
+import { RunView } from "@/components/driver/RunView";
+import { isChildCheckError } from "@/lib/runStops";
 import { setKeepAwake } from "@/lib/keepAwake";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
@@ -390,6 +392,19 @@ export default function DriverDashboard() {
     if (tab) setActiveTab(tab);
   }, [search]);
   const [isOnDuty, setIsOnDuty] = useState((user as any)?.isOnDuty || false);
+  // Q393c: "Run" is the default tab when on duty with a route. Set once the
+  // user has loaded (the first useState runs before the user arrives); a
+  // ?tab= from a push tap wins.
+  const runDefaultSet = useRef(false);
+  useEffect(() => {
+    if (runDefaultSet.current || !user) return;
+    runDefaultSet.current = true;
+    if (parseInitialTab(search)) return;
+    if ((user as any)?.isOnDuty && (user as any)?.assignedRouteId) setActiveTab("run");
+  }, [user, search]);
+  // Q393c: a 409 CHILD_CHECK_REQUIRED (End shift or the header homebase
+  // button) opens the Run tab at its child-check card.
+  const [childCheckFocus, setChildCheckFocus] = useState(0);
 
   // Q383a: the screen stays awake while on duty (the location timer stops
   // when the phone locks). The cleanup lets it sleep again: off duty,
@@ -679,17 +694,29 @@ export default function DriverDashboard() {
     },
   });
 
+  const showChildCheck = () => {
+    setActiveTab("run");
+    setChildCheckFocus((n) => n + 1);
+    toast({ title: "Check the bus for children first", variant: "destructive" });
+  };
+
   // Mutation: explicitly stamp arriveHomebaseAt without going off duty.
   const arriveHomebaseMutation = useMutation({
     mutationFn: async () => apiRequest("/api/driver/arrive-homebase", "POST", {}),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/driver/today-journey"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/driver/trips/current"] });
       toast({
         title: "Arrived at Homebase",
         description: "Arrival logged. Click End Shift when you're ready to go off duty.",
       });
     },
     onError: (error: any) => {
+      // Q393c: an open trip with no child check (I3): never a generic error.
+      if (isChildCheckError(error)) {
+        showChildCheck();
+        return;
+      }
       toast({
         title: "Error",
         description: friendlyErrorText(error, "Failed to log arrival at homebase"),
@@ -1020,6 +1047,11 @@ export default function DriverDashboard() {
       });
     },
     onError: (error: any) => {
+      // Q393c: End shift with an open trip and no child check (I3): never a generic error.
+      if (isChildCheckError(error)) {
+        showChildCheck();
+        return;
+      }
       console.error("Error toggling duty status:", error);
       if (isUnauthorizedError(error)) {
         toast({
@@ -1397,6 +1429,7 @@ export default function DriverDashboard() {
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="flex w-full overflow-x-auto no-scrollbar h-auto p-1">
+            <TabsTrigger value="run" className="shrink-0" data-testid="tab-run">Run</TabsTrigger>
             <TabsTrigger value="overview" className="shrink-0">Overview</TabsTrigger>
             <TabsTrigger value="admin-requests" className="shrink-0">
               Admin Requests
@@ -1435,6 +1468,49 @@ export default function DriverDashboard() {
             </TabsTrigger>
             <TabsTrigger value="help" className="shrink-0">Help</TabsTrigger>
           </TabsList>
+
+          {/* Q393c: shown above every tab's contents, once each */}
+          <div className="mt-4">
+            {/* Q359: no-bus days (information only); Q393g: above every tab, once */}
+            <RouteSkipBanner />
+            {/* Q391b: the alert card, until alerts are on */}
+            <PushPermissionCard role="driver" />
+            {/* Q383a: on duty only; information, no button */}
+            {isOnDuty && (
+              <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-blue-900" data-testid="banner-keep-screen-open">
+                <p className="font-medium">Leave this screen open, then put the phone down.</p>
+                <p className="text-sm">Don't touch it while driving. The screen stays on so families can see the bus. Locking the phone or switching apps stops the bus location.</p>
+              </div>
+            )}
+          </div>
+
+          {/* Q393c: Run tab (one stop at a time) */}
+          <TabsContent value="run">
+            {isOnDuty && assignedRouteId ? (
+              <RunView
+                routeId={assignedRouteId}
+                routeName={assignedRoute?.name ?? "Your route"}
+                routeStops={routeStops}
+                routeSchools={routeSchools}
+                routeStudents={routeStudents}
+                attendance={studentAttendanceData}
+                schoolVisits={schoolVisits}
+                childCheckFocus={childCheckFocus}
+                markStopCompletedMutation={markStopCompletedMutation}
+                schoolArrivalMutation={schoolArrivalMutation}
+                schoolDepartureMutation={schoolDepartureMutation}
+                markAttendanceMutation={markAttendanceMutation}
+                dropoffMutation={dropoffMutation}
+                arriveHomebaseMutation={arriveHomebaseMutation}
+              />
+            ) : (
+              <Card>
+                <CardContent className="p-6 text-center text-gray-600">
+                  Start your shift with a route to use Run.
+                </CardContent>
+              </Card>
+            )}
+          </TabsContent>
 
           {/* Students Tab */}
           <TabsContent value="students">
@@ -1778,17 +1854,6 @@ export default function DriverDashboard() {
 
           {/* Overview Tab */}
           <TabsContent value="overview">
-            {/* Q359: no-bus days (information only) */}
-            <RouteSkipBanner />
-            {/* Q391b: the alert card on the main tab too, until alerts are on */}
-            <PushPermissionCard role="driver" />
-            {/* Q383a: on duty only; information, no button */}
-            {isOnDuty && (
-              <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 p-3 text-blue-900" data-testid="banner-keep-screen-open">
-                <p className="font-medium">Leave this screen open, then put the phone down.</p>
-                <p className="text-sm">Don't touch it while driving. The screen stays on so families can see the bus. Locking the phone or switching apps stops the bus location.</p>
-              </div>
-            )}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Current Route Status */}
               <Card>
@@ -1987,7 +2052,6 @@ export default function DriverDashboard() {
           {/* Messages Tab */}
           <TabsContent value="messages">
             <div className="space-y-6">
-              <PushPermissionCard role="driver" />
               <DriverAdminAlerts />
               <DriverRouteBroadcast 
                 assignedRouteId={(user as any)?.assignedRouteId} 

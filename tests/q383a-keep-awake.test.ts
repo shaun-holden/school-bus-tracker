@@ -2,8 +2,8 @@
 // - client/src/lib/keepAwake.ts: setKeepAwake(on) checks isSupported first,
 //   then keepAwake / allowSleep; it never throws (one warning, no data).
 // - driver-dashboard.tsx (source pins): an effect on [isOnDuty] keeps the
-//   screen awake and its cleanup lets it sleep; an on-duty-only banner in the
-//   overview tab.
+//   screen awake and its cleanup lets it sleep; an on-duty-only banner above
+//   the tab contents (moved from the overview tab by Q393c).
 // Unit project: no database, no server import; the plugin is mocked.
 //
 // Each title names the clause whose deletion (or change) turns it red.
@@ -89,21 +89,24 @@ describe('Q383a driver-dashboard source pins', () => {
     expect(src.split('setKeepAwake(').length - 1).toBe(2);
   });
 
-  it('the banner is inside the overview tab, after RouteSkipBanner and PushPermissionCard, and gated on isOnDuty (red if it shows off duty too)', () => {
-    const overview = between('<TabsContent value="overview">', '</TabsContent>');
+  // Q393c: the banner moved, unchanged, from the overview tab to just above the
+  // tab contents (after </TabsList>, before the first TabsContent), so the Run
+  // default tab shows it too.
+  it('the banner sits above the tab contents, after PushPermissionCard, and gated on isOnDuty (red if it shows off duty too)', () => {
+    const above = between('</TabsList>', '<TabsContent value=');
     const banner = 'Leave this screen open, then put the phone down.';
-    expect(overview).toContain(banner);
-    expect(overview).toContain("Don't touch it while driving. The screen stays on so families can see the bus. Locking the phone or switching apps stops the bus location.");
+    expect(above).toContain(banner);
+    expect(above).toContain("Don't touch it while driving. The screen stays on so families can see the bus. Locking the phone or switching apps stops the bus location.");
     // Q383b: the old title is gone (it read as a mixed message next to "Drive safely").
     expect(src).not.toContain('Keep this screen open while driving.');
-    const order = ['<RouteSkipBanner />', '<PushPermissionCard role="driver" />', banner].map((s) => overview.indexOf(s));
+    const order = ['<PushPermissionCard role="driver" />', banner].map((s) => above.indexOf(s));
     expect(order.every((x) => x >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The nearest gate opened before the banner, inside the overview tab.
-    const bannerAt = overview.indexOf(banner);
-    const gateAt = overview.lastIndexOf('{isOnDuty && (', bannerAt);
-    expect(gateAt).toBeGreaterThan(overview.indexOf('<PushPermissionCard role="driver" />'));
-    const gate = overview.slice(gateAt, bannerAt);
+    // The nearest gate opened before the banner, above the tab contents.
+    const bannerAt = above.indexOf(banner);
+    const gateAt = above.lastIndexOf('{isOnDuty && (', bannerAt);
+    expect(gateAt).toBeGreaterThan(above.indexOf('<PushPermissionCard role="driver" />'));
+    const gate = above.slice(gateAt, bannerAt);
     expect(gate).toContain('data-testid="banner-keep-screen-open"');
     expect(gate).not.toContain(')}');
     expect(src.split(banner).length - 1).toBe(1);

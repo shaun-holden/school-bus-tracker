@@ -44,14 +44,15 @@ describe("Q391a: a Driver + Admin is offered alerts", () => {
 });
 
 describe("Q391b: the driver's alert card on the main tab", () => {
-  it("the overview tab renders PushPermissionCard (card placement on the main tab)", () => {
-    const overview = between(DRIVER, '<TabsContent value="overview">', "</TabsContent>");
-    expect(overview).toContain('<PushPermissionCard role="driver" />');
+  // Q393c: the card moved from the overview (and the Messages tab) to just
+  // above the tab contents, so it shows on every tab, Run included, once.
+  it("the card renders above the tab contents (card placement on every tab, Run included)", () => {
+    const above = between(DRIVER, "</TabsList>", "<TabsContent value=");
+    expect(above).toContain('<PushPermissionCard role="driver" />');
   });
 
-  it("the Messages tab keeps its card too", () => {
-    const messages = between(DRIVER, '<TabsContent value="messages">', "</TabsContent>");
-    expect(messages).toContain('<PushPermissionCard role="driver" />');
+  it("the card renders exactly once in the dashboard", () => {
+    expect(DRIVER.split('<PushPermissionCard role="driver" />').length - 1).toBe(1);
   });
 
   it("native denied state shows the phone Settings line; the web denied text is unchanged", () => {

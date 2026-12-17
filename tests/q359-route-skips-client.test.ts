@@ -76,7 +76,10 @@ describe('Q359 source checks', () => {
   it('the driver banner has no duty, geolocation or disabled logic (red if the banner touches driver actions)', () => {
     expect(DRIVER_BANNER).not.toMatch(/duty|isOnDuty|geolocation|Geolocation|watchPosition|getCurrentPosition|disabled|useMutation|apiRequest|onClick/i);
     expect(DRIVER_BANNER).toMatch(/queryKey: \["\/api\/driver\/route-skips"\]/);
-    expect(DRIVER).toMatch(/<TabsContent value="overview">\s*\{\/\* Q359[^}]*\*\/\}\s*<RouteSkipBanner \/>/);
+    // Q393g: the banner moved from the overview to just above the tab contents (every tab), still once.
+    const above = DRIVER.slice(DRIVER.indexOf('</TabsList>'), DRIVER.indexOf('<TabsContent value='));
+    expect(above).toMatch(/\{\/\* Q359[^}]*\*\/\}\s*<RouteSkipBanner \/>/);
+    expect(DRIVER.split('<RouteSkipBanner />').length - 1).toBe(1);
   });
 
   it('the panel cancels through an AlertDialog, never window.confirm (red if window.confirm is added to the Cancel path)', () => {
