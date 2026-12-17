@@ -39,13 +39,20 @@ export async function pushToRecipients(
     g.userIds.add(t.userId);
   }
 
-  for (const g of Array.from(groups.values())) {
-    // Fire-and-forget: not awaited.
+  // Q399a2: every group is sent, then the results are summed and logged ONCE
+  // per call (a per-parent payload is one group per parent). Fire-and-forget:
+  // the chain is not awaited, so the caller's reply time doesn't change.
+  const sends = Array.from(groups.values()).map((g) =>
     pushService
       .sendToUsers(Array.from(g.userIds), g.payload)
-      .then((r) => logPushResult(event, companyId, r))
-      .catch(() => console.error("Push send failed", { event }));
-  }
+      .catch((): undefined => {
+        console.error("Push send failed", { event });
+        return undefined;
+      }),
+  );
+  void Promise.allSettled(sends).then((settled) =>
+    logPushResult(event, companyId, settled.map((x) => (x.status === 'fulfilled' ? x.value : undefined))),
+  );
 }
 
 type SendSummary = Awaited<ReturnType<typeof pushService.sendToUsers>>;
@@ -57,16 +64,24 @@ type SendSummary = Awaited<ReturnType<typeof pushService.sendToUsers>>;
 // send. provider_off is ONE line per company, platform and day with a count
 // (a switched-off provider would otherwise log every recipient); no_device
 // stays per user (support traces a parent with no phone).
-function logPushResult(event: PushEventName, companyId: string | null | undefined, r: SendSummary | undefined): void {
+// Q399a2: takes every group's result of one call and sums them, so the
+// provider_off count and "Push sent" cover the whole call. Results that are
+// all undefined (failed sends, test mocks) log nothing.
+function logPushResult(event: PushEventName, companyId: string | null | undefined, results: Array<SendSummary | undefined>): void {
   try {
-    if (!r) return;
-    for (const userId of r.noDevice) logParentSkip(event, 'no_device', { companyId, userId });
+    const done = results.filter((r): r is SendSummary => !!r);
+    if (done.length === 0) return;
+    let sent = 0;
     const offByPlatform = new Map<string, number>();
-    for (const p of r.providerOff) offByPlatform.set(p.platform, (offByPlatform.get(p.platform) ?? 0) + 1);
+    for (const r of done) {
+      sent += r.sent;
+      for (const userId of r.noDevice) logParentSkip(event, 'no_device', { companyId, userId });
+      for (const p of r.providerOff) offByPlatform.set(p.platform, (offByPlatform.get(p.platform) ?? 0) + 1);
+    }
     for (const [platform, count] of Array.from(offByPlatform.entries())) {
       logParentSkip(event, 'provider_off', { companyId, platform, count });
     }
-    console.log("Push sent", { event, companyId, sent: r.sent });
+    console.log("Push sent", { event, companyId, sent });
   } catch {
     console.error("Push result log failed", { event });
   }

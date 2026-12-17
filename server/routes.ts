@@ -720,6 +720,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // ============================================
 
   // Register a device token for push notifications
+  const PUSH_DEVICE_ROLES = ['parent', 'driver', 'driver_admin'] as const;
   app.post('/api/device-tokens', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user?.id;
@@ -737,7 +738,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       // Q394 (decision E): only parents, drivers and Driver + Admins get bus
       // pushes, so only they register a phone (master is refused above).
-      if (!isParentRole(user.role) && !isDriverRole(user.role)) {
+      // Q399a2: an explicit list (the role helpers also say yes to master).
+      if (!(PUSH_DEVICE_ROLES as readonly string[]).includes(user.role)) {
         return res.status(403).json({ message: "This account doesn't get notifications on this device" });
       }
 
@@ -823,14 +825,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const { homebaseAddress, timezone } = req.body;
 
-      // Validate timezone against the runtime's IANA database — unknown names
-      // throw RangeError. This stops a typo like "America/New York" (space)
-      // from silently corrupting every downstream date calc.
+      // Q399a2 (T2): only a full IANA name (Area/Place, known to Intl) or
+      // exactly 'UTC'. companyZone gives back the same string only for those,
+      // so 'EST', 'GMT', 'America/New York' (space) or a number are refused and
+      // the JS and SQL days can never disagree about the zone.
       if (timezone !== undefined) {
-        try {
-          new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-        } catch {
-          return res.status(400).json({ message: `Invalid timezone: ${timezone}` });
+        if (typeof timezone !== 'string' || (timezone !== 'UTC' && companyZone(timezone) !== timezone)) {
+          return res.status(400).json({ message: "Use a full time zone name such as America/Chicago" });
         }
       }
 

@@ -139,6 +139,19 @@ describe('Q391d provider_off: one line per company, platform and day', () => {
   });
 });
 
+describe('Q399a2 results summed once per call', () => {
+  it('3 ios users with 3 DIFFERENT payloads (3 groups) → ONE provider_off line with count 3 and one "Push sent" line (red if logged per group)', async () => {
+    const { pushToRecipients } = await load();
+    m.getDeviceTokensForUsers.mockImplementation(async (userIds: string[]) => userIds.map((id) => row('ios', id)));
+    const targets = [1, 2, 3].map((n) => ({ userId: U(n), payload: { ...PAYLOAD, body: `Boarded ${n}` } }));
+    await pushToRecipients('boarded', CO, targets);
+    await flush();
+    const lines = linesOf('Push skipped');
+    expect(lines.map((l) => [l.reason, l.platform, l.count])).toEqual([['provider_off', 'ios', 3]]);
+    expect(log.mock.calls.filter((c: unknown[]) => c[0] === 'Push sent')).toHaveLength(1);
+  });
+});
+
 // Type-only (npm run check:tests): an unknown event name is a type error. If
 // the parameter is widened back to string, the unused @ts-expect-error fails
 // the type check. Never called.
