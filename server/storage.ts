@@ -195,6 +195,8 @@ export type TripEventFields = TripPlace & {
   replacesEventId?: string | null;
 };
 export type TripWithEvents = { trip: Trip; events: TripEvent[] };
+// Q393r1: the office report's optional filters.
+export type TripDayFilters = { busId?: string; driverId?: string };
 export type ChildrenCheckedResult = { result: 'checked' | 'already'; trip: Trip } | { result: 'not_open' | 'not_found' };
 export type CloseTripResult = { result: 'closed'; trip: Trip } | { result: 'not_open' | 'not_checked' | 'not_found' };
 export type StopDepartedResult = 'departed' | 'already' | 'not_arrived';
@@ -487,6 +489,9 @@ export interface IStorage {
   addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' } | null>;
   // Q393l: the number of late_driver rows on the trip (one count query), or null.
   countLateDriverEvents(tripId: string): Promise<number | null>;
+  getTripsForCompanyDay(companyId: string, localDate: string, filters?: TripDayFilters): Promise<Trip[] | null>;
+  getChangedTripIds(tripIds: string[]): Promise<Set<string> | null>;
+  getEventsForTrips(tripIds: string[]): Promise<TripEvent[] | null>;
   markChildrenChecked(tripId: string, user: TripActor): Promise<ChildrenCheckedResult | null>;
   closeTrip(tripId: string, user: TripActor): Promise<CloseTripResult | null>;
   closeTripIncomplete(tripId: string, admin: TripActor, reason: string): Promise<CloseTripResult | null>;
@@ -4188,6 +4193,53 @@ export class DatabaseStorage implements IStorage {
         .from(tripEvents)
         .where(and(eq(tripEvents.tripId, tripId), eq(tripEvents.source, 'late_driver')));
       return row?.n ?? 0;
+    } catch {
+      return null;
+    }
+  }
+
+  // ---- Q393r1 office trip reports (reads only) ----
+
+  // One company day by trips.local_date (a date column: no zone maths),
+  // optionally one bus and/or one driver, sorted by start.
+  async getTripsForCompanyDay(companyId: string, localDate: string, filters: TripDayFilters = {}): Promise<Trip[] | null> {
+    try {
+      const where = [eq(trips.companyId, companyId), eq(trips.localDate, localDate)];
+      if (filters.busId) where.push(eq(trips.busId, filters.busId));
+      if (filters.driverId) where.push(eq(trips.driverId, filters.driverId));
+      return await db
+        .select()
+        .from(trips)
+        .where(and(...where))
+        .orderBy(asc(trips.startedAt), asc(trips.id));
+    } catch {
+      return null;
+    }
+  }
+
+  // The trips (of these ids) that have a late or office-fixed event: one query.
+  async getChangedTripIds(tripIds: string[]): Promise<Set<string> | null> {
+    if (tripIds.length === 0) return new Set();
+    try {
+      const rows = await db
+        .selectDistinct({ tripId: tripEvents.tripId })
+        .from(tripEvents)
+        .where(and(inArray(tripEvents.tripId, tripIds), inArray(tripEvents.source, ['late_driver', 'admin_fix'])));
+      return new Set(rows.map((r) => r.tripId));
+    } catch {
+      return null;
+    }
+  }
+
+  // Every event of these trips (the CSV), in one query, ordered per trip.
+  async getEventsForTrips(tripIds: string[]): Promise<TripEvent[] | null> {
+    if (tripIds.length === 0) return [];
+    try {
+      return await db
+        .select()
+        .from(tripEvents)
+        .where(inArray(tripEvents.tripId, tripIds))
+        .orderBy(asc(tripEvents.tripId), asc(tripEvents.occurredAt), asc(tripEvents.recordedAt));
     } catch {
       return null;
     }

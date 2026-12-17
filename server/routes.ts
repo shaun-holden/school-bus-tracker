@@ -21,8 +21,11 @@ import {
   type User,
   type Trip,
   type TripEvent,
+  type TripEventType,
+  TRIP_EVENT_TYPES,
 } from "@shared/schema";
 import { tripLocalDate, companyZone } from "./tripDay";
+import { buildTripCsv } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -220,6 +223,58 @@ function toTripDto(trip: Trip, events: TripEvent[]): TripDto {
     childrenCheckedByName: trip.childrenCheckedByName,
     events: sorted.map(toTripEventDto),
   };
+}
+
+// Q393r1: the office report shapes. Never companyId; the trips carry name
+// copies, so no per-row reads.
+type TripListItem = Pick<Trip,
+  'id' | 'run' | 'localDate' | 'driverId' | 'driverName' | 'busId' | 'busNumber' | 'routeName'
+  | 'startedAt' | 'endedAt' | 'status' | 'childrenCheckedAt' | 'childrenCheckedByName'> & { changed: boolean };
+type TripEventItem = Pick<TripEvent,
+  'id' | 'eventType' | 'placeName' | 'plannedOrder' | 'occurredAt' | 'recordedAt' | 'recordedByName'
+  | 'source' | 'reason' | 'replacesEventId'>;
+const CHANGED_SOURCES: readonly string[] = ['late_driver', 'admin_fix'];
+
+function toTripListItem(t: Trip, changed: boolean): TripListItem {
+  return {
+    id: t.id,
+    run: t.run,
+    localDate: t.localDate,
+    driverId: t.driverId,
+    driverName: t.driverName,
+    busId: t.busId,
+    busNumber: t.busNumber,
+    routeName: t.routeName,
+    startedAt: t.startedAt,
+    endedAt: t.endedAt,
+    status: t.status,
+    childrenCheckedAt: t.childrenCheckedAt,
+    childrenCheckedByName: t.childrenCheckedByName,
+    changed,
+  };
+}
+function toTripEventItem(e: TripEvent): TripEventItem {
+  return {
+    id: e.id,
+    eventType: e.eventType,
+    placeName: e.placeName,
+    plannedOrder: e.plannedOrder,
+    occurredAt: e.occurredAt,
+    recordedAt: e.recordedAt,
+    recordedByName: e.recordedByName,
+    source: e.source,
+    reason: e.reason,
+    replacesEventId: e.replacesEventId,
+  };
+}
+function isTripEventType(t: string): t is TripEventType {
+  return (TRIP_EVENT_TYPES as readonly string[]).includes(t);
+}
+// A real calendar day as YYYY-MM-DD, else null (it goes into a file name).
+function reportDate(v: unknown): string | null {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v ? v : null;
 }
 
 // Q393f I1: the ONE "current trip" rule. The caller's own open trip, in the
@@ -6697,6 +6752,174 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       logTripFailure('admin_close', errorCode(error));
       res.status(500).json({ message: "Failed to close the trip" });
+    }
+  });
+
+  // ---- Q393r1: office trip reports ----
+
+  // R-A read rule: admin and driver_admin of the company; a master admin only
+  // while impersonating it. null = already answered (403 or 500).
+  async function tripReportReader(req: any, res: any): Promise<{ companyId: string; zone: string } | null> {
+    const user = await getCaller(req);
+    if (user && isUnscopedMaster(user)) {
+      res.status(403).json({ message: "Pick a school first" });
+      return null;
+    }
+    const scope = user ? companyScope(user) : null;
+    const reader = !!user && (user.role === 'admin' || user.role === 'driver_admin' || isMasterAdminUser(user));
+    if (!reader || typeof scope !== 'string') {
+      res.status(403).json({ message: "Admins only" });
+      return null;
+    }
+    const company = await storage.getCompanyById(scope);
+    if (!company) {
+      logTripFailure('reports', 'no_company');
+      res.status(500).json({ message: "Failed to load the trips" });
+      return null;
+    }
+    return { companyId: scope, zone: companyZone(company.timezone) };
+  }
+
+  app.get('/api/reports/trips', isAuthenticated, async (req: any, res) => {
+    try {
+      const reader = await tripReportReader(req, res);
+      if (!reader) return;
+      const date = reportDate(req.query.date);
+      const { busId, driverId } = req.query;
+      if (!date || (busId !== undefined && typeof busId !== 'string') || (driverId !== undefined && typeof driverId !== 'string')) {
+        return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
+      }
+      const list = await storage.getTripsForCompanyDay(reader.companyId, date, {
+        busId: busId || undefined,
+        driverId: driverId || undefined,
+      });
+      const changed = list ? await storage.getChangedTripIds(list.map((t) => t.id)) : null;
+      if (!list || !changed) {
+        logTripFailure('reports_list', 'no_result');
+        return res.status(500).json({ message: "Failed to load the trips" });
+      }
+      res.json({ timezone: reader.zone, trips: list.map((t) => toTripListItem(t, changed.has(t.id))) });
+    } catch (error) {
+      logTripFailure('reports_list', errorCode(error));
+      res.status(500).json({ message: "Failed to load the trips" });
+    }
+  });
+
+  // One row per event of the day's trips; no database ids. Registered before
+  // the :id route (a different path anyway: trips.csv has no slash).
+  app.get('/api/reports/trips.csv', isAuthenticated, async (req: any, res) => {
+    try {
+      const reader = await tripReportReader(req, res);
+      if (!reader) return;
+      const date = reportDate(req.query.date);
+      if (!date) return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
+      const list = await storage.getTripsForCompanyDay(reader.companyId, date);
+      const events = list ? await storage.getEventsForTrips(list.map((t) => t.id)) : null;
+      if (!list || !events) {
+        logTripFailure('reports_csv', 'no_result');
+        return res.status(500).json({ message: "Failed to load the trips" });
+      }
+      const body = buildTripCsv(list, events, reader.zone);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="trips-${date}.csv"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(body);
+    } catch (error) {
+      logTripFailure('reports_csv', errorCode(error));
+      res.status(500).json({ message: "Failed to load the trips" });
+    }
+  });
+
+  app.get('/api/reports/trips/:id', isAuthenticated, async (req: any, res) => {
+    try {
+      const reader = await tripReportReader(req, res);
+      if (!reader) return;
+      const found = await storage.getTripWithEvents(String(req.params.id));
+      if (!found || found.trip.companyId !== reader.companyId) {
+        return res.status(404).json({ message: "Trip not found" });
+      }
+      const changed = found.events.some((e) => CHANGED_SOURCES.includes(e.source));
+      res.json({
+        timezone: reader.zone,
+        trip: toTripListItem(found.trip, changed),
+        events: found.events.map(toTripEventItem),
+      });
+    } catch (error) {
+      logTripFailure('reports_detail', errorCode(error));
+      res.status(500).json({ message: "Failed to load the trip" });
+    }
+  });
+
+  const fixTripEventBodySchema = z.object({
+    replacesEventId: z.string().min(1),
+    occurredAt: z.string().datetime({ offset: true }).optional(),
+    remove: z.literal(true).optional(),
+    reason: z.string().trim().min(3).max(200),
+  }).strict().refine((b) => (b.occurredAt ? 1 : 0) + (b.remove ? 1 : 0) === 1);
+
+  // "Fix a time": the office adds ONE admin_fix row that replaces an event of
+  // this trip (a new time, or void = removed). The original row is never
+  // changed (add-only, decision K).
+  app.post('/api/admin/trips/:id/events', isAuthenticated, async (req: any, res) => {
+    try {
+      const user = await getCaller(req);
+      if (!user || (user.role !== 'admin' && user.role !== 'driver_admin') || isMasterAdminUser(user)) {
+        return res.status(403).json({ message: "Admins only" });
+      }
+      const parsed = fixTripEventBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ code: 'BAD_INPUT', message: "An event, a new time or remove, and a reason of 3 to 200 characters are required" });
+      }
+      const { replacesEventId, remove, reason } = parsed.data;
+      const found = await storage.getTripWithEvents(String(req.params.id));
+      if (!found || !user.companyId || found.trip.companyId !== user.companyId) {
+        return res.status(404).json({ message: "Trip not found" });
+      }
+      // Like the admin close: a Driver + Admin never fixes their OWN trip.
+      if (found.trip.driverId === user.id) {
+        return res.status(403).json({ message: "Another admin must fix your own trip" });
+      }
+      const original = found.events.find((e) => e.id === replacesEventId);
+      if (!original) return res.status(404).json({ message: "Event not found" });
+      if (!isTripEventType(original.eventType)) {
+        logTripFailure('admin_fix', 'bad_type');
+        return res.status(500).json({ message: "Failed to fix the time" });
+      }
+
+      let occurredAt = original.occurredAt;
+      if (parsed.data.occurredAt) {
+        const company = await storage.getCompanyById(found.trip.companyId);
+        if (!company) {
+          logTripFailure('admin_fix', 'no_company');
+          return res.status(500).json({ message: "Failed to fix the time" });
+        }
+        const at = new Date(parsed.data.occurredAt);
+        if (at.getTime() > Date.now() || tripLocalDate(company.timezone, at) !== found.trip.localDate) {
+          return res.status(400).json({ code: 'TIME_OUTSIDE_TRIP', message: "The time must be on the trip's day and not in the future" });
+        }
+        occurredAt = at;
+      }
+
+      const event = await storage.addTripEvent(found.trip.id, found.trip.companyId, remove ? 'void' : original.eventType, {
+        routeStopId: original.routeStopId,
+        schoolId: original.schoolId,
+        placeName: original.placeName,
+        plannedOrder: original.plannedOrder,
+        occurredAt,
+        recordedById: user.id,
+        recordedByName: tripPersonName(user),
+        source: 'admin_fix',
+        reason,
+        replacesEventId: original.id,
+      });
+      if (!event) {
+        logTripFailure('admin_fix', 'no_result');
+        return res.status(500).json({ message: "Failed to fix the time" });
+      }
+      res.status(201).json({ event: toTripEventItem(event) });
+    } catch (error) {
+      logTripFailure('admin_fix', errorCode(error));
+      res.status(500).json({ message: "Failed to fix the time" });
     }
   });
 
