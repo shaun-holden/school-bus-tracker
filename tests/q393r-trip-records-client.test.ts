@@ -6,6 +6,8 @@ import { resolve } from "node:path";
 
 const read = (p: string) => readFileSync(resolve(__dirname, "..", p), "utf8");
 const TRIPS = read("client/src/components/admin/TripRecords.tsx");
+// Q393p2: the pure helpers moved to the lib; their pins read it.
+const LIB = read("client/src/lib/tripRecords.ts");
 const ADMIN = read("client/src/pages/admin-dashboard.tsx");
 const DELETE = read("client/src/pages/delete-account.tsx");
 const PRIVACY = read("client/src/pages/privacy.tsx");
@@ -45,9 +47,10 @@ describe("where it lives", () => {
 describe("times in the school's zone", () => {
   it("times use the reply's timezone, and there is no hard-coded zone (red if one comes back)", () => {
     expect(TRIPS).not.toMatch(/America\/|Europe\/|Asia\//);
+    expect(LIB).not.toMatch(/America\/|Europe\/|Asia\//);
     expect(TRIPS).toContain('const timezone = data?.timezone || "UTC";');
     expect(TRIPS).toContain("const detailZone = detail?.timezone || timezone;");
-    expect(TRIPS).toMatch(/toLocaleTimeString\("en-US", \{ hour: "numeric", minute: "2-digit", hour12: true, timeZone \}\)/);
+    expect(LIB).toMatch(/toLocaleTimeString\("en-US", \{ hour: "numeric", minute: "2-digit", hour12: true, timeZone \}\)/);
     // Every shown time goes through formatTripTime with a zone from the reply.
     const calls = TRIPS.match(/formatTripTime\([^)]*\)/g) ?? [];
     expect(calls.length).toBeGreaterThan(5);
@@ -65,7 +68,7 @@ describe("times in the school's zone", () => {
 });
 
 describe("Fix a time (R-A)", () => {
-  const RULE = between(TRIPS, "export function canFixTrip(", "\n}\n");
+  const RULE = between(LIB, "export function canFixTrip(", "\n}\n");
 
   it("only an admin or Driver + Admin (red if a master can fix)", () => {
     expect(RULE).toContain('if (user.role !== "admin" && user.role !== "driver_admin") return false;');
@@ -85,7 +88,7 @@ describe("Fix a time (R-A)", () => {
   });
 
   it("the form needs a reason of 3 to 200 characters, and a new time or remove", () => {
-    expect(TRIPS).toMatch(/export function validFixReason\(reason: string\): boolean \{\s*const r = reason\.trim\(\);\s*return r\.length >= 3 && r\.length <= 200;/);
+    expect(LIB).toMatch(/export function validFixReason\(reason: string\): boolean \{\s*const r = reason\.trim\(\);\s*return r\.length >= 3 && r\.length <= 200;/);
     const submit = between(TRIPS, "const submitFix = () => {", "\n  };");
     expect(submit.indexOf("if (!validFixReason(fixReason))")).toBeLessThan(submit.indexOf("fixMutation.mutate("));
     expect(submit).toContain("remove: true");
@@ -103,20 +106,37 @@ describe("Fix a time (R-A)", () => {
 
 describe("the detail timeline", () => {
   it("a correction sits indented under the row it replaces; the replaced row is struck through; void reads removed", () => {
-    expect(TRIPS).toContain("rows.push({ event: e, depth, replaced: fixes.length > 0 });");
-    expect(TRIPS).toContain("for (const f of fixes) walk(f, depth + 1);");
+    // Q393p2 (G): every fix but the newest is replaced too; the original once it has any fix.
+    expect(LIB).toContain("rows.push({ event: e, root, depth, replaced: siblingReplaced || fixes.length > 0 });");
+    expect(LIB).toContain("walk(f, root, depth + 1, f !== newest)");
     expect(TRIPS).toContain('const strike = replaced ? "line-through text-gray-400" : "";');
     expect(TRIPS).toContain("paddingLeft: `${1 + depth * 1.5}rem`");
-    expect(TRIPS).toContain('void: "removed",');
-    expect(TRIPS).toContain('if (source === "late_driver") return "late";');
-    expect(TRIPS).toContain('if (source === "admin_fix") return "office fix";');
+    expect(LIB).toContain('void: "removed",');
+    expect(LIB).toContain('if (source === "late_driver") return "late";');
+    expect(LIB).toContain('if (source === "admin_fix") return "office fix";');
+  });
+
+  it("Q393p2 (C2): a failed or empty detail read shows an error with Back, never an endless spinner", () => {
+    expect(TRIPS).toContain("const { data: detail, isLoading: detailLoading, isError: detailError } = useQuery<TripDetailReply>({");
+    const body = between(TRIPS, "{detailLoading ? (", "<Table>");
+    expect(body).toMatch(/\) : detailError \|\| !detail \? \(/);
+    expect(body).toContain('data-testid="text-trip-detail-error"');
+    expect(body).toContain("Couldn't load the trip.");
+    expect(body).toContain("onClick={() => setSelectedId(null)}");
+  });
+
+  it("Q393p2 (C5): a 403 on the list throws, so its message shows (Pick a school first), not No trips", () => {
+    const list = between(TRIPS, "useQuery<TripListReply>({", "\n  });");
+    expect(list).toContain('queryFn: getQueryFn({ on401: "throw" }),');
+    expect(TRIPS).toContain("const { data, isLoading, isError, error: listError } = useQuery<TripListReply>({");
+    expect(TRIPS).toContain("{friendlyErrorText(listError, \"Couldn't load the trips. Please try again.\")}");
   });
 });
 
 describe("print and CSV (R-C)", () => {
   it("Print and Download CSV are web only; the app shows the web-dashboard note (red if shown on native)", () => {
     expect(TRIPS).toContain("const isNative = Capacitor.isNativePlatform();");
-    expect(TRIPS).toMatch(/export function canPrintOrDownload\(isNative: boolean\): boolean \{\s*return !isNative;\s*\}/);
+    expect(LIB).toMatch(/export function canPrintOrDownload\(isNative: boolean\): boolean \{\s*return !isNative;\s*\}/);
     expect(TRIPS).toContain("const webTools = canPrintOrDownload(isNative);");
     const tools = between(TRIPS, "const tools = webTools ? (", "\n  );");
     const [web, app] = tools.split(") : (");
@@ -133,7 +153,8 @@ describe("print and CSV (R-C)", () => {
     expect(dl).toContain("fetch(apiUrl(`/api/reports/trips.csv?date=${encodeURIComponent(date)}`), { credentials: \"include\" })");
     expect(dl).toContain("URL.createObjectURL(blob)");
     expect(dl).toContain("a.download = `trips-${date}.csv`;");
-    expect(dl).toContain("URL.revokeObjectURL(url);");
+    // Q393p2 (C4): revoked a second after the click (Safari).
+    expect(dl).toContain("setTimeout(() => URL.revokeObjectURL(url), 1000);");
   });
 });
 
