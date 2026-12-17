@@ -1109,7 +1109,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No company associated with user" });
       }
 
-      const drivers = await storage.getActiveDrivers(user.companyId);
+      // Q395a: a plain driver checks in only itself, so it sees only its own
+      // row. A Driver + Admin keeps the full same-company list.
+      const drivers = user.role === 'driver' ? [user] : await storage.getActiveDrivers(user.companyId);
       
       // Q301: names and on-duty only. A driver checks in only itself, so it
       // never needs colleagues' email, phone or licence.
@@ -3338,7 +3340,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // cleanup + shift-report creation twice (off→off races).
       if (user.isOnDuty === desired) {
         // Trimmed response: never return the full user row.
-        return res.json({ id: user.id, isOnDuty: user.isOnDuty, dutyStartTime: user.dutyStartTime });
+        // Q395a: unchanged tells the app nothing was done (no shift summary).
+        return res.json({ id: user.id, isOnDuty: user.isOnDuty, dutyStartTime: user.dutyStartTime, unchanged: true });
       }
 
       // Q393a I3: going off duty with an open trip of today needs its child
@@ -6503,6 +6506,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!read) return res.status(500).json({ message: "Failed to load the trip" });
       if (!read.trip) return res.json({ trip: null });
       const trip = await tripDtoById(read.trip.id);
+      // Q395a: an open trip whose events can't be read is an error, not "no trip".
+      if (!trip) {
+        logTripFailure('current', 'no_result');
+        return res.status(500).json({ message: "Failed to load the trip" });
+      }
       res.json({ trip });
     } catch (error) {
       logTripFailure('current', errorCode(error));
@@ -6545,8 +6553,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const read = await todaysOpenTrip(user);
       if (!read) return res.status(500).json({ message: "Failed to skip the stop" });
       const open = read.trip;
-      if (!open || open.companyId !== route.companyId || open.routeId !== routeId) {
+      if (!open || open.companyId !== route.companyId) {
         return res.status(409).json({ code: 'NO_TRIP', message: "Tap Leave homebase first" });
+      }
+      // Q395a: today's open trip is on another route.
+      if (open.routeId !== routeId) {
+        return res.status(409).json({ code: 'TRIP_OTHER_ROUTE', message: "Your open trip is on another route. Do the bus check and Arrived at Homebase first." });
       }
       const eventType = routeStopId ? 'stop_skip' : 'school_skip';
       const place = routeStopId ? { routeStopId } : { schoolId };

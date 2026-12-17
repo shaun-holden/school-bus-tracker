@@ -33,7 +33,7 @@ describe('Q22 duty toggle response', () => {
     const [before] = await h.db.select().from(users).where(eq(users.id, h.ids.driverA));
     const res = await driverA.patch(URL).send({ isOnDuty: true });
     expect(res.status).toBe(200);
-    expect(Object.keys(res.body).sort()).toEqual(KEYS);
+    expect(Object.keys(res.body).sort()).toEqual([...KEYS, 'unchanged']);
     expect(res.body.isOnDuty).toBe(true);
     const [after] = await h.db.select().from(users).where(eq(users.id, h.ids.driverA));
     expect(after.dutyStartTime?.getTime()).toBe(before.dutyStartTime?.getTime());
