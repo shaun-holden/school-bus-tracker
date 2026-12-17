@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, type UseMutationResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,14 +16,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ChevronLeft, ChevronRight, Home, Loader2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { friendlyErrorText } from "@/lib/errorText";
 import { StopScreen, type ChildAction } from "@/components/driver/StopScreen";
+import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import {
   buildRunOrder,
-  childCheckNeeded,
   clockTime,
   conflictCode,
   firstNameLabels,
@@ -43,7 +43,7 @@ import {
   type Trip,
 } from "@/lib/runStops";
 
-export const TRIP_KEY = ["/api/driver/trips/current"] as const;
+export { TRIP_KEY };
 
 type AnyMutation<V> = UseMutationResult<any, any, V, any>;
 
@@ -69,6 +69,9 @@ export interface RunViewProps {
   arriveHomebaseMutation: AnyMutation<void>;
 }
 
+/** Q395b: the server's TRIP_OTHER_ROUTE message (stop-skip while today's trip is on another route). */
+export const TRIP_OTHER_ROUTE_TEXT = "Your open trip is on another route. Do the bus check and Arrived at Homebase first.";
+
 const asArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
 /** Q393c: the driver's Run tab (one stop at a time, AM/PM, skip, child check, missed time). */
@@ -81,7 +84,7 @@ export function RunView(props: RunViewProps) {
   const attendance = asArray<Attendance>(props.attendance);
   const visits = asArray<Visit>(props.schoolVisits);
 
-  const { data: tripData } = useQuery<{ trip: Trip | null }>({ queryKey: TRIP_KEY, retry: false });
+  const { data: tripData, isError: tripError, refetch: retryTrip } = useQuery<{ trip: Trip | null }>({ queryKey: TRIP_KEY, retry: false });
   const trip = tripData?.trip && tripData.trip.status === "open" ? tripData.trip : null;
   const refetchTrip = () => queryClient.invalidateQueries({ queryKey: TRIP_KEY });
 
@@ -107,14 +110,7 @@ export function RunView(props: RunViewProps) {
   const status = item ? stopStatus(item, trip) : null;
   const [closedAt, setClosedAt] = useState<string | null>(null);
 
-  // The child-check card: scrolled into view on a 409 CHILD_CHECK_REQUIRED from the dashboard.
-  const childCheckRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!props.childCheckFocus) return;
-    void refetchTrip();
-    const t = setTimeout(() => childCheckRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
-    return () => clearTimeout(t);
-  }, [props.childCheckFocus]);
+
 
   const errorToast = (err: unknown, fallback: string) =>
     toast({ title: "Error", description: friendlyErrorText(err, fallback), variant: "destructive" });
@@ -150,7 +146,14 @@ export function RunView(props: RunViewProps) {
       setPickedIndex(null);
       void refetchTrip();
     },
-    onError: (err) => errorToast(err, "Couldn't skip this stop. Please try again."),
+    onError: (err) => {
+      // Q395b: today's open trip is on another route.
+      if (conflictCode(err) === "TRIP_OTHER_ROUTE") {
+        toast({ title: TRIP_OTHER_ROUTE_TEXT, variant: "destructive" });
+        return;
+      }
+      errorToast(err, "Couldn't skip this stop. Please try again.");
+    },
   });
 
   const stopDeparture = useMutation({
@@ -169,14 +172,7 @@ export function RunView(props: RunViewProps) {
     },
   });
 
-  const childrenChecked = useMutation({
-    mutationFn: async (tripId: string) => apiRequest(`/api/driver/trips/${tripId}/children-checked`, "POST", {}),
-    onSuccess: (reply: { trip?: Trip }) => {
-      if (reply?.trip) queryClient.setQueryData(TRIP_KEY, { trip: reply.trip });
-      void refetchTrip();
-    },
-    onError: (err) => errorToast(err, "Couldn't save the bus check. Please try again."),
-  });
+
 
   const lateEvent = useMutation({
     mutationFn: async (body: { tripId: string; eventType: string; routeStopId?: string; schoolId?: string; occurredAt: string; reason: string }) => {
@@ -294,18 +290,7 @@ export function RunView(props: RunViewProps) {
     });
   };
 
-  // ---- child check (I3) and homebase -------------------------------------------------
-  const needsCheck = childCheckNeeded(trip);
-  const checked = !!trip?.childrenCheckedAt;
-  // Gated ONLY on this trip's child check (never on the day-level homebase flag).
-  const homebaseDisabled = !checked || props.arriveHomebaseMutation.isPending;
-  const arriveHomebase = () =>
-    props.arriveHomebaseMutation.mutate(undefined, {
-      onSuccess: () => {
-        setClosedAt(new Date().toISOString());
-        void refetchTrip();
-      },
-    });
+
 
   const stopCount = items.length;
 
@@ -357,7 +342,16 @@ export function RunView(props: RunViewProps) {
               </Select>
             )}
           </div>
-          {!trip && (
+          {/* Q395b: a failed trip read is an error, never "no trip" */}
+          {tripError && (
+            <div className="space-y-2 text-center" data-testid="text-trip-error">
+              <p className="text-sm text-red-700">Couldn't load today's trip.</p>
+              <Button variant="outline" className="h-12" onClick={() => void retryTrip()} data-testid="button-trip-retry">
+                Try again
+              </Button>
+            </div>
+          )}
+          {!trip && !tripError && (
             <Button
               className="w-full h-16 text-lg bg-blue-600 hover:bg-blue-700 text-white"
               onClick={() => startTrip.mutate(run)}
@@ -447,38 +441,14 @@ export function RunView(props: RunViewProps) {
         </Card>
       )}
 
-      {/* I3: Back at homebase. The child check comes before Arrived at Homebase. */}
+      {/* I3: Back at homebase. The child check comes before Arrived at Homebase (Q395b: its own component). */}
       {trip && (
-        <Card ref={childCheckRef} id="run-child-check" data-testid="card-run-child-check" className={needsCheck ? "border-2 border-orange-400" : ""}>
-          <CardContent className="p-4 space-y-4">
-            <h3 className="text-lg font-semibold">Back at homebase</h3>
-            <label className="flex items-center gap-3 min-h-14 cursor-pointer">
-              <input
-                type="checkbox"
-                className="h-8 w-8 accent-green-600"
-                checked={checked}
-                disabled={checked || childrenChecked.isPending}
-                onChange={(e) => {
-                  if (e.target.checked && trip) childrenChecked.mutate(trip.id);
-                }}
-                data-testid="checkbox-children-checked"
-              />
-              <span className="text-base font-medium">I walked the bus and no child is on board</span>
-            </label>
-            {checked && trip.childrenCheckedAt && (
-              <p className="text-sm text-green-700">Checked {clockTime(trip.childrenCheckedAt)}</p>
-            )}
-            <Button
-              className="w-full h-16 text-lg bg-blue-600 hover:bg-blue-700 text-white"
-              onClick={arriveHomebase}
-              disabled={homebaseDisabled}
-              data-testid="button-run-arrive-homebase"
-            >
-              {props.arriveHomebaseMutation.isPending ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Home className="w-5 h-5 mr-2" />}
-              Arrived at Homebase
-            </Button>
-          </CardContent>
-        </Card>
+        <ChildCheckCard
+          trip={trip}
+          arriveHomebaseMutation={props.arriveHomebaseMutation}
+          focus={props.childCheckFocus}
+          onArrived={() => setClosedAt(new Date().toISOString())}
+        />
       )}
 
       {/* Skip confirm (H) */}
