@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, type UseMutationResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -20,7 +20,7 @@ import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { friendlyErrorText } from "@/lib/errorText";
-import { StopScreen, type ChildAction } from "@/components/driver/StopScreen";
+import { OFFICE_CLOSED_TEXT, StopScreen, type ChildAction } from "@/components/driver/StopScreen";
 import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import {
   amAbsent,
@@ -122,6 +122,20 @@ export function RunView(props: RunViewProps) {
   const status = item ? stopStatus(item, trip) : null;
   const [closedAt, setClosedAt] = useState<string | null>(null);
 
+  // Q399b2 (item 9): the open trip went away and the driver didn't close it (the
+  // office did, or the night sweep). trips/current then answers { trip: null }.
+  const lastTripIdRef = useRef<string | null>(null);
+  const [officeClosed, setOfficeClosed] = useState(false);
+  useEffect(() => {
+    if (trip) {
+      lastTripIdRef.current = trip.id;
+      setOfficeClosed(false);
+    } else if (lastTripIdRef.current) {
+      lastTripIdRef.current = null;
+      if (!closedAt) setOfficeClosed(true);
+    }
+  }, [trip?.id, closedAt]);
+
 
 
   const errorToast = (err: unknown, fallback: string) =>
@@ -131,6 +145,7 @@ export function RunView(props: RunViewProps) {
     mutationFn: async (r: RunKind) => apiRequest("/api/driver/trips/start", "POST", { routeId, run: r }),
     onSuccess: (reply: { trip?: Trip }) => {
       setClosedAt(null);
+      setOfficeClosed(false);
       if (reply?.trip) queryClient.setQueryData(TRIP_KEY, { trip: reply.trip });
       void refetchTrip();
     },
@@ -139,6 +154,7 @@ export function RunView(props: RunViewProps) {
       if (conflictCode(err) === "TRIP_OPEN") {
         const open = tripFromOpenError(err);
         setClosedAt(null);
+        setOfficeClosed(false);
         if (open) queryClient.setQueryData(TRIP_KEY, { trip: open });
         void refetchTrip();
         return;
@@ -222,7 +238,7 @@ export function RunView(props: RunViewProps) {
   const leaveNow = (target: RunItem) => {
     if (target.kind === "school") {
       // driver-school-departure takes only the visit id: today's visit for that school on this route.
-      const visit = visitForSchool(visits, target.schoolId, routeId);
+      const visit = visitForSchool(visits, target.schoolId, routeId, run);
       if (!visit) {
         toast({ title: "Tap I've arrived first", variant: "destructive" });
         return;
@@ -272,7 +288,7 @@ export function RunView(props: RunViewProps) {
       : props.markStopCompletedMutation.isPending && props.markStopCompletedMutation.variables?.routeStopId === target.routeStopId;
   const isLeaving = (target: RunItem) => {
     if (target.kind === "school") {
-      const visit = visitForSchool(visits, target.schoolId, routeId);
+      const visit = visitForSchool(visits, target.schoolId, routeId, run);
       return !!visit && props.schoolDepartureMutation.isPending && props.schoolDepartureMutation.variables === visit.id;
     }
     return stopDeparture.isPending && stopDeparture.variables === target.routeStopId;
@@ -367,6 +383,21 @@ export function RunView(props: RunViewProps) {
               </Button>
             </div>
           )}
+          {/* Q399b2 (item 8): a refetch failed but the saved trip is still shown */}
+          {tripError && trip && (
+            <p className="text-center text-xs text-gray-500" data-testid="text-trip-refresh-failed">
+              Couldn't refresh. Showing the last saved trip.{" "}
+              <button type="button" className="min-h-12 underline" onClick={() => void retryTrip()} data-testid="button-trip-refresh-retry">
+                Try again
+              </button>
+            </p>
+          )}
+          {/* Q399b2 (item 9): above Leave homebase, after a close the driver didn't make */}
+          {!trip && officeClosed && (
+            <p className="text-center text-sm text-amber-700" data-testid="text-trip-office-closed">
+              {OFFICE_CLOSED_TEXT}
+            </p>
+          )}
           {!trip && !tripError && (
             <Button
               className="w-full h-16 text-lg bg-blue-600 hover:bg-blue-700 text-white"
@@ -392,6 +423,7 @@ export function RunView(props: RunViewProps) {
             item={item}
             status={status}
             tripOpen={!!trip}
+            officeClosed={officeClosed}
             children={childrenAt(item)}
             arriving={isArriving(item)}
             leaving={isLeaving(item)}
