@@ -12,6 +12,14 @@ describe('Q393n1 companyZone', () => {
     expect(companyZone(' Mars/Base ')).toBe('UTC');
   });
 
+  it('Q393p1: a bare offset gives UTC; UTC, Etc/GMT+5 and a 3-part IANA name are kept (green on Node 20 either way: its Intl already refuses offsets, so this is no mutation)', () => {
+    expect(companyZone('+05:30')).toBe('UTC');
+    expect(companyZone('-0300')).toBe('UTC');
+    expect(companyZone('UTC')).toBe('UTC');
+    expect(companyZone('Etc/GMT+5')).toBe('Etc/GMT+5');
+    expect(companyZone('America/Argentina/Buenos_Aires')).toBe('America/Argentina/Buenos_Aires');
+  });
+
   it('a valid zone is kept (trimmed); empty or null gives UTC', () => {
     expect(companyZone('America/Chicago')).toBe('America/Chicago');
     expect(companyZone(' Europe/London ')).toBe('Europe/London');

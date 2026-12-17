@@ -62,6 +62,7 @@ describe('buildTripCsv', () => {
   const trip: CsvTrip = {
     id: 'trip-1', localDate: '2026-03-20', run: 'pm', busNumber: '7', driverName: 'Test Driver', routeName: 'R',
     status: 'open', childrenCheckedByName: null, childrenCheckedAt: null,
+    startedAt: new Date('2026-03-20T20:00:00Z'), endedAt: null,
   };
   const ev = (id: string, at: string, extra: Partial<CsvEvent> = {}): CsvEvent => ({
     id, tripId: 'trip-1', eventType: 'stop_arrive', placeName: 'P', occurredAt: new Date(at),
@@ -79,9 +80,22 @@ describe('buildTripCsv', () => {
     expect(lines[1]).toContain('"1","depart_homebase",,"20:00:00"');
     expect(lines[2]).toContain('"2","stop_arrive","P","20:10:00","tap"');
     expect(lines[3]).toContain('"3","void","P","20:10:00","admin_fix","Test Driver",,"2","open",,');
+    // Trip start / Trip end: no start or end fix here, so the row's start and no end.
+    for (const l of lines.slice(1, 4)) expect(l.endsWith(',"20:00:00",')).toBe(true);
     expect(lines).toHaveLength(5);
     expect(csv).not.toContain('trip-1');
     expect(csv).not.toMatch(/"e\d"/);
+  });
+
+  it('Trip start is the newest non-void start fix (red if buildTripCsv uses the trips row times)', () => {
+    const csv = buildTripCsv([trip], [
+      ev('d', '2026-03-20T20:00:00Z', { eventType: 'depart_homebase', placeName: null }),
+      ev('f1', '2026-03-20T19:50:00Z', { eventType: 'depart_homebase', placeName: null, source: 'admin_fix', replacesEventId: 'd', recordedAt: new Date('2026-03-21T09:00:00Z') }),
+      ev('f2', '2026-03-20T19:55:00Z', { eventType: 'depart_homebase', placeName: null, source: 'admin_fix', replacesEventId: 'd', recordedAt: new Date('2026-03-21T10:00:00Z') }),
+    ], 'UTC');
+    const rows = csv.split('\r\n').filter(Boolean).slice(1);
+    expect(rows).toHaveLength(3);
+    for (const r of rows) expect(r.endsWith(',"19:55:00",')).toBe(true);
   });
 
   it('events of a trip not in the list are left out', () => {

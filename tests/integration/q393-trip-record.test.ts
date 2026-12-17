@@ -886,6 +886,66 @@ describe('Q393l the missed-time cap, codes and the 23505 fallback', () => {
     }
   });
 
+  it('two parallel late-events held after the count and before the insert give exactly 100 rows, the insert reached once (red if pg_advisory_xact_lock is dropped from addTripEventGuarded)', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const t = await startTrip('am');
+    type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+    type EventRow = typeof tripEvents.$inferInsert;
+    let atInsert = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const fallback = setTimeout(() => release(), 800);
+    // Wraps ONLY tx.insert(...).values(...).returning(): the chain the guarded
+    // write uses, after its count. Everything else passes straight through.
+    const holdInsert = (tx: Tx): Tx => new Proxy(tx, {
+      get(target, prop, receiver) {
+        if (prop !== 'insert') return Reflect.get(target, prop, receiver);
+        return (table: typeof tripEvents) => ({
+          values: (v: EventRow) => ({
+            returning: async () => {
+              atInsert += 1;
+              if (atInsert >= 2) release();
+              await gate;
+              return target.insert(table).values(v).returning();
+            },
+          }),
+        });
+      },
+    });
+    try {
+      const at = new Date((await tripRow(t.id)).startedAt.getTime() + 1_000);
+      await h.db.insert(tripEvents).values(Array.from({ length: 99 }, () => ({
+        tripId: t.id,
+        companyId: h.ids.companyA,
+        eventType: 'stop_arrive',
+        routeStopId: h.ids.stopA2,
+        occurredAt: at,
+        source: 'late_driver',
+        reason: 'Seeded',
+      })));
+      await pause(20);
+      const body = lateBody(new Date());
+      const realTx = db.transaction.bind(db);
+      vi.spyOn(db, 'transaction').mockImplementation(async (...args: Parameters<typeof db.transaction>) => {
+        const [cb, config] = args;
+        return realTx((tx) => cb(holdInsert(tx)), config);
+      });
+      const replies = await Promise.all([
+        driverA.post(`/api/driver/trips/${t.id}/late-event`).send(body),
+        driverA.post(`/api/driver/trips/${t.id}/late-event`).send(body),
+      ]);
+      vi.restoreAllMocks();
+      expect(atInsert).toBe(1);
+      expect(replies.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect((await eventsOf(t.id)).filter((e) => e.source === 'late_driver')).toHaveLength(100);
+    } finally {
+      clearTimeout(fallback);
+      release();
+      vi.restoreAllMocks();
+      await endTrip(t.id);
+    }
+  });
+
   it('a bad trips/start body gives 400 with code BAD_INPUT', async () => {
     const res = await driverA.post('/api/driver/trips/start').send({ routeId: h.ids.routeA, run: 'noon' });
     expect(res.status).toBe(400);
