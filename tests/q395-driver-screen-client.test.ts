@@ -73,6 +73,23 @@ describe("(c) End shift when the server says nothing changed", () => {
     expect(DUTY_FN.split("setShiftSummary(").length - 1).toBe(1);
   });
 
+  it("Q393n2: unchanged never calls deactivate-route (red if it does again)", () => {
+    expect(DUTY_FN).toMatch(/\} else if \(!result\?\.unchanged\) \{[\s\S]*?await apiRequest\("\/api\/driver\/deactivate-route", "POST", \{\}\);/);
+    expect(DUTY_FN.split("/api/driver/deactivate-route").length - 1).toBe(1);
+  });
+
+  it("Q393n2: the no-route error has a Try again button that refetches the trip", () => {
+    const runTab = between(DRIVER, '<TabsContent value="run">', "</TabsContent>");
+    const noRoute = runTab.slice(runTab.indexOf(") : ("));
+    expect(noRoute).toMatch(/onClick=\{\(\) => void retryDashTrip\(\)\} data-testid="button-run-trip-retry"/);
+    expect(noRoute).toContain("Try again");
+  });
+
+  it("Q393n2: the check-in reply is typed (no any)", () => {
+    expect(DRIVER).toContain("onSuccess: async (result: CheckInReply) => {");
+    expect(DRIVER).toMatch(/type CheckInReply = \{\s*id: string;/);
+  });
+
   it('unchanged toasts "already off/on duty" after the duty state and invalidations, never "Now Off Duty"', () => {
     const branch = between(DUTY_OK, "if (updatedUser?.unchanged) {", "}\n");
     expect(branch).toContain('"You were already on duty" : "You were already off duty"');
@@ -129,9 +146,11 @@ describe("(d) the child-check card is always reachable", () => {
   it("Q395c: the no-route branch shows an error line when the trip read fails", () => {
     const runTab = between(DRIVER, '<TabsContent value="run">', "</TabsContent>");
     const noRoute = runTab.slice(runTab.indexOf(") : ("));
-    expect(DRIVER).toContain("const { data: dashTripData, isError: dashTripError } = useQuery<{ trip: Trip | null }>({");
+    // Q393n2: the line is now "Couldn't load the trip." plus a Try again button that refetches.
+    expect(DRIVER).toContain("const { data: dashTripData, isError: dashTripError, refetch: retryDashTrip } = useQuery<{ trip: Trip | null }>({");
     expect(noRoute).toMatch(/\{isOnDuty && dashTripError && \(/);
-    expect(noRoute).toContain("Couldn't load the trip. Pull to refresh or try again.");
+    expect(noRoute).toContain("Couldn't load the trip.");
+    expect(noRoute).not.toContain("Pull to refresh");
   });
 
   it("showChildCheck refetches the trip so the card appears", () => {

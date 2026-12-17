@@ -84,7 +84,12 @@ export function RunView(props: RunViewProps) {
   const attendance = asArray<Attendance>(props.attendance);
   const visits = asArray<Visit>(props.schoolVisits);
 
-  const { data: tripData, isError: tripError, refetch: retryTrip } = useQuery<{ trip: Trip | null }>({ queryKey: TRIP_KEY, retry: false });
+  const { data: tripData, isError: tripError, refetch: retryTrip } = useQuery<{ trip: Trip | null }>({
+    queryKey: TRIP_KEY,
+    retry: false,
+    // Q393n2: while there is a trip, check every 60 s (an office close shows up).
+    refetchInterval: (q) => (q.state.data?.trip ? 60_000 : false),
+  });
   const trip = tripData?.trip && tripData.trip.status === "open" ? tripData.trip : null;
   const refetchTrip = () => queryClient.invalidateQueries({ queryKey: TRIP_KEY });
 
@@ -147,6 +152,8 @@ export function RunView(props: RunViewProps) {
       void refetchTrip();
     },
     onError: (err) => {
+      // Q393n2: no open trip (e.g. the office closed it): fetch the trip again.
+      if (conflictCode(err) === "NO_TRIP") void refetchTrip();
       // Q395b: today's open trip is on another route.
       if (conflictCode(err) === "TRIP_OTHER_ROUTE") {
         toast({ title: TRIP_OTHER_ROUTE_TEXT, variant: "destructive" });
@@ -343,7 +350,7 @@ export function RunView(props: RunViewProps) {
             )}
           </div>
           {/* Q395b: a failed trip read is an error, never "no trip" */}
-          {tripError && (
+          {tripError && !trip && (
             <div className="space-y-2 text-center" data-testid="text-trip-error">
               <p className="text-sm text-red-700">Couldn't load today's trip.</p>
               <Button variant="outline" className="h-12" onClick={() => void retryTrip()} data-testid="button-trip-retry">
@@ -447,7 +454,11 @@ export function RunView(props: RunViewProps) {
           trip={trip}
           arriveHomebaseMutation={props.arriveHomebaseMutation}
           focus={props.childCheckFocus}
-          onArrived={() => setClosedAt(new Date().toISOString())}
+          onArrived={() => {
+            setClosedAt(new Date().toISOString());
+            // Q393n2: after the AM trip, the next run is PM.
+            if (run === "am") pickRun("pm");
+          }}
         />
       )}
 

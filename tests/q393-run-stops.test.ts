@@ -273,6 +273,37 @@ describe("children on the stop screen", () => {
     expect(labels.get("3")).toBe("Leo");
   });
 
+  it('Q393n2: an empty or blank first name shows as "Student" (red if the fallback is dropped)', () => {
+    const labels = firstNameLabels([
+      { id: "a", firstName: " " },
+      { id: "b", firstName: null },
+      { id: "c", firstName: "" , lastName: "Hart" },
+    ]);
+    expect(labels.get("a")).toBe("Student");
+    expect(labels.get("b")).toBe("Student");
+    // Three blank names count as duplicates: the initial is added to "Student".
+    expect(labels.get("c")).toBe("Student H.");
+  });
+});
+
+describe("Q393n2: Run tab polish", () => {
+  it('after the AM trip\'s Arrived at Homebase, the run switches to PM (red if dropped)', () => {
+    const arrived = between(RUN, "onArrived={() => {", "}}");
+    expect(arrived).toContain("setClosedAt(new Date().toISOString());");
+    expect(arrived).toContain('if (run === "am") pickRun("pm");');
+  });
+
+  it("the trip refetches every 60 s while there is a trip, and the skip's NO_TRIP refetches it", () => {
+    expect(RUN).toContain("refetchInterval: (q) => (q.state.data?.trip ? 60_000 : false),");
+    const skip = between(RUN, "const skipStop = useMutation({", "const stopDeparture = useMutation({");
+    expect(skip).toContain('if (conflictCode(err) === "NO_TRIP") void refetchTrip();');
+  });
+
+  it("the trip error block shows only without a cached trip (red if !trip is dropped)", () => {
+    expect(RUN).toContain("{tripError && !trip && (");
+    expect(RUN).not.toMatch(/\{tripError && \(/);
+  });
+
   it("a stop's children by stopId; a school's by schoolId and its stop row; no-stop children in their own card", () => {
     const kids = [
       { id: "a", firstName: "A", stopId: "s1", schoolId: "sch-a" },
