@@ -8,7 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Bus, Clock, MapPin, User, Calendar, Timer, Building, Filter } from "lucide-react";
-import { format, subDays } from "date-fns";
+import { addDays, format, isValid, parseISO, subDays } from "date-fns";
+import { getQueryFn } from "@/lib/queryClient";
+import { friendlyErrorText } from "@/lib/errorText";
 
 interface BusJourney {
   id: string;
@@ -30,6 +32,15 @@ interface BusJourney {
   route: { id: string; name: string } | null;
 }
 
+/** Q399b1: the longest range the journeys report takes (the server refuses more), in days. */
+export const JOURNEY_MAX_RANGE_DAYS = 92;
+
+/** The latest end date for this start (start + 91 days = 92 days in all); undefined while the start is blank. */
+function latestEndDate(start: string): string | undefined {
+  const d = parseISO(start);
+  return isValid(d) ? format(addDays(d, JOURNEY_MAX_RANGE_DAYS - 1), "yyyy-MM-dd") : undefined;
+}
+
 interface JourneyResponse {
   journeys: BusJourney[];
   timezone: string;
@@ -42,12 +53,14 @@ export function JourneyReports() {
   const [busFilter, setBusFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
 
-  const { data, isLoading, refetch } = useQuery<JourneyResponse>({
+  const { data, isLoading, isError, error, refetch } = useQuery<JourneyResponse>({
     queryKey: [`/api/reports/journeys?startDate=${startDate}&endDate=${endDate}`],
+    // Q399b1: a 403 ("Pick a school first") reaches the error line instead of an empty list.
+    queryFn: getQueryFn({ on401: "throw" }),
   });
 
   const allJourneys = data?.journeys || [];
-  const timezone = data?.timezone || 'America/New_York';
+  const timezone = data?.timezone || 'UTC';
 
   // Get unique drivers and buses for filter dropdowns
   const uniqueDrivers = Array.from(
@@ -175,6 +188,7 @@ export function JourneyReports() {
                 id="startDate"
                 type="date"
                 value={startDate}
+                max={endDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="w-40"
               />
@@ -185,6 +199,8 @@ export function JourneyReports() {
                 id="endDate"
                 type="date"
                 value={endDate}
+                min={startDate}
+                max={latestEndDate(startDate)}
                 onChange={(e) => setEndDate(e.target.value)}
                 className="w-40"
               />
@@ -247,7 +263,11 @@ export function JourneyReports() {
             </div>
           </div>
 
-          {journeys.length === 0 ? (
+          {isError ? (
+            <p className="text-center py-8 text-red-600" data-testid="text-journeys-error">
+              {friendlyErrorText(error, "Couldn't load the journeys. Please try again.")}
+            </p>
+          ) : journeys.length === 0 ? (
             <div className="text-center py-8 text-muted-foreground">
               <Bus className="h-12 w-12 mx-auto mb-4 opacity-50" />
               <p>No journey records found for this date range</p>

@@ -4047,7 +4047,7 @@ export default function AdminDashboard() {
                         {dataUpdatedAt ? `Updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}` : ''}
                       </span>
                       <Badge variant="outline" className="text-xs">
-                        Auto-refresh: 30s
+                        Auto-refresh: 15s
                       </Badge>
                       <Button
                         variant="outline"
