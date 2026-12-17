@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import { routeStopCompletions, tripEvents, trips } from '@shared/schema';
 import { storage } from '../../server/storage';
-import { runForTime, tripLocalDate } from '../../server/tripDay';
+import { tripLocalDate } from '../../server/tripDay';
 import { useIntegrationHarness, type Agent } from './harness';
 
 const h = useIntegrationHarness();
@@ -16,7 +16,6 @@ const TZ = 'America/Chicago';
 const DAY = '2026-05-05'; // a past day, CDT (UTC-5)
 
 type Run = 'am' | 'pm';
-const other = (r: Run): Run => (r === 'am' ? 'pm' : 'am');
 
 let adminA: Agent;
 let parentA: Agent;
@@ -107,14 +106,14 @@ describe('Q399a1 item 1: recordedAt after the trip lock', () => {
 });
 
 describe('Q399a1 item 10: parent stop progress uses the open trip\'s run', () => {
-  async function openTripOn(run: Run, companyId: string, driverId: string): Promise<void> {
+  async function openTripOn(run: Run, companyId: string, driverId: string, startedAt: Date = new Date(Date.now() - 60_000)): Promise<void> {
     await h.db.insert(trips).values({
       companyId,
       driverId,
       routeId: h.ids.routeA,
       run,
       localDate: tripLocalDate(TZ),
-      startedAt: new Date(Date.now() - 60_000),
+      startedAt,
     });
   }
   async function completion(run: Run): Promise<void> {
@@ -143,16 +142,15 @@ describe('Q399a1 item 10: parent stop progress uses the open trip\'s run', () =>
   });
 
   it('X-1: a company-B open trip seeded with company A\'s route id does not change company A\'s parent\'s run (red if getOpenTripRunForRoute drops eq(trips.companyId, companyId))', async () => {
-    const clock = runForTime(TZ);
-    await completion(clock);
-    await openTripOn(other(clock), h.ids.companyB, h.ids.driverB);
+    // Q56b: clock-free. Company A's AM trip, then a NEWER company-B PM trip on
+    // route A's id: without the company filter the newest (B, PM) wins.
+    await openTripOn('am', h.ids.companyA, h.ids.driverA, new Date(Date.now() - 120_000));
+    await openTripOn('pm', h.ids.companyB, h.ids.driverB, new Date(Date.now() - 60_000));
+    await completion('am');
     const res = await progress();
     expect(res.status).toBe(200);
-    // A noon flip between the clock read and the request is ignored.
-    if (runForTime(TZ) === clock) {
-      expect(res.body.hasArrived).toBe(true);
-      expect(res.body.completedStopsCount).toBe(1);
-    }
+    expect(res.body.hasArrived).toBe(true);
+    expect(res.body.completedStopsCount).toBe(1);
   });
 });
 
