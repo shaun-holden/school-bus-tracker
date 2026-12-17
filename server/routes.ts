@@ -95,6 +95,15 @@ const reorderRouteSchoolBodySchema = z.object({
 // also capped at this before the merge). Counts and mark-all are uncapped.
 const PARENT_NOTICE_LIST_CAP = 200;
 
+// Q403: PATCH /api/my-company. Unknown keys are dropped (Zod's default
+// strip). timezone is checked by hand below, so every bad zone of any type
+// gets the same reply.
+const myCompanyBodySchema = z.object({
+  homebaseAddress: z.string().max(500).nullable().optional(),
+  timezone: z.unknown().optional(),
+});
+const TIME_ZONE_MESSAGE = "Use a full time zone name such as America/Chicago";
+
 const sendMessageBodySchema = z.object({
   recipientId: z.string().min(1),
   content: z.string().min(1).max(5000),
@@ -287,6 +296,19 @@ function shiftDay(day: string, n: number): string {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+// Q403: the trip list and CSV filters. busId and driverId are each absent or
+// a string of at most 64 characters (ids are 36); an empty string means no
+// filter. null = refuse (400).
+const TRIP_FILTER_MAX = 64;
+function tripFilters(q: { busId?: unknown; driverId?: unknown }): { busId?: string; driverId?: string } | null {
+  const ok = (v: unknown) => v === undefined || (typeof v === 'string' && v.length <= TRIP_FILTER_MAX);
+  if (!ok(q.busId) || !ok(q.driverId)) return null;
+  return {
+    busId: (q.busId as string | undefined) || undefined,
+    driverId: (q.driverId as string | undefined) || undefined,
+  };
+}
+
 // A real calendar day as YYYY-MM-DD, else null (it goes into a file name).
 function reportDate(v: unknown): string | null {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
@@ -835,6 +857,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = await storage.getCompanyById(user.companyId);
       res.json(company);
     } catch (error) {
+      console.error("Error fetching company:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company" });
     }
   });
@@ -847,28 +870,50 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || !isAdminRole(user.role) || !user.companyId) {
         return res.status(403).json({ message: "Unauthorized" });
       }
-      const { homebaseAddress, timezone } = req.body;
+      const parsed = myCompanyBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Check the homebase address (500 characters at most)" });
+      }
+      const { homebaseAddress, timezone } = parsed.data;
 
       // Q399a2 (T2): only a full IANA name (Area/Place, known to Intl) or
       // exactly 'UTC'. companyZone gives back the same string only for those,
       // so 'EST', 'GMT', 'America/New York' (space) or a number are refused and
       // the JS and SQL days can never disagree about the zone.
+      // Q403: the zone's proper name is saved ("america/chicago" → the name
+      // Intl resolves it to), and Postgres must know it too (the day queries
+      // use AT TIME ZONE); a failed probe is a 500 and nothing is saved.
+      let zone: string | undefined;
       if (timezone !== undefined) {
         if (typeof timezone !== 'string' || (timezone !== 'UTC' && companyZone(timezone) !== timezone)) {
-          return res.status(400).json({ message: "Use a full time zone name such as America/Chicago" });
+          return res.status(400).json({ message: TIME_ZONE_MESSAGE });
         }
+        const canonical = new Intl.DateTimeFormat('en-US', { timeZone: timezone }).resolvedOptions().timeZone;
+        if (canonical !== 'UTC' && companyZone(canonical) !== canonical) {
+          return res.status(400).json({ message: TIME_ZONE_MESSAGE });
+        }
+        const known = await storage.isKnownPgZone(canonical);
+        if (known === null) {
+          console.error("Error updating company:", 'zone_check_failed');
+          return res.status(500).json({ message: "Failed to update company" });
+        }
+        if (!known) {
+          return res.status(400).json({ message: TIME_ZONE_MESSAGE });
+        }
+        zone = canonical;
       }
 
       // Only include fields that were actually supplied — previously
       // homebaseAddress was always written, so a request with just
       // { timezone } would null out homebaseAddress.
-      const updates: Record<string, any> = {};
+      const updates: { homebaseAddress?: string | null; timezone?: string } = {};
       if (homebaseAddress !== undefined) updates.homebaseAddress = homebaseAddress;
-      if (timezone !== undefined) updates.timezone = timezone;
+      if (zone !== undefined) updates.timezone = zone;
 
       const updated = await storage.updateCompany(user.companyId, updates);
       res.json(updated);
     } catch (error) {
+      console.error("Error updating company:", errorCode(error));
       res.status(500).json({ message: "Failed to update company" });
     }
   });
@@ -6871,14 +6916,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const reader = await tripReportReader(req, res);
       if (!reader) return;
       const date = reportDate(req.query.date);
-      const { busId, driverId } = req.query;
-      if (!date || (busId !== undefined && typeof busId !== 'string') || (driverId !== undefined && typeof driverId !== 'string')) {
-        return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
-      }
-      const list = await storage.getTripsForCompanyDay(reader.companyId, date, {
-        busId: busId || undefined,
-        driverId: driverId || undefined,
-      });
+      if (!date) return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
+      const filters = tripFilters(req.query);
+      if (!filters) return res.status(400).json({ code: 'BAD_INPUT', message: "Bad bus or driver filter" });
+      const list = await storage.getTripsForCompanyDay(reader.companyId, date, filters);
       // Q393p1: one query for every event of the listed trips (the effective
       // times and the changed flag both come from them).
       const events = list ? await storage.getEventsForTrips(list.map((t) => t.id)) : null;
@@ -6907,16 +6948,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const reader = await tripReportReader(req, res);
       if (!reader) return;
       const date = reportDate(req.query.date);
+      if (!date) return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
       // Q399a3 (T6): the CSV downloads what the screen shows: the same bus and
       // driver filters as the list, only narrowing inside the reader's company.
-      const { busId, driverId } = req.query;
-      if (!date || (busId !== undefined && typeof busId !== 'string') || (driverId !== undefined && typeof driverId !== 'string')) {
-        return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
-      }
-      const list = await storage.getTripsForCompanyDay(reader.companyId, date, {
-        busId: busId || undefined,
-        driverId: driverId || undefined,
-      });
+      const filters = tripFilters(req.query);
+      if (!filters) return res.status(400).json({ code: 'BAD_INPUT', message: "Bad bus or driver filter" });
+      const list = await storage.getTripsForCompanyDay(reader.companyId, date, filters);
       const events = list ? await storage.getEventsForTrips(list.map((t) => t.id)) : null;
       if (!list || !events) {
         logTripFailure('reports_csv', 'no_result');

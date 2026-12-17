@@ -399,6 +399,9 @@ export interface IStorage {
   /** Q208: the company, its admin user and the admin's password credentials, in one transaction. */
   createCompanyWithAdmin(company: InsertCompany, adminUser: Partial<UpsertUser>, passwordHash: string): Promise<{ company: Company; user: User }>;
   updateCompany(id: string, updates: Partial<InsertCompany>): Promise<Company | undefined>;
+  // Q403: Postgres knows this time zone (true), refuses it (false, 22023) or
+  // the probe failed (null). Never throws, never logs.
+  isKnownPgZone(tz: string): Promise<boolean | null>;
   /** Q208: set stripeCustomerId only while it is still empty; undefined when another request set it first. */
   setCompanyStripeCustomerIfEmpty(companyId: string, customerId: string): Promise<Company | undefined>;
   /** Q212: write the subscription fields only while the stored subscription id is still the one read; undefined when it changed. */
@@ -2523,6 +2526,18 @@ export class DatabaseStorage implements IStorage {
       .where(eq(companies.id, id))
       .returning();
     return updated;
+  }
+
+  // Q403: the same AT TIME ZONE the day queries use, with the zone as a bound
+  // parameter. An unknown zone is Postgres 22023 → false; any other failure
+  // → null (the caller answers 500 and saves nothing).
+  async isKnownPgZone(tz: string): Promise<boolean | null> {
+    try {
+      await db.execute(sql`SELECT (now() AT TIME ZONE ${tz}) IS NOT NULL AS ok`);
+      return true;
+    } catch (e) {
+      return errorCode(e) === '22023' ? false : null;
+    }
   }
 
   async getAllCompanies(): Promise<Company[]> {

@@ -357,6 +357,49 @@ describe('Q393r1 CSV', () => {
   });
 });
 
+describe('Q403 trip report filter errors', () => {
+  const FILTER_ERROR = { code: 'BAD_INPUT', message: 'Bad bus or driver filter' };
+
+  it('a 65-character busId or driverId → 400 "Bad bus or driver filter" on the list AND the CSV; 64 characters is fine (red if the 64-character limit is dropped)', async () => {
+    for (const path of ['/api/reports/trips', '/api/reports/trips.csv']) {
+      for (const key of ['busId', 'driverId']) {
+        const res = await adminA.get(`${path}?date=${DAY}&${key}=${'x'.repeat(65)}`);
+        expect(res.status, `${path} ${key}`).toBe(400);
+        expect(res.body).toEqual(FILTER_ERROR);
+        expect(res.headers['content-disposition']).toBeUndefined();
+      }
+      const ok = await adminA.get(`${path}?date=${DAY}&busId=${'x'.repeat(64)}`);
+      expect(ok.status, path).toBe(200);
+    }
+  });
+
+  it('a repeated busId or driverId → 400 with the filter message on the list and the CSV', async () => {
+    for (const path of ['/api/reports/trips', '/api/reports/trips.csv']) {
+      for (const q of ['busId=a&busId=b', 'driverId=a&driverId=b']) {
+        const res = await adminA.get(`${path}?date=${DAY}&${q}`);
+        expect(res.status, `${path} ${q}`).toBe(400);
+        expect(res.body).toEqual(FILTER_ERROR);
+      }
+    }
+  });
+
+  it('a bad date still gets the date message, also with a bad filter', async () => {
+    for (const path of ['/api/reports/trips', '/api/reports/trips.csv']) {
+      for (const q of ['date=2026-3-10', `date=2026-02-30&busId=${'x'.repeat(65)}`]) {
+        const res = await adminA.get(`${path}?${q}`);
+        expect(res.status, `${path} ${q}`).toBe(400);
+        expect(res.body).toEqual({ code: 'BAD_INPUT', message: 'A date (YYYY-MM-DD) is required' });
+      }
+    }
+  });
+
+  it('an empty busId still means no filter', async () => {
+    const res = await adminA.get(`/api/reports/trips?date=${DAY}&busId=`);
+    expect(res.status).toBe(200);
+    expect((res.body.trips as ListItem[]).map((t) => t.id)).toEqual([tripA1, tripA2]);
+  });
+});
+
 describe('Q399a3 CSV bus and driver filters (T6: the CSV is what the screen shows)', () => {
   it('X-1: company A\'s CSV filtered to a company-B bus is the header only, no company-B rows (red if getTripsForCompanyDay drops eq(trips.companyId, companyId))', async () => {
     const res = await adminA.get(`/api/reports/trips.csv?date=${DAY}&busId=${h.ids.busB}`);
