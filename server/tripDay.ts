@@ -47,3 +47,22 @@ export function tripLocalDate(timezone: string | null | undefined, now: Date = n
   }
   return now.toISOString().slice(0, 10);
 }
+
+/**
+ * Q397 (D2): the run of `now` in the company zone: 'am' before 12:00
+ * local, else 'pm'. An empty or unknown zone uses UTC (companyZone).
+ */
+export function runForTime(timezone: string | null | undefined, now: Date = new Date()): 'am' | 'pm' {
+  const zone = companyZone(timezone);
+  let hour = now.getUTCHours();
+  try {
+    const h = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', hourCycle: 'h23' })
+      .formatToParts(now)
+      .find((p) => p.type === 'hour')?.value;
+    const n = Number(h);
+    if (h !== undefined && Number.isInteger(n) && n >= 0 && n <= 23) hour = n;
+  } catch {
+    // unknown zone: the UTC hour above
+  }
+  return hour < 12 ? 'am' : 'pm';
+}

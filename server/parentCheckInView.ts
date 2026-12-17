@@ -46,6 +46,8 @@ export const PARENT_ATTENDANCE_KEYS = [
   'status',
   'attendanceDate',
   'droppedOffAt',
+  // Q397: 'am' | 'pm' | null (null = am). Not personal data.
+  'run',
 ] as const satisfies readonly (keyof StudentAttendance)[];
 
 export type ParentAttendanceView = Pick<StudentAttendance, (typeof PARENT_ATTENDANCE_KEYS)[number]>;
@@ -58,6 +60,7 @@ export function parentAttendanceView(row: StudentAttendance): ParentAttendanceVi
     status: row.status,
     attendanceDate: row.attendanceDate,
     droppedOffAt: row.droppedOffAt,
+    run: row.run,
   };
 }
 

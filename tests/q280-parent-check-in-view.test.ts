@@ -22,7 +22,7 @@ const checkIn: StudentCheckIn = {
 
 const attendance: StudentAttendance = {
   id: 'at-1', companyId: 'co-1', studentId: 'st-1', driverId: 'drv-1', routeId: 'rt-1',
-  attendanceDate: now, status: 'present', droppedOffAt: null, notes: 'note', createdAt: now, updatedAt: now,
+  attendanceDate: now, status: 'present', droppedOffAt: null, notes: 'note', createdAt: now, updatedAt: now, run: 'pm',
 };
 
 const bus: Bus = {
@@ -46,7 +46,7 @@ describe('Q280 parent views: keys are exactly the explicit lists', () => {
   it('parentAttendanceView: the attendance list only; never driverId, notes or timestamps', () => {
     const v = parentAttendanceView(attendance);
     expect(Object.keys(v).sort()).toEqual([...PARENT_ATTENDANCE_KEYS].sort());
-    expect([...PARENT_ATTENDANCE_KEYS].sort()).toEqual(['attendanceDate', 'droppedOffAt', 'id', 'routeId', 'status', 'studentId']);
+    expect([...PARENT_ATTENDANCE_KEYS].sort()).toEqual(['attendanceDate', 'droppedOffAt', 'id', 'routeId', 'run', 'status', 'studentId']);
     for (const k of ['driverId', 'notes', 'companyId', 'createdAt', 'updatedAt']) expect(v).not.toHaveProperty(k);
   });
 

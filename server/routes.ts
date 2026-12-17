@@ -24,7 +24,7 @@ import {
   type TripEventType,
   TRIP_EVENT_TYPES,
 } from "@shared/schema";
-import { tripLocalDate, companyZone } from "./tripDay";
+import { tripLocalDate, companyZone, runForTime } from "./tripDay";
 import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
@@ -325,6 +325,21 @@ async function tripHomebaseGate(user: { id: string; companyId: string | null }):
   return read.trip && !read.trip.childrenCheckedAt ? 'blocked' : 'clear';
 }
 const TRIP_CHECK_FAILED = "Could not check the trip. Try again.";
+
+// Q397 (D2): the run a shift action belongs to: today's open trip's run (even
+// on another route: the run is the driver's), else the clock in the company
+// zone (before 12:00 = am). A failed trip read falls back to the clock and
+// never fails the action (the opposite of tripHomebaseGate, on purpose).
+async function currentRun(user: { id: string; companyId: string | null }, timezone: string | null | undefined): Promise<'am' | 'pm'> {
+  try {
+    const read = await todaysOpenTrip(user);
+    const run = read?.trip?.run;
+    if (run === 'am' || run === 'pm') return run;
+  } catch {
+    // fall back to the clock
+  }
+  return runForTime(companyZone(timezone));
+}
 
 // The school is on the route (route.schoolId, routeSchools or a stop's
 // schoolId) and in the route's company.
@@ -3467,6 +3482,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
             tz = company?.timezone || 'UTC';
             // Q363: only this school's rows count (a row of another company, or
             // with no company, never does).
+            // Q397: both runs (AM and PM) are summed on purpose: each is a ride,
+            // so a child on both runs counts twice and a school visited on both
+            // counts twice.
             const schoolVisits = (await storage.getTodaysSchoolVisits(userId, tz))
               .filter(v => !isOutsideCallerTenant(user, v.companyId));
             const studentAttendance = (user.assignedRouteId ? await storage.getTodaysStudentAttendance(userId, user.assignedRouteId, tz) : [])
@@ -4427,7 +4445,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const company = await storage.getCompanyById(routeCompanyId);
       const tz = company?.timezone || 'UTC';
-      const { visit, created } = await storage.recordSchoolArrival(userId, schoolId, routeId, tz, routeCompanyId);
+      // Q397: one visit (and one E2) per day and run.
+      const run = await currentRun(user, company?.timezone);
+      const { visit, created } = await storage.recordSchoolArrival(userId, schoolId, routeId, tz, routeCompanyId, run);
 
       // Q393a: the open trip (if any) gets its school_arrive once, even when
       // today's visit already existed (a PM trip).
@@ -4733,7 +4753,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
       const tz = company?.timezone || 'UTC';
-      const { attendance, previousStatus } = await storage.markStudentAttendance(userId, studentId, routeId, status, tz, route.companyId ?? null);
+      // Q397: one row (and one E4) per day and run.
+      const run = await currentRun(user, company?.timezone);
+      const { attendance, previousStatus } = await storage.markStudentAttendance(userId, studentId, routeId, status, tz, route.companyId ?? null, run);
 
       // Decision 1A: notify the student's parents only on a transition to
       // present, and only when the route has a company inside the caller's
@@ -4810,7 +4832,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const company = await storage.getCompanyById(routeCompanyId);
       const tz = company?.timezone || 'UTC';
-      const { result, attendance } = await storage.markStudentDroppedOff(studentId, user.id, routeId, tz);
+      // Q397: this run's row only.
+      const run = await currentRun(user, company?.timezone);
+      const { result, attendance } = await storage.markStudentDroppedOff(studentId, user.id, routeId, tz, run);
 
       if (result === 'no_row' || result === 'not_present') {
         return res.status(409).json({ message: "Student isn't marked present today" });
@@ -6435,7 +6459,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = await storage.getCompanyById(routeCompanyId);
       const tz = company?.timezone || 'UTC';
 
-      // Mark the stop as completed
+      // Mark the stop as completed. Q397: first (E1) is per day and run.
+      const run = await currentRun(user, company?.timezone);
       const { completion, first } = await storage.markStopCompleted({
         routeStopId,
         routeId,
@@ -6443,6 +6468,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         busId: driverBus.id,
         companyId: routeCompanyId,
         stopSequence,
+        run,
       }, tz);
 
       // Q393a: the open trip (if any) gets its stop_arrive once, even when this
@@ -6581,14 +6607,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) return;
       const read = await todaysOpenTrip(user);
       if (!read) return res.status(500).json({ message: "Failed to load the trip" });
-      if (!read.trip) return res.json({ trip: null });
+      // Q397 (D2): the run the server files shift actions under: with no open
+      // trip, the clock in the company zone (before 12:00 = am).
+      if (!read.trip) {
+        const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
+        return res.json({ trip: null, currentRun: runForTime(companyZone(company?.timezone)) });
+      }
       const trip = await tripDtoById(read.trip.id);
       // Q395a: an open trip whose events can't be read is an error, not "no trip".
       if (!trip) {
         logTripFailure('current', 'no_result');
         return res.status(500).json({ message: "Failed to load the trip" });
       }
-      res.json({ trip });
+      // Q397: with an open trip, its run.
+      res.json({ trip, currentRun: read.trip.run === 'pm' ? 'pm' : 'am' });
     } catch (error) {
       logTripFailure('current', errorCode(error));
       res.status(500).json({ message: "Failed to load the trip" });
@@ -6691,7 +6723,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure('stop_departure', 'no_company');
         return res.status(500).json({ message: "Failed to record the departure" });
       }
-      const result = await storage.markStopDeparted(routeStopId, routeId, user.id, companyZone(company.timezone));
+      // Q397: only this run's arrival can be departed.
+      const run = await currentRun(user, company.timezone);
+      const result = await storage.markStopDeparted(routeStopId, routeId, user.id, companyZone(company.timezone), run);
       if (!result) {
         logTripFailure('stop_departure', 'no_result');
         return res.status(500).json({ message: "Failed to record the departure" });
@@ -7131,8 +7165,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get completed stops today
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
       const tz = company?.timezone || 'UTC';
-      const completedStops = await storage.getTodayCompletedStops(student.routeId, tz);
-      const lastCompleted = await storage.getLastCompletedStop(student.routeId, tz);
+      // Q397: only the run under way now (before 12:00 local = am), so the PM
+      // "stops away" never counts the morning's stops.
+      const run = runForTime(companyZone(company?.timezone));
+      const completedStops = await storage.getTodayCompletedStops(student.routeId, tz, run);
+      const lastCompleted = await storage.getLastCompletedStop(student.routeId, tz, run);
 
       // Find student's stop sequence
       const studentStopIndex = routeStops.findIndex((s: any) => s.id === student.stopId);

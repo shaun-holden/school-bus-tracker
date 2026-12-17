@@ -22,6 +22,7 @@ import {
   routeStopCompletions,
 } from '@shared/schema';
 import { onLocalDay } from '../../server/storage';
+import { runForTime } from '../../server/tripDay';
 import { useIntegrationHarness, type Agent } from './harness';
 import { inArray } from 'drizzle-orm';
 import { users } from '@shared/schema';
@@ -89,7 +90,7 @@ beforeEach(async () => {
 async function mark(at: Date, status: 'present' | 'absent' = 'present') {
   const [r] = await h.db
     .insert(studentAttendance)
-    .values({ companyId: h.ids.companyA, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status, attendanceDate: at })
+    .values({ companyId: h.ids.companyA, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status, attendanceDate: at, run: runForTime(TZ) })
     .returning({ id: studentAttendance.id });
   return r.id;
 }
@@ -103,7 +104,7 @@ async function absenceRow(at: Date) {
 async function visit(at: Date) {
   const [r] = await h.db
     .insert(schoolVisits)
-    .values({ companyId: h.ids.companyA, driverId: h.ids.driverA, schoolId: h.ids.schoolA, routeId: h.ids.routeA, arrivedAt: at, visitDate: at })
+    .values({ companyId: h.ids.companyA, driverId: h.ids.driverA, schoolId: h.ids.schoolA, routeId: h.ids.routeA, arrivedAt: at, visitDate: at, run: runForTime(TZ) })
     .returning({ id: schoolVisits.id });
   return r.id;
 }
@@ -124,7 +125,7 @@ async function journey(at: Date) {
 async function completion(at: Date, stopId: string, seq: number) {
   const [r] = await h.db
     .insert(routeStopCompletions)
-    .values({ companyId: h.ids.companyA, routeStopId: stopId, routeId: h.ids.routeA, driverId: h.ids.driverA, busId: h.ids.busA, stopSequence: seq, completionDate: at, arrivedAt: at })
+    .values({ companyId: h.ids.companyA, routeStopId: stopId, routeId: h.ids.routeA, driverId: h.ids.driverA, busId: h.ids.busA, stopSequence: seq, completionDate: at, arrivedAt: at, run: runForTime(TZ) })
     .returning({ id: routeStopCompletions.id });
   return r.id;
 }
