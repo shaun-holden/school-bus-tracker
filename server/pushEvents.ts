@@ -3,15 +3,27 @@ import { pushService, type PushPayload } from './pushService';
 
 export interface PushTarget { userId: string; payload: PushPayload }
 
+// Q391d: every event name pushToRecipients is called with (server/routes.ts).
+export type PushEventName =
+  | 'alert'
+  | 'boarded'
+  | 'dropped_off'
+  | 'message'
+  | 'route_skip'
+  | 'route_skip_cancel'
+  | 'school_arrival'
+  | 'school_departure'
+  | 'stop_arrival';
+
 /** Fence all ids once (awaited), then send fire-and-forget, one sendToUsers per distinct payload. */
 export async function pushToRecipients(
-  event: string,
+  event: PushEventName,
   companyId: string | null | undefined,
   targets: PushTarget[],
 ): Promise<void> {
   const ids = Array.from(new Set(targets.map(t => t.userId)));
   const kept = new Set(await storage.filterPushRecipients(ids, companyId));
-  // Counts only: never ids, names or tokens.
+  // Counts and the company id only: never user ids, names or tokens.
   console.log("Push event", { event, companyId, kept: kept.size, dropped: ids.length - kept.size });
   if (kept.size === 0) return;
 
@@ -41,11 +53,23 @@ type SendSummary = Awaited<ReturnType<typeof pushService.sendToUsers>>;
 // Q391c: what the send skipped, ids only (never a token), once per company
 // day through logParentSkip; then the count actually sent. An undefined
 // result (test mocks) logs nothing.
-function logPushResult(event: string, companyId: string | null | undefined, r: SendSummary | undefined): void {
-  if (!r) return;
-  for (const userId of r.noDevice) logParentSkip(event, 'no_device', { companyId, userId });
-  for (const p of r.providerOff) logParentSkip(event, 'provider_off', { companyId, userId: p.userId, platform: p.platform });
-  console.log("Push sent", { event, companyId, sent: r.sent });
+// Q391d: its own try/catch, so a failure here is never logged as a failed
+// send. provider_off is ONE line per company, platform and day with a count
+// (a switched-off provider would otherwise log every recipient); no_device
+// stays per user (support traces a parent with no phone).
+function logPushResult(event: PushEventName, companyId: string | null | undefined, r: SendSummary | undefined): void {
+  try {
+    if (!r) return;
+    for (const userId of r.noDevice) logParentSkip(event, 'no_device', { companyId, userId });
+    const offByPlatform = new Map<string, number>();
+    for (const p of r.providerOff) offByPlatform.set(p.platform, (offByPlatform.get(p.platform) ?? 0) + 1);
+    for (const [platform, count] of Array.from(offByPlatform.entries())) {
+      logParentSkip(event, 'provider_off', { companyId, platform, count });
+    }
+    console.log("Push sent", { event, companyId, sent: r.sent });
+  } catch {
+    console.error("Push result log failed", { event });
+  }
 }
 
 /** "Ava", "Ava and Leo", "Ava, Leo and 1 more". Duplicates removed, order kept. */
@@ -223,6 +247,8 @@ export interface ParentSkipIds {
   platform?: string;
   // Q387b: the calling driver's own id, on driver refusals.
   driverId?: string | null;
+  // Q391d: provider_off, how many recipients (a number, not an id).
+  count?: number;
 }
 
 // Q387b: some ids come straight from a driver's request body (E1 routeId,
@@ -260,7 +286,7 @@ function localDate(timezone: string, now: Date): string {
 
 export function logParentSkip(
   // Q391c: also a pushToRecipients event name ('boarded', 'message', …).
-  event: ParentSkipEvent | string,
+  event: ParentSkipEvent | PushEventName,
   reason: ParentSkipReason,
   ids: ParentSkipIds,
   timezone: string = 'UTC',
@@ -276,14 +302,20 @@ export function logParentSkip(
     platform: cleanLogId(ids.platform),
     driverId: cleanLogId(ids.driverId),
   };
-  const subject = c.studentId ?? c.routeId ?? (c.userId ? `${c.userId}|${c.platform ?? ''}` : '');
+  // Q391d: a provider_off line has no user: its subject is the platform.
+  const subject = c.studentId ?? c.routeId
+    ?? (c.userId ? `${c.userId}|${c.platform ?? ''}` : c.platform ? `|${c.platform}` : '');
   // Q387b: the company's local day (the tz the caller passes; UTC only when none).
   const day = localDate(timezone || 'UTC', now);
-  const key = `${event}|${reason}|${c.companyId ?? ''}|${subject}|${c.driverId ?? ''}|${day}`;
+  // Q391d: provider_off is once per company, platform and day, whatever the event.
+  const keyEvent = reason === 'provider_off' ? '' : event;
+  const key = `${keyEvent}|${reason}|${c.companyId ?? ''}|${subject}|${c.driverId ?? ''}|${day}`;
   if (parentSkipSeen.has(key)) return;
   if (parentSkipSeen.size >= PARENT_SKIP_LOG_CAP) parentSkipSeen.clear();
   parentSkipSeen.add(key);
-  console.log("Parent alert skipped", {
+  // Q391d: push-level skips can be drivers too, so they say "Push skipped".
+  const label = reason === 'no_device' || reason === 'provider_off' ? "Push skipped" : "Parent alert skipped";
+  console.log(label, {
     event,
     reason,
     companyId: c.companyId,
@@ -293,5 +325,6 @@ export function logParentSkip(
     ...(c.userId ? { userId: c.userId } : {}),
     ...(c.platform ? { platform: c.platform } : {}),
     ...(c.driverId ? { driverId: c.driverId } : {}),
+    ...(typeof ids.count === 'number' ? { count: ids.count } : {}),
   });
 }

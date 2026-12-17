@@ -56,7 +56,7 @@ let log: ReturnType<typeof vi.spyOn>;
 const fmt = (args: unknown[]) => args.map((a) => (typeof a === 'string' ? a : inspect(a, { depth: 5 }))).join(' ');
 interface SkipLine { event: string; reason: string; companyId: string | null; userId?: string; platform?: string }
 const skipLines = (): SkipLine[] =>
-  log.mock.calls.filter((c: unknown[]) => c[0] === 'Parent alert skipped').map((c: unknown[]) => c[1] as SkipLine);
+  log.mock.calls.filter((c: unknown[]) => c[0] === 'Push skipped').map((c: unknown[]) => c[1] as SkipLine);
 const sentLines = () => log.mock.calls.filter((c: unknown[]) => c[0] === 'Push sent').map((c: unknown[]) => c[1]);
 
 const flush = async (n = 10) => {
@@ -122,13 +122,13 @@ describe('Q391c: push skips are logged, ids only', () => {
     expect(reasons).toEqual([['no_device', PARENT_2]]);
   });
 
-  it('providerOff (ios with APNs not configured) → one provider_off line with userId and platform', async () => {
+  it('providerOff (ios with APNs not configured) → one provider_off line with platform and count (Q391d: no userId)', async () => {
     const { pushToRecipients } = await load({ fcm: true });
     m.getDeviceTokensForUsers.mockResolvedValue([row(FAKE_IOS_TOKEN, 'ios', PARENT)]);
     await pushToRecipients('message', CO, [{ userId: PARENT, payload: PAYLOAD }]);
     await flush();
     expect(skipLines()).toEqual([
-      { event: 'message', reason: 'provider_off', companyId: CO, routeId: null, studentId: null, busId: null, userId: PARENT, platform: 'ios' },
+      { event: 'message', reason: 'provider_off', companyId: CO, routeId: null, studentId: null, busId: null, platform: 'ios', count: 1 },
     ]);
     expect(sentLines()).toEqual([{ event: 'message', companyId: CO, sent: 0 }]);
   });
