@@ -2,7 +2,7 @@ import { Link } from "wouter";
 import { ArrowLeft, Bus } from "lucide-react";
 import { SUPPORT_EMAIL } from "@/lib/support";
 
-const LAST_UPDATED = "July 11, 2026";
+const LAST_UPDATED = "December 17, 2026";
 const CONTACT_EMAIL = SUPPORT_EMAIL;
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -127,7 +127,8 @@ export default function PrivacyPolicy() {
               needed to provide the service. Location data is retained only as needed to support live
               tracking and recent trip history. When an organization or user asks us to delete
               information, we remove it except where we must keep records to meet legal or billing
-              obligations.
+              obligations. Trip records (times, stops and the driver's name as recorded) are kept as a
+              permanent safety record, also after an account is deleted.
             </p>
           </Section>
 
