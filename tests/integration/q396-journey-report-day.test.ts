@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { busJourneys, companies, type BusJourney } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
+import { tripLocalDate } from '../../server/tripDay';
 
 const h = useIntegrationHarness();
 const URL = '/api/reports/journeys';
@@ -44,7 +45,7 @@ async function insertJourney(v: {
 const ids = (r: { body: Reply }) => r.body.journeys.map((j) => j.id);
 
 beforeAll(async () => {
-  // 1 login (MAX_LOGINS_PER_FILE is 8).
+  // 1 login here, 6 more in the Q399a2 block: 7 (MAX_LOGINS_PER_FILE is 8).
   adminA = await h.loginAs('adminA');
   const [a] = await h.db.select().from(companies).where(eq(companies.id, h.ids.companyA));
   expect(a.timezone).toBe('America/Chicago');
@@ -144,5 +145,83 @@ describe('Q396 tenant and reply shape', () => {
     expect(j?.driver).toBeNull();
     expect(j?.school).toBeNull();
     expect(j?.route).toBeNull();
+  });
+});
+
+// ---- Q399a2 extra tests ------------------------------------------------------
+
+/** The UTC instant whose wall time in `tz` is the given YYYY-MM-DD at hh:00. */
+function zonedWall(tz: string, ymd: string, hh: number): Date {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const target = Date.UTC(y, m - 1, d, hh, 0, 0);
+  let guess = target;
+  for (let i = 0; i < 3; i++) {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      }).formatToParts(new Date(guess)).map((p) => [p.type, p.value]),
+    );
+    const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+    guess -= wall - target;
+  }
+  return new Date(guess);
+}
+/** A calendar day plus n days (YYYY-MM-DD, no zone). */
+const plusDays = (ymd: string, n: number): string =>
+  new Date(Date.parse(`${ymd}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+
+describe('Q399a2 journeys report: more checks', () => {
+  it('a NULL-company journey on the day is not in admin A\'s reply (red if the company filter also allows NULL)', async () => {
+    const [row] = await h.db.insert(busJourneys).values({
+      companyId: null, busId: h.ids.busA, journeyDate: new Date('2026-04-14T18:00:00Z'), departHomebaseAt: new Date('2026-04-14T18:00:00Z'),
+    }).returning({ id: busJourneys.id });
+    try {
+      const res = await adminA.get(`${URL}?startDate=2026-04-14&endDate=2026-04-14`);
+      expect(res.status).toBe(200);
+      expect(ids(res)).not.toContain(row.id);
+    } finally {
+      await h.db.delete(busJourneys).where(eq(busJourneys.id, row.id));
+    }
+  });
+
+  it('no dates: journeys at local noon today and 7 days ago are in, 8 days ago is out (8 local days, today included)', async () => {
+    const tz = 'America/Chicago';
+    const today = tripLocalDate(tz);
+    const at = (n: number) => zonedWall(tz, plusDays(today, -n), 12).toISOString();
+    const t0 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(0) });
+    const t7 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(7) });
+    const t8 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(8) });
+    try {
+      const res = await adminA.get(URL);
+      expect(res.status).toBe(200);
+      expect(ids(res)).toContain(t0);
+      expect(ids(res)).toContain(t7);
+      expect(ids(res)).not.toContain(t8);
+    } finally {
+      for (const id of [t0, t7, t8]) await h.db.delete(busJourneys).where(eq(busJourneys.id, id));
+    }
+  });
+
+  it('a parent and a plain driver get 403; a Driver + Admin gets 200 (red if the isAdminRole check is dropped)', async () => {
+    const q = `${URL}?startDate=2026-04-14&endDate=2026-04-14`;
+    const parent = await h.loginAs('parentA');
+    expect((await parent.get(q)).status).toBe(403);
+    const driver = await h.loginAs('driverA');
+    expect((await driver.get(q)).status).toBe(403);
+    const driverAdmin = await h.loginAs('driverAdminA');
+    expect((await driverAdmin.get(q)).status).toBe(200);
+  });
+
+  it('an impersonating master gets 200 with only company A\'s rows; a master not impersonating gets 400 (red if the handler reads the master\'s own row)', async () => {
+    const q = `${URL}?startDate=2026-04-14&endDate=2026-04-14`;
+    const masterImp = await h.loginAs('master');
+    expect((await masterImp.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({})).status).toBe(200);
+    const imp = await masterImp.get(q);
+    expect(imp.status).toBe(200);
+    expect(ids(imp).sort()).toEqual([lateEvening, midDay, foreignRefs].sort());
+    const master = await h.loginAs('master');
+    const plain = await master.get(q);
+    expect(plain.status).toBe(400);
+    expect(plain.body.message).toBe('Company ID not found');
   });
 });
