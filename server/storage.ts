@@ -195,6 +195,12 @@ export type TripEventFields = TripPlace & {
   replacesEventId?: string | null;
 };
 export type TripWithEvents = { trip: Trip; events: TripEvent[] };
+// Q393n1: at most this many late_driver, and this many admin_fix, rows per trip.
+export const TRIP_SOURCE_CAP = 100;
+export type GuardedTripEventResult =
+  | { result: 'added'; event: TripEvent }
+  | { result: 'duplicate'; event: TripEvent }
+  | { result: 'too_many' };
 // Q393r1: the office report's optional filters.
 export type TripDayFilters = { busId?: string; driverId?: string };
 export type ChildrenCheckedResult = { result: 'checked' | 'already'; trip: Trip } | { result: 'not_open' | 'not_found' };
@@ -488,7 +494,7 @@ export interface IStorage {
   // Q393l: adds only to an OPEN trip ('not_open' otherwise).
   addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' } | null>;
   // Q393l: the number of late_driver rows on the trip (one count query), or null.
-  countLateDriverEvents(tripId: string): Promise<number | null>;
+  addTripEventGuarded(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields & { source: 'late_driver' | 'admin_fix' }): Promise<GuardedTripEventResult | null>;
   getTripsForCompanyDay(companyId: string, localDate: string, filters?: TripDayFilters): Promise<Trip[] | null>;
   getChangedTripIds(tripIds: string[]): Promise<Set<string> | null>;
   getEventsForTrips(tripIds: string[]): Promise<TripEvent[] | null>;
@@ -4186,13 +4192,37 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async countLateDriverEvents(tripId: string): Promise<number | null> {
+  // Q393n1: a late_driver or admin_fix row, checked and written under the
+  // same per-trip lock as addTripEventOnce, so parallel posts can't pass the
+  // cap or write the same fix twice. An admin_fix with the same replaced row,
+  // type and time as an existing one gives that row back ('duplicate').
+  // Each source is capped at TRIP_SOURCE_CAP rows per trip.
+  async addTripEventGuarded(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields & { source: 'late_driver' | 'admin_fix' }): Promise<GuardedTripEventResult | null> {
     try {
-      const [row] = await db
-        .select({ n: sql<number>`count(*)::int` })
-        .from(tripEvents)
-        .where(and(eq(tripEvents.tripId, tripId), eq(tripEvents.source, 'late_driver')));
-      return row?.n ?? 0;
+      return await db.transaction(async (tx): Promise<GuardedTripEventResult> => {
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`trip-events:${tripId}`}))`);
+        if (fields.source === 'admin_fix' && fields.replacesEventId && fields.occurredAt) {
+          const [same] = await tx
+            .select()
+            .from(tripEvents)
+            .where(and(
+              eq(tripEvents.tripId, tripId),
+              eq(tripEvents.source, 'admin_fix'),
+              eq(tripEvents.replacesEventId, fields.replacesEventId),
+              eq(tripEvents.eventType, eventType),
+              eq(tripEvents.occurredAt, fields.occurredAt),
+            ))
+            .limit(1);
+          if (same) return { result: 'duplicate', event: same };
+        }
+        const [row] = await tx
+          .select({ n: sql<number>`count(*)::int` })
+          .from(tripEvents)
+          .where(and(eq(tripEvents.tripId, tripId), eq(tripEvents.source, fields.source)));
+        if ((row?.n ?? 0) >= TRIP_SOURCE_CAP) return { result: 'too_many' };
+        const [event] = await tx.insert(tripEvents).values(this.tripEventValues(tripId, companyId, eventType, fields)).returning();
+        return { result: 'added', event };
+      });
     } catch {
       return null;
     }
