@@ -239,7 +239,8 @@ export function forRun<R extends { run?: RunKind | string | null }>(
  * Q397b: the run the server writes a tap into, from the trips/current reply
  * (`{ trip, currentRun }`). Without `currentRun` (an older server, or the
  * `{ trip }` a trip start puts in the cache): the open trip's run, else the
- * clock (before noon = AM), the server's own fallback. Never the screen's
+ * phone's clock (before noon = AM). The server uses the school's zone; the two
+ * agree for a phone in the school's zone. Never the screen's
  * AM/PM choice: the Students tab can mark with no trip open.
  */
 export function currentRunOf(data: unknown, now: Date = new Date()): RunKind {

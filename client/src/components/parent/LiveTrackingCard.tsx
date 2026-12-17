@@ -347,7 +347,7 @@ export default function LiveTrackingCard() {
                             ? `Updated: ${formatDistanceToNow(lastSeen, { addSuffix: true })}`
                             : dataUpdatedAt ? `Updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}` : ''}
                         </span>
-                        <Badge variant="outline" className="text-xs">Auto-refresh: 30s</Badge>
+                        <Badge variant="outline" className="text-xs">Auto-refresh: 15s</Badge>
                       </div>
                       <Button
                         variant="outline"

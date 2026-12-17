@@ -379,6 +379,6 @@ describe("dashboard wiring", () => {
     expect(visitForSchool([visits[0]], "s1", "r1")).toBeUndefined();
     expect(visitForSchool(null, "s1", "r1")).toBeUndefined();
     expect(RUN).not.toMatch(/visits\.find\(/);
-    expect(RUN.split("visitForSchool(visits, target.schoolId, routeId)").length - 1).toBe(2);
+    expect(RUN.split("visitForSchool(visits, target.schoolId, routeId, run)").length - 1).toBe(2);
   });
 });

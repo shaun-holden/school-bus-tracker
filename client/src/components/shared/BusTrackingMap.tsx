@@ -210,7 +210,11 @@ export function BusTrackingMap({
                 <div className="space-y-2 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-gray-600">Status:</span>
-                    <Badge variant={getStatusBadgeVariant(bus.status) as any}>
+                    {/* Q399b2 (item 12): a stale bus gets the grey outline (as on the parent card), not the status colour */}
+                    <Badge
+                      variant={isStale ? "outline" : (getStatusBadgeVariant(bus.status) as any)}
+                      className={isStale ? "bg-gray-100 text-gray-700 border-gray-300" : undefined}
+                    >
                       {isStale ? "Not updating" : bus.status.replace('_', ' ')}
                     </Badge>
                   </div>

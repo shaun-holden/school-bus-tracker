@@ -60,6 +60,23 @@ function driverViewQuery(path: "/api/student-attendance" | "/api/driver-tasks") 
   };
 }
 
+// Q399b2: the fields the driver screen reads from today's attendance and school-visit rows (JSON dates are strings).
+type DriverAttendanceRow = {
+  id: string;
+  studentId: string;
+  status: string | null;
+  createdAt: string;
+  droppedOffAt: string | null;
+  run?: string | null;
+};
+type DriverVisitRow = {
+  id: string;
+  schoolId: string;
+  arrivedAt: string | null;
+  departedAt: string | null;
+  run?: string | null;
+};
+
 // Schema for driver route broadcast
 const driverBroadcastSchema = z.object({
   title: z.string().min(1, "Title is required"),
@@ -772,8 +789,10 @@ export default function DriverDashboard() {
   // server writes taps into (`currentRun` from trips/current). Never the Run
   // tab's AM/PM choice: this tab can mark with no trip open.
   const currentRun = currentRunOf(dashTripData);
-  const runAttendance = forRun(studentAttendanceData as { run?: string | null }[] | undefined, currentRun) as any[];
-  const runVisits = forRun(schoolVisits as { run?: string | null }[] | undefined, currentRun) as any[];
+  // Q399b2 (item 16): the two queries reply `unknown` (driverViewQuery / the default fetcher), so
+  // they are narrowed here to the few fields this screen reads.
+  const runAttendance = forRun(studentAttendanceData as DriverAttendanceRow[] | undefined, currentRun);
+  const runVisits = forRun(schoolVisits as DriverVisitRow[] | undefined, currentRun);
   const runCompletedStops = forRun(completedStops, currentRun);
 
   const { data: buses } = useQuery({
@@ -1572,14 +1591,24 @@ export default function DriverDashboard() {
                     focus={childCheckFocus}
                   />
                 )}
-                {/* Q395c: a failed trip read is an error, never "no trip" */}
+                {/* Q395c: a failed trip read is an error, never "no trip". Q399b2 (items 7, 8): the error
+                    only with no saved open trip; with one, the card stays and a grey refresh hint shows. */}
                 {isOnDuty && dashTripError && (
-                  <div className="space-y-2 text-center" data-testid="text-run-trip-error">
-                    <p className="text-sm text-red-700">Couldn't load the trip.</p>
-                    <Button variant="outline" className="h-12" onClick={() => void retryDashTrip()} data-testid="button-run-trip-retry">
-                      Try again
-                    </Button>
-                  </div>
+                  !noRouteOpenTrip ? (
+                    <div className="space-y-2 text-center" data-testid="text-run-trip-error">
+                      <p className="text-sm text-red-700">Couldn't load the trip.</p>
+                      <Button variant="outline" className="h-12" onClick={() => void retryDashTrip()} data-testid="button-run-trip-retry">
+                        Try again
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="text-center text-xs text-gray-500" data-testid="text-run-trip-refresh-failed">
+                      Couldn't refresh. Showing the last saved trip.{" "}
+                      <button type="button" className="min-h-12 underline" onClick={() => void retryDashTrip()} data-testid="button-run-trip-refresh-retry">
+                        Try again
+                      </button>
+                    </p>
+                  )
                 )}
                 <Card>
                   <CardContent className="p-6 text-center text-gray-600">
@@ -1710,7 +1739,7 @@ export default function DriverDashboard() {
                                     {/* droppedOffAt is set once by POST /api/driver/student-dropoff (E5); dropState "dropped" means present + droppedOffAt, so it's non-null here. */}
                                     {dropState === "dropped" && (
                                       <div className="mt-1" data-testid={`text-dropoff-${student.id}`}>
-                                        Off the bus at {new Date(attendance.droppedOffAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                        Off the bus at {new Date(attendance.droppedOffAt!).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                       </div>
                                     )}
                                   </div>
