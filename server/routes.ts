@@ -698,6 +698,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (isMasterAdminUser(user)) {
         return res.status(403).json({ message: "Master admins can't register push devices" });
       }
+      // Q394 (decision E): only parents, drivers and Driver + Admins get bus
+      // pushes, so only they register a phone (master is refused above).
+      if (!isParentRole(user.role) && !isDriverRole(user.role)) {
+        return res.status(403).json({ message: "This account doesn't get notifications on this device" });
+      }
 
       const parsed = registerDeviceTokenSchema.safeParse(req.body);
       if (!parsed.success) {

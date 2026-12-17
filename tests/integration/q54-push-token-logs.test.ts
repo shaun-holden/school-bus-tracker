@@ -43,9 +43,10 @@ describe('3b no push token in logs', () => {
   });
 
   it('POST /api/device-tokens failing with a DrizzleQueryError → 500, and the token appears in no console.error argument', async () => {
+    const parent = await h.loginAs('parentA'); // Q394: an admin no longer registers a token
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(storage, 'registerDeviceToken').mockRejectedValue(dbError([TOKEN, 'ios']));
-    const res = await adminA.post('/api/device-tokens').send({ token: TOKEN, platform: 'ios' });
+    const res = await parent.post('/api/device-tokens').send({ token: TOKEN, platform: 'ios' });
     expect(res.status).toBe(500);
     expect(err).toHaveBeenCalled();
     expect(loggedText(err)).not.toContain(TOKEN);
