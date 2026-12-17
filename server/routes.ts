@@ -270,14 +270,24 @@ async function isSchoolOnTripRoute(trip: Trip, schoolId: string): Promise<boolea
   return isSchoolOnRoute({ id: route.id, schoolId: route.schoolId, companyId: trip.companyId }, schoolId);
 }
 
-// After the bus is back: closes the caller's open trip when its child check is
-// done (whatever the journey's homebase stamp says). Never fails the request.
-async function closeOpenTripAtHomebase(user: { id: string; firstName?: string | null; lastName?: string | null }): Promise<void> {
-  const read = await storage.readOpenTripForDriver(user.id);
-  const trip = read?.trip;
-  if (!trip || !trip.childrenCheckedAt) return;
-  const closed = await storage.closeTrip(trip.id, { id: user.id, name: tripPersonName(user) });
-  if (!closed) logTripFailure('close', 'no_result');
+// After the bus is back: closes the caller's open trip of TODAY when its child
+// check is done (whatever the journey's homebase stamp says). Q393h: an earlier
+// day's open trip is never closed here (trips/start auto-closes it; an admin
+// can close it). Never fails the request.
+async function closeOpenTripAtHomebase(user: { id: string; companyId: string | null; firstName?: string | null; lastName?: string | null }): Promise<void> {
+  try {
+    const read = await todaysOpenTrip(user);
+    if (!read) {
+      logTripFailure('close', 'read_failed');
+      return;
+    }
+    const trip = read.trip;
+    if (!trip || !trip.childrenCheckedAt) return;
+    const closed = await storage.closeTrip(trip.id, { id: user.id, name: tripPersonName(user) });
+    if (!closed) logTripFailure('close', 'no_result');
+  } catch (error) {
+    logTripFailure('close', errorCode(error));
+  }
 }
 
 // Q393a Goal 4: an existing handler adds its event to the caller's open trip
@@ -6445,7 +6455,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const route = await tripDriverRoute(user, routeId);
       if (!route) return res.status(404).json({ message: "Route not found" });
 
+      // Q393h: no silent UTC day (it could auto-close today's trip).
       const company = await storage.getCompanyById(route.companyId);
+      if (!company) {
+        logTripFailure('start', 'no_company');
+        return res.status(500).json({ message: "Failed to start the trip" });
+      }
       const bus = await storage.getBusByDriverId(user.id);
       const started = await storage.startTrip({
         companyId: route.companyId,
@@ -6456,7 +6471,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         routeId,
         routeName: route.name ? route.name.slice(0, 200) : null,
         run,
-        localDate: tripLocalDate(company?.timezone),
+        localDate: tripLocalDate(company.timezone),
       });
       if (!started) {
         logTripFailure('start', 'no_result');
@@ -6693,12 +6708,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (trip.routeId !== user.assignedRouteId) return res.status(404).json({ message: "Trip not found" });
 
       const company = await storage.getCompanyById(trip.companyId);
-      if (trip.localDate !== tripLocalDate(company?.timezone)) {
+      if (!company) {
+        logTripFailure('late_event', 'no_company');
+        return res.status(500).json({ message: "Failed to add the time" });
+      }
+      if (trip.localDate !== tripLocalDate(company.timezone)) {
         return res.status(409).json({ code: 'NOT_TODAY', message: "Only a trip of today can get a missed time" });
       }
+      // Q393h: a closed trip of today may still get a missed time (I4), but
+      // only inside the trip: from its start to its end (now while open).
       const at = new Date(occurredAt);
-      if (at.getTime() < trip.startedAt.getTime() || at.getTime() > Date.now()) {
-        return res.status(400).json({ message: "The time must be between the trip start and now" });
+      const endMs = trip.endedAt ? trip.endedAt.getTime() : Date.now();
+      if (at.getTime() < trip.startedAt.getTime() || at.getTime() > endMs) {
+        return res.status(400).json({ message: "The time must be between the trip start and its end" });
       }
 
       // The place must be on the trip's route.

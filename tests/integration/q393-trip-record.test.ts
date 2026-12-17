@@ -622,6 +622,94 @@ describe('Q393f the child check fails closed', () => {
   });
 });
 
+// Q393h. On entry driverA (on duty, routeA, busA) has no open trip.
+describe('Q393h closing at homebase never closes an earlier day\'s trip', () => {
+  let old: Trip;
+  beforeAll(async () => {
+    expect(await openTrips()).toHaveLength(0);
+    old = await insertTrip({
+      driverId: h.ids.driverA,
+      localDate: yesterday(),
+      startedAt: new Date(Date.now() - 26 * 3_600_000),
+      childrenCheckedAt: new Date(Date.now() - 25 * 3_600_000),
+    });
+  });
+  afterAll(async () => { await endTrip(old.id); });
+
+  it('after arrive-homebase yesterday\'s checked trip is still open with no arrive_homebase (red if closeOpenTripAtHomebase reads any day\'s open trip)', async () => {
+    expect((await driverA.post('/api/driver/arrive-homebase').send({})).status).toBe(200);
+    expect((await tripRow(old.id)).status).toBe('open');
+    expect((await eventsOf(old.id)).filter((e) => e.eventType === 'arrive_homebase')).toHaveLength(0);
+  });
+
+  it('after going off duty yesterday\'s checked trip is still open with no arrive_homebase (red if closeOpenTripAtHomebase reads any day\'s open trip)', async () => {
+    try {
+      expect((await driverA.patch('/api/driver/duty-status').send({ isOnDuty: false })).status).toBe(200);
+      expect((await tripRow(old.id)).status).toBe('open');
+      expect((await eventsOf(old.id)).filter((e) => e.eventType === 'arrive_homebase')).toHaveLength(0);
+    } finally {
+      // Back on duty, so the next blocks still run mid-shift.
+      await h.db.update(users).set({ isOnDuty: true, dutyStartTime: new Date(), assignedRouteId: h.ids.routeA }).where(eq(users.id, h.ids.driverA));
+      await h.db.update(buses).set({ driverId: h.ids.driverA }).where(eq(buses.id, h.ids.busA));
+    }
+  });
+});
+
+describe('Q393h today\'s trip at homebase, and a missed time inside the trip', () => {
+  let t: TripJson;
+  let startedAt: Date;
+  let endedAt: Date;
+  beforeAll(async () => {
+    expect(await openTrips()).toHaveLength(0);
+    t = await startTrip('am');
+  });
+
+  it('today\'s checked open trip still closes at arrive-homebase', async () => {
+    await checkAndCloseAtHomebase(t.id);
+    expect((await eventsOf(t.id)).filter((e) => e.eventType === 'arrive_homebase')).toHaveLength(1);
+    // A run of an hour that ended half an hour ago.
+    startedAt = new Date(Date.now() - 90 * 60_000);
+    endedAt = new Date(Date.now() - 30 * 60_000);
+    await h.db.update(trips).set({ startedAt, endedAt }).where(eq(trips.id, t.id));
+  });
+
+  const late = (at: Date) => ({
+    eventType: 'stop_arrive',
+    routeStopId: h.ids.stopA2,
+    occurredAt: at.toISOString(),
+    reason: 'Forgot to tap',
+  });
+
+  it('late-event on today\'s closed trip with a time after endedAt gives 400 and adds no row (red if the endedAt limit is dropped)', async () => {
+    const before = (await eventsOf(t.id)).length;
+    const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send(late(new Date(endedAt.getTime() + 10 * 60_000)));
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: 'The time must be between the trip start and its end' });
+    expect(await eventsOf(t.id)).toHaveLength(before);
+  });
+
+  it('late-event on today\'s closed trip with a time between start and end gives 201', async () => {
+    const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send(late(new Date(startedAt.getTime() + 10 * 60_000)));
+    expect(res.status).toBe(201);
+    expect(res.body.event.source).toBe('late_driver');
+  });
+});
+
+describe('Q393h no silent UTC day', () => {
+  afterAll(() => { vi.restoreAllMocks(); });
+
+  it('trips/start with the company row missing gives 500 and writes no trip (red if a missing company falls back to UTC)', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const before = (await h.db.select().from(trips).where(eq(trips.driverId, h.ids.driverA))).length;
+    vi.spyOn(storage, 'getCompanyById').mockResolvedValue(undefined);
+    const res = await driverA.post('/api/driver/trips/start').send({ routeId: h.ids.routeA, run: 'am' });
+    vi.restoreAllMocks();
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: 'Failed to start the trip' });
+    expect(await h.db.select().from(trips).where(eq(trips.driverId, h.ids.driverA))).toHaveLength(before);
+  });
+});
+
 describe('Q393a decision J: clear-company keeps trip records', () => {
   it('a company with a trip row is refused by clear-company (dry run and execute) and nothing is deleted', async () => {
     const count = async () => ({
