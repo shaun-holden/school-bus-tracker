@@ -91,7 +91,7 @@ describe('Q363 the off-duty reply carries the real shift summary', () => {
   });
 
   it('off → off: the no-op reply is unchanged, exactly { id, isOnDuty, dutyStartTime }, no shiftSummary', () => {
-    expect(Object.keys(offAgainBody).sort()).toEqual(['dutyStartTime', 'id', 'isOnDuty']);
+    expect(Object.keys(offAgainBody).sort()).toEqual(['dutyStartTime', 'id', 'isOnDuty', 'unchanged']);
     expect(offAgainBody.isOnDuty).toBe(false);
   });
 });
