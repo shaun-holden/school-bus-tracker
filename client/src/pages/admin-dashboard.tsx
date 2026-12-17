@@ -39,6 +39,7 @@ import { calculateRouteDuration, formatDuration, geocodeAddress, calculateRouteF
 import { ShiftReports } from "@/components/admin/ShiftReports";
 import { MasterAdminPanel } from "@/components/admin/MasterAdminPanel";
 import { JourneyReports } from "@/components/admin/JourneyReports";
+import { TripRecords } from "@/components/admin/TripRecords";
 import { LinkCodeButton } from "@/components/admin/LinkCodeManager";
 import { ParentAccounts } from "@/components/admin/ParentAccounts";
 import { HelpCenter } from "@/components/shared/HelpCenter";
@@ -3068,6 +3069,8 @@ export default function AdminDashboard() {
 
   // Hooks must run on every render, so they stay above the loading return (Q32).
   const isImpersonating = !!(user as any)?._masterAdminImpersonating;
+  // Q393r2: the Reports tab's inner switch.
+  const [reportsView, setReportsView] = useState<"trips" | "journeys">("trips");
 
   // Q286: a cancelled school's admin gets a way back to the plans page. Same
   // key as App.tsx and the plans page (shared cache), no polling; never
@@ -3131,9 +3134,12 @@ export default function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-background safe-area-page-below-nav">
-      <Navigation />
+      {/* Q393r2: the dashboard chrome never prints (print:hidden) */}
+      <div className="print:hidden">
+        <Navigation />
+      </div>
       {isImpersonating && (
-        <div className="bg-orange-500 text-white px-4 py-2 flex items-center justify-between">
+        <div className="bg-orange-500 text-white px-4 py-2 flex items-center justify-between print:hidden">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4" />
             <span className="text-sm font-medium">
@@ -3154,7 +3160,7 @@ export default function AdminDashboard() {
       )}
       
       {/* Header */}
-      <div className="bg-primary text-white py-6">
+      <div className="bg-primary text-white py-6 print:hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between">
             <div>
@@ -3182,7 +3188,7 @@ export default function AdminDashboard() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         {rebuyNotice && (
-          <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900" role="status" data-testid="notice-subscription-ended">
+          <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900 print:hidden" role="status" data-testid="notice-subscription-ended">
             <span className="text-sm">
               Your subscription has ended. Your school is on the free Starter level (3 staff, no parent portal).
             </span>
@@ -3193,7 +3199,7 @@ export default function AdminDashboard() {
         )}
 
         {/* Quick Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8 print:hidden">
           <Card>
             <CardContent className="p-6">
               <div className="flex items-center">
@@ -3245,7 +3251,7 @@ export default function AdminDashboard() {
 
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
-          <TabsList className="flex flex-wrap gap-1 h-auto p-1 md:sticky md:top-16 z-40 bg-background shadow-sm">
+          <TabsList className="flex flex-wrap gap-1 h-auto p-1 md:sticky md:top-16 z-40 bg-background shadow-sm print:hidden">
             {showGettingStarted && <TabsTrigger value="getting-started">Getting Started</TabsTrigger>}
             <TabsTrigger value="help">Help</TabsTrigger>
             <TabsTrigger value="fleet">Fleet Management</TabsTrigger>
@@ -6517,7 +6523,16 @@ export default function AdminDashboard() {
           </TabsContent>
 
           <TabsContent value="reports">
-            <JourneyReports />
+            {/* Q393r2: Trip records | Journeys */}
+            <div className="mb-4 inline-flex rounded-md border p-1 print:hidden" role="group" data-testid="switch-reports-view">
+              <Button size="sm" variant={reportsView === "trips" ? "default" : "ghost"} onClick={() => setReportsView("trips")} data-testid="button-reports-trips">
+                Trip records
+              </Button>
+              <Button size="sm" variant={reportsView === "journeys" ? "default" : "ghost"} onClick={() => setReportsView("journeys")} data-testid="button-reports-journeys">
+                Journeys
+              </Button>
+            </div>
+            {reportsView === "trips" ? <TripRecords /> : <JourneyReports />}
           </TabsContent>
 
           {/* Shift Reports Tab */}

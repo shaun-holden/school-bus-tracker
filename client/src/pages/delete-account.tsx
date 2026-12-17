@@ -97,9 +97,10 @@ export default function DeleteAccount() {
 
         <Section title="What the school keeps">
           <p>
-            Your school or camp keeps its own records, such as trips, attendance and messages. In
-            those records your name is replaced with "Deleted user". If you sign up again later, the
-            new account starts empty.
+            Your school or camp keeps its own records, such as trips, attendance and messages. Trip
+            records keep your name as it was recorded, as a safety record; in other records your
+            name is replaced with "Deleted user". If you sign up again later, the new account starts
+            empty.
           </p>
         </Section>
 
