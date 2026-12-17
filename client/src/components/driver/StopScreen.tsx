@@ -9,6 +9,8 @@ export type StopChild = {
   id: string;
   label: string;
   attendance: { status?: string | null; droppedOffAt?: string | null } | null | undefined;
+  /** Q397b (D4): marked absent on this morning's run (shown on the PM run only). A hint: the buttons stay enabled. */
+  amAbsent?: boolean;
 };
 
 export type ChildAction = "present" | "absent" | "dropoff";
@@ -89,7 +91,14 @@ export function StopScreen({
                   return (
                     <div key={child.id} className="space-y-2" data-testid={`run-child-${child.id}`}>
                       <div className="flex items-center justify-between">
-                        <span className="text-lg font-medium">{child.label}</span>
+                        <span className="text-lg font-medium">
+                          {child.label}
+                          {child.amAbsent && (
+                            <span className="ml-2 text-sm font-normal text-blue-700" data-testid={`text-am-absent-${child.id}`}>
+                              Absent this morning
+                            </span>
+                          )}
+                        </span>
                         {drop === "dropped" && (
                           <span className="text-sm text-green-700">Off the bus {clockTime(child.attendance?.droppedOffAt)}</span>
                         )}

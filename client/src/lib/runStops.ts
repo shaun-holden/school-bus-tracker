@@ -218,13 +218,81 @@ export function missedTimeToIso(
   return { ok: true, occurredAt: occurredAt.toISOString() };
 }
 
-/** Q393g: today's visit for this school ON THIS ROUTE (the same school can sit on two routes). */
-export function visitForSchool<V extends { schoolId: string; routeId?: string | null }>(
+/**
+ * Q397b: the run of a day-level row (attendance, school visit, completed stop).
+ * A row without `run` (a row from before Q397, or a reply from an older server)
+ * reads as AM (D6).
+ */
+export function rowRun(r: { run?: RunKind | string | null } | null | undefined): RunKind {
+  return r?.run === "pm" ? "pm" : "am";
+}
+
+/** Q397b: only the rows of this run (null-run rows count as AM). */
+export function forRun<R extends { run?: RunKind | string | null }>(
+  rows: R[] | null | undefined,
+  run: RunKind,
+): R[] {
+  return (Array.isArray(rows) ? rows : []).filter((r) => rowRun(r) === run);
+}
+
+/**
+ * Q397b: the run the server writes a tap into, from the trips/current reply
+ * (`{ trip, currentRun }`). Without `currentRun` (an older server, or the
+ * `{ trip }` a trip start puts in the cache): the open trip's run, else the
+ * clock (before noon = AM), the server's own fallback. Never the screen's
+ * AM/PM choice: the Students tab can mark with no trip open.
+ */
+export function currentRunOf(data: unknown, now: Date = new Date()): RunKind {
+  const d = data as { currentRun?: unknown; trip?: { run?: unknown; status?: unknown } | null } | null | undefined;
+  if (d?.currentRun === "am" || d?.currentRun === "pm") return d.currentRun;
+  const t = d?.trip;
+  if (t && t.status === "open" && (t.run === "am" || t.run === "pm")) return t.run;
+  return now.getHours() < 12 ? "am" : "pm";
+}
+
+export type RunCount = { total: number; present: number; absent: number };
+
+/** Q397b: attendance counts per run, so a child marked in both runs isn't counted twice in one number. */
+export function runCounts(
+  rows: { status?: string | null; run?: RunKind | string | null }[] | null | undefined,
+): Record<RunKind, RunCount> {
+  const out: Record<RunKind, RunCount> = {
+    am: { total: 0, present: 0, absent: 0 },
+    pm: { total: 0, present: 0, absent: 0 },
+  };
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const c = out[rowRun(r)];
+    c.total += 1;
+    if (r.status === "present") c.present += 1;
+    else if (r.status === "absent") c.absent += 1;
+  }
+  return out;
+}
+
+/** Q397b (D4): this child was marked absent on this morning's run. */
+export function amAbsent(
+  rows: { studentId: string; status?: string | null; run?: RunKind | string | null }[] | null | undefined,
+  studentId: string,
+): boolean {
+  return (Array.isArray(rows) ? rows : []).some(
+    (r) => r.studentId === studentId && r.status === "absent" && rowRun(r) === "am",
+  );
+}
+
+/**
+ * Q393g: today's visit for this school ON THIS ROUTE (the same school can sit on two routes).
+ * Q397b: and, given a run, in that run, so a PM "I'm leaving" departs the PM
+ * visit, never the morning one (RunView passes visits already cut to its run).
+ */
+export function visitForSchool<V extends { schoolId: string; routeId?: string | null; run?: RunKind | string | null }>(
   visits: V[] | null | undefined,
   schoolId: string,
   routeId: string,
+  run?: RunKind,
 ): V | undefined {
-  return (visits ?? []).find((v) => v.schoolId === schoolId && v.routeId === routeId);
+  return (visits ?? []).find(
+    (v) => v.schoolId === schoolId && v.routeId === routeId && (run === undefined || rowRun(v) === run),
+  );
 }
 
 type NamedStudent = { id: string; firstName?: string | null; lastName?: string | null };

@@ -43,7 +43,7 @@ import { RouteSkipBanner } from "@/components/driver/RouteSkipBanner";
 import { RunView } from "@/components/driver/RunView";
 import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import type { Trip } from "@/lib/runStops";
-import { isChildCheckError } from "@/lib/runStops";
+import { currentRunOf, forRun, isChildCheckError } from "@/lib/runStops";
 import { setKeepAwake } from "@/lib/keepAwake";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
@@ -767,6 +767,14 @@ export default function DriverDashboard() {
     retry: false,
     refetchInterval: 15000,
   });
+
+  // Q397b: the Students tab and the stops list show only the rows of the run the
+  // server writes taps into (`currentRun` from trips/current). Never the Run
+  // tab's AM/PM choice: this tab can mark with no trip open.
+  const currentRun = currentRunOf(dashTripData);
+  const runAttendance = forRun(studentAttendanceData as { run?: string | null }[] | undefined, currentRun) as any[];
+  const runVisits = forRun(schoolVisits as { run?: string | null }[] | undefined, currentRun) as any[];
+  const runCompletedStops = forRun(completedStops, currentRun);
 
   const { data: buses } = useQuery({
     queryKey: ["/api/buses"],
@@ -1621,9 +1629,7 @@ export default function DriverDashboard() {
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                       {routeStudents.map((student: any) => {
-                        const attendance = Array.isArray(studentAttendanceData)
-                          ? studentAttendanceData.find((att: any) => att.studentId === student.id)
-                          : null;
+                        const attendance = runAttendance.find((att: any) => att.studentId === student.id) ?? null;
                         const isMarked = !!attendance;
                         const dropState = dropoffState(attendance);
                         const isDroppingOff =
@@ -1656,9 +1662,7 @@ export default function DriverDashboard() {
                               <Badge 
                                 variant="outline"
                                 className={(() => {
-                                  const attendance = Array.isArray(studentAttendanceData) 
-                                    ? studentAttendanceData.find((att: any) => att.studentId === student.id)
-                                    : null;
+                                  const attendance = runAttendance.find((att: any) => att.studentId === student.id) ?? null;
                                   return attendance?.status === "present" 
                                     ? "bg-green-100 text-green-700 border-green-200" 
                                     : attendance?.status === "absent" 
@@ -1667,9 +1671,7 @@ export default function DriverDashboard() {
                                 })()}
                               >
                                 {(() => {
-                                  const attendance = Array.isArray(studentAttendanceData) 
-                                    ? studentAttendanceData.find((att: any) => att.studentId === student.id)
-                                    : null;
+                                  const attendance = runAttendance.find((att: any) => att.studentId === student.id) ?? null;
                                   return attendance?.status ? attendance.status.toUpperCase() : "PENDING";
                                 })()}
                               </Badge>
@@ -2224,9 +2226,7 @@ export default function DriverDashboard() {
                         <div className="grid gap-4">
                           {/* School Stops */}
                           {Array.isArray(routeSchools) && routeSchools.map((school: any, index: number) => {
-                            const schoolVisit = Array.isArray(schoolVisits)
-                              ? schoolVisits.find((visit: any) => visit.schoolId === school.id)
-                              : null;
+                            const schoolVisit = runVisits.find((visit: any) => visit.schoolId === school.id) ?? null;
                             const isDeparted = schoolVisit?.departedAt;
 
                             // Hide departed stops
@@ -2311,7 +2311,7 @@ export default function DriverDashboard() {
 
                           {/* Regular Route Stops */}
                           {Array.isArray(routeStops) && routeStops.map((stop: any, index: number) => {
-                            const isStopCompleted = Array.isArray(completedStops) && completedStops.some((cs: any) => cs.routeStopId === stop.id);
+                            const isStopCompleted = runCompletedStops.some((cs: any) => cs.routeStopId === stop.id);
                             const stopSequence = stop.order || index + 1;
 
                             // Hide completed stops
