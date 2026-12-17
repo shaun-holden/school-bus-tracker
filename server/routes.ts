@@ -346,6 +346,30 @@ async function currentRun(user: { id: string; companyId: string | null }, timezo
   return runForTime(companyZone(timezone));
 }
 
+// Q56b: a parent read of "today" for children who may be in different
+// schools (a NULL-company parent links across companies, Q257). The children
+// are grouped by their company; each group is read with that company's zone
+// (one company read per distinct company, never per child). A child with no
+// company uses the parent's company zone, else UTC. Results are concatenated.
+async function readByChildCompany<T>(
+  user: { companyId: string | null },
+  children: Array<{ id: string; companyId: string | null }>,
+  read: (studentIds: string[], timezone: string) => Promise<T[]>,
+): Promise<T[]> {
+  const groups = new Map<string, string[]>();
+  for (const child of children) {
+    const key = child.companyId ?? user.companyId ?? '';
+    const ids = groups.get(key);
+    if (ids) ids.push(child.id);
+    else groups.set(key, [child.id]);
+  }
+  const parts = await Promise.all(Array.from(groups.entries()).map(async ([companyId, ids]) => {
+    const company = companyId ? await storage.getCompanyById(companyId) : null;
+    return read(ids, companyZone(company?.timezone));
+  }));
+  return parts.flat();
+}
+
 // The school is on the route (route.schoolId, routeSchools or a stop's
 // schoolId) and in the route's company.
 async function isSchoolOnRoute(route: { id: string; schoolId: string | null; companyId: string }, schoolId: string): Promise<boolean> {
@@ -7177,6 +7201,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!student.routeId) {
         return res.json({ hasRoute: false, message: "Student not assigned to a route" });
       }
+      // Q56b (d): the route must be in the student's company (fail closed: a
+      // missing route, a route with no company or a NULL-company student gets
+      // the same "no route" reply, which masks a foreign route).
+      const route = await storage.getRouteById(student.routeId);
+      if (!route || !route.companyId || route.companyId !== student.companyId) {
+        return res.json({ hasRoute: false, message: "Student not assigned to a route" });
+      }
 
       // Get all route stops
       const routeStops = await storage.getStopsByRouteId(student.routeId);
@@ -7187,21 +7218,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({ hasRoute: true, hasStop: false, message: "Student not assigned to a stop" });
       }
 
-      // Get completed stops today
-      const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      // Get completed stops today. Q56b: the day is the school's (the route's
+      // company zone), never the parent's own: a NULL-company parent reaches
+      // the child by link. One zone for the completions, the trip day and the
+      // clock fallback.
+      const routeCompany = await storage.getCompanyById(route.companyId);
+      const tz = companyZone(routeCompany?.timezone);
       // Q397: only the run under way now, so the PM "stops away" never counts
       // the morning's stops. Q399a1: the run of the open trip on the student's
-      // route today (in the route's company: a NULL-company parent reaches the
-      // child by link), else the clock (before 12:00 local = am).
-      const route = await storage.getRouteById(student.routeId);
-      const routeCompany = !route?.companyId
-        ? null
-        : route.companyId === company?.id ? company : await storage.getCompanyById(route.companyId);
-      const tripRun = route?.companyId && routeCompany
-        ? await storage.getOpenTripRunForRoute(student.routeId, route.companyId, tripLocalDate(routeCompany.timezone))
-        : null;
-      const run = tripRun ?? runForTime(companyZone(routeCompany?.timezone ?? company?.timezone));
+      // route today (in the route's company), else the clock (before 12:00
+      // local = am).
+      const tripRun = await storage.getOpenTripRunForRoute(student.routeId, route.companyId, tripLocalDate(tz));
+      const run = tripRun ?? runForTime(tz);
       const completedStops = await storage.getTodayCompletedStops(student.routeId, tz, run);
       const lastCompleted = await storage.getLastCompletedStop(student.routeId, tz, run);
 
@@ -7329,12 +7357,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Get all children linked to this parent (links only, Q192), in the
         // parent's company (Q173-1)
         const myChildren = await getParentChildren(user);
-        const allChildrenIds = myChildren.map(child => child.id);
 
-        // Get check-ins for all children (by studentId, not just parentId)
-        const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-        const tz = company?.timezone || 'UTC';
-        const allCheckIns = await storage.getTodayCheckInsForStudents(allChildrenIds, tz);
+        // Get check-ins for all children (by studentId, not just parentId).
+        // Q56b: each child by its own school's day.
+        const allCheckIns = await readByChildCompany(user, myChildren, (ids, tz) => storage.getTodayCheckInsForStudents(ids, tz));
         
         // Q280: never the raw rows (a co-guardian's parentId, the driverId, deviceId).
         res.json(allCheckIns.map((c) => parentCheckInView(c, userId)));
@@ -7366,13 +7392,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get all children linked to this parent (links only, Q192), in the
       // parent's company (Q173-1)
       const myChildren = await getParentChildren(user);
-      const allChildrenIds = myChildren.map(child => child.id);
 
-      // Get driver-marked attendance for all children, scoped to the
-      // parent's tenant calendar day so a late evening still reads as today.
-      const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
-      const attendance = await storage.getTodaysAttendanceForStudents(allChildrenIds, tz);
+      // Get driver-marked attendance for all children, each by its own
+      // school's calendar day (Q56b) so a late evening still reads as today.
+      const attendance = await readByChildCompany(user, myChildren, (ids, tz) => storage.getTodaysAttendanceForStudents(ids, tz));
       
       // Q280: never the raw rows (driverId, notes).
       res.json(attendance.map(parentAttendanceView));

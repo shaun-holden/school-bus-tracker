@@ -4175,6 +4175,8 @@ export class DatabaseStorage implements IStorage {
           companyId: open.companyId,
           eventType: 'auto_closed',
           occurredAt: now,
+          // Q56b: a JS date, never the session-zone column default.
+          recordedAt: new Date(),
           recordedById: data.driverId,
           recordedByName: data.driverName,
           source: 'tap',
@@ -4199,6 +4201,8 @@ export class DatabaseStorage implements IStorage {
         companyId: trip.companyId,
         eventType: 'depart_homebase',
         occurredAt: now,
+        // Q56b: a JS date, never the session-zone column default.
+        recordedAt: new Date(),
         recordedById: data.driverId,
         recordedByName: data.driverName,
         source: 'tap',
@@ -4207,8 +4211,12 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  // Q56b: recordedAt is a JS date on every trip_events write (the column
+  // default now() is the session zone's wall time, which may not be UTC).
+  // Called inside each writer's transaction, after its trip lock.
   private tripEventValues(tripId: string, companyId: string, eventType: TripEventType, f: TripEventFields): InsertTripEvent {
     return {
+      recordedAt: new Date(),
       tripId,
       companyId,
       eventType,
@@ -4292,9 +4300,9 @@ export class DatabaseStorage implements IStorage {
           .from(tripEvents)
           .where(and(eq(tripEvents.tripId, tripId), eq(tripEvents.source, fields.source)));
         if ((row?.n ?? 0) >= TRIP_SOURCE_CAP) return { result: 'too_many' };
-        // Q399a1: recordedAt is taken AFTER the lock (the column default is the
+        // Q399a1: recordedAt (set in tripEventValues) is taken AFTER the lock (the column default is the
         // transaction start), so a fix that waited behind another is newer.
-        const [event] = await tx.insert(tripEvents).values({ ...this.tripEventValues(tripId, companyId, eventType, fields), recordedAt: new Date() }).returning();
+        const [event] = await tx.insert(tripEvents).values(this.tripEventValues(tripId, companyId, eventType, fields)).returning();
         return { result: 'added', event };
       });
     } catch {
