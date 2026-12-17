@@ -132,6 +132,12 @@ export function onLocalDay(column: SQLWrapper | AnyColumn, timezone: string, dat
   return sql`((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timezone})::date = ${dateString}::date`;
 }
 
+// Q396: the same local-day expression as onLocalDay, for an inclusive range of
+// days (fromDate and toDate are YYYY-MM-DD). All values are bound parameters.
+export function onLocalDayRange(column: SQLWrapper | AnyColumn, timezone: string, fromDate: string, toDate: string): SQL {
+  return sql`((${column} AT TIME ZONE 'UTC') AT TIME ZONE ${timezone})::date BETWEEN ${fromDate}::date AND ${toDate}::date`;
+}
+
 // Q240/Q242: thrown inside the useLinkCode transaction when the parent can't
 // take this code (inactive or deleted account, not a parent, already in
 // another company, or the passed company doesn't match the code's own
@@ -471,7 +477,12 @@ export interface IStorage {
   createBusJourney(busId: string, driverId: string, routeId: string, companyId: string, homebaseAddress?: string): Promise<BusJourney>;
   getTodayBusJourney(busId: string, timezone?: string): Promise<BusJourney | undefined>;
   updateJourneyEvent(journeyId: string, eventType: 'depart_homebase' | 'arrive_school' | 'depart_school' | 'arrive_homebase', schoolId?: string): Promise<BusJourney | undefined>;
-  getBusJourneysForDateRange(companyId: string, startDate: Date, endDate: Date): Promise<BusJourney[]>;
+  // Q396: the company's journeys on its local days fromDate..toDate (YYYY-MM-DD).
+  getBusJourneysForDateRange(companyId: string, fromDate: string, toDate: string, timezone: string): Promise<BusJourney[]>;
+  // Q396: batched reads for the journeys report (one query each), with
+  // companyId so the caller can keep its per-row tenant check.
+  getBusesByIds(ids: string[]): Promise<Pick<Bus, 'id' | 'busNumber' | 'companyId'>[]>;
+  getUserNamesWithCompanyByIds(ids: string[]): Promise<Pick<User, 'id' | 'firstName' | 'lastName' | 'companyId'>[]>;
   getBusJourneysByBus(busId: string, limit?: number): Promise<BusJourney[]>;
 
   // Route stop completion tracking
@@ -3894,18 +3905,33 @@ export class DatabaseStorage implements IStorage {
     return updated;
   }
 
-  async getBusJourneysForDateRange(companyId: string, startDate: Date, endDate: Date): Promise<BusJourney[]> {
+  async getBusJourneysForDateRange(companyId: string, fromDate: string, toDate: string, timezone: string): Promise<BusJourney[]> {
     return await db
       .select()
       .from(busJourneys)
       .where(
         and(
           eq(busJourneys.companyId, companyId),
-          sql`${busJourneys.journeyDate} >= ${startDate}`,
-          sql`${busJourneys.journeyDate} <= ${endDate}`
+          onLocalDayRange(busJourneys.journeyDate, timezone, fromDate, toDate),
         )
       )
       .orderBy(desc(busJourneys.journeyDate));
+  }
+
+  async getBusesByIds(ids: string[]): Promise<Pick<Bus, 'id' | 'busNumber' | 'companyId'>[]> {
+    if (ids.length === 0) return [];
+    return await db
+      .select({ id: buses.id, busNumber: buses.busNumber, companyId: buses.companyId })
+      .from(buses)
+      .where(inArray(buses.id, ids));
+  }
+
+  async getUserNamesWithCompanyByIds(ids: string[]): Promise<Pick<User, 'id' | 'firstName' | 'lastName' | 'companyId'>[]> {
+    if (ids.length === 0) return [];
+    return await db
+      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, companyId: users.companyId })
+      .from(users)
+      .where(inArray(users.id, ids));
   }
 
   async getBusJourneysByBus(busId: string, limit: number = 30): Promise<BusJourney[]> {
