@@ -23,11 +23,13 @@ import { friendlyErrorText } from "@/lib/errorText";
 import { StopScreen, type ChildAction } from "@/components/driver/StopScreen";
 import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import {
+  amAbsent,
   buildRunOrder,
   clockTime,
   conflictCode,
   firstNameLabels,
   firstOpenIndex,
+  forRun,
   localDateString,
   missedTimeToIso,
   readRunChoice,
@@ -48,8 +50,8 @@ export { TRIP_KEY };
 type AnyMutation<V> = UseMutationResult<any, any, V, any>;
 
 type Student = { id: string; firstName?: string | null; lastName?: string | null; stopId?: string | null; schoolId?: string | null };
-type Attendance = { studentId: string; status?: string | null; droppedOffAt?: string | null };
-type Visit = { id: string; schoolId: string; routeId?: string | null; arrivedAt?: string | null; departedAt?: string | null };
+type Attendance = { studentId: string; status?: string | null; droppedOffAt?: string | null; run?: string | null };
+type Visit = { id: string; schoolId: string; routeId?: string | null; arrivedAt?: string | null; departedAt?: string | null; run?: string | null };
 
 export interface RunViewProps {
   routeId: string;
@@ -81,8 +83,9 @@ export function RunView(props: RunViewProps) {
   const stops = asArray<{ id: string; name?: string; order?: number; schoolId?: string | null }>(props.routeStops);
   const schools = asArray<{ id: string; name?: string; order?: number }>(props.routeSchools);
   const students = asArray<Student>(props.routeStudents);
-  const attendance = asArray<Attendance>(props.attendance);
-  const visits = asArray<Visit>(props.schoolVisits);
+  // Q397b: today's rows of BOTH runs; the screen uses only the rows of its run (below).
+  const allAttendance = asArray<Attendance>(props.attendance);
+  const allVisits = asArray<Visit>(props.schoolVisits);
 
   const { data: tripData, isError: tripError, refetch: retryTrip } = useQuery<{ trip: Trip | null }>({
     queryKey: TRIP_KEY,
@@ -97,6 +100,10 @@ export function RunView(props: RunViewProps) {
   const today = localDateString();
   const [chosenRun, setChosenRun] = useState<RunKind>(() => readRunChoice(routeId, today));
   const run: RunKind = trip?.run ?? chosenRun;
+  // Q397b: a PM run starts fresh: only this run's attendance and visits (a row
+  // without a run is AM). Taps land in the trip's run, which is this `run`.
+  const attendance = forRun(allAttendance, run);
+  const visits = forRun(allVisits, run);
   const pickRun = (next: RunKind) => {
     setChosenRun(next);
     writeRunChoice(routeId, today, next);
@@ -236,6 +243,8 @@ export function RunView(props: RunViewProps) {
       id: s.id,
       label: labels.get(s.id) ?? "",
       attendance: attendance.find((a) => a.studentId === s.id) ?? null,
+      // Q397b (D4): on the PM run, a hint for a child marked absent this morning.
+      amAbsent: run === "pm" && amAbsent(allAttendance, s.id),
     }));
 
   const [confirmLeave, setConfirmLeave] = useState<{ item: RunItem; unmarked: number } | null>(null);

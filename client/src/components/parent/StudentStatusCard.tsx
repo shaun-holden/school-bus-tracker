@@ -1,6 +1,7 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { rowRun } from "@/lib/runStops";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Clock, Bus, CheckCircle2, X, UserCheck, UserX, ChevronDown } from "lucide-react";
@@ -24,6 +25,8 @@ interface AttendanceRecord {
   studentId: string;
   status: "present" | "absent";
   attendanceDate: string;
+  /** Q397b: the run of this row (null or missing = AM). The reply is newest first, so this is the latest run. */
+  run?: "am" | "pm" | null;
 }
 
 export default function StudentStatusCard({ student }: StudentStatusCardProps) {
@@ -114,6 +117,7 @@ export default function StudentStatusCard({ student }: StudentStatusCardProps) {
           <Badge className="bg-green-100 text-green-800 border-green-300">
             <UserCheck className="w-3 h-3 mr-1" />
             Present
+            <span className="ml-1 text-xs font-normal" data-testid="text-attendance-run">{rowRun(studentAttendance) === "pm" ? "PM" : "AM"}</span>
           </Badge>
         );
       } else if (studentAttendance.status === "absent") {
@@ -121,6 +125,7 @@ export default function StudentStatusCard({ student }: StudentStatusCardProps) {
           <Badge className="bg-red-100 text-red-800 border-red-300">
             <UserX className="w-3 h-3 mr-1" />
             Absent
+            <span className="ml-1 text-xs font-normal" data-testid="text-attendance-run">{rowRun(studentAttendance) === "pm" ? "PM" : "AM"}</span>
           </Badge>
         );
       }

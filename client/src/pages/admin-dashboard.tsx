@@ -24,6 +24,7 @@ import { Link } from "wouter";
 import { showRebuyNotice, type PendingStatus } from "@/lib/onboardingRoute";
 import { showViewSwitch } from "@/lib/driverView";
 import { formatStoredDate } from "@/lib/localDate";
+import { rowRun, runCounts } from "@/lib/runStops";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -1429,6 +1430,8 @@ export default function AdminDashboard() {
   const [attendanceRouteFilter, setAttendanceRouteFilter] = useState('all');
   const [attendanceDriverFilter, setAttendanceDriverFilter] = useState('all');
   const [attendanceSearchFilter, setAttendanceSearchFilter] = useState('');
+  // Q397b: All / AM / PM (a row without a run is AM).
+  const [attendanceRunFilter, setAttendanceRunFilter] = useState('all');
 
   // School reordering functions
   const moveSchoolUp = async (schoolId: string, currentIndex: number) => {
@@ -2958,6 +2961,8 @@ export default function AdminDashboard() {
     retry: false,
     refetchInterval: 15000,
   });
+  // Q397b: the summary cards count each run apart (a child can be marked AM and PM).
+  const attendanceCounts = runCounts(Array.isArray(attendanceData) ? attendanceData : []);
 
   // Fetch schools for the currently editing route
   const { data: routeSchools } = useQuery<any[]>({
@@ -6293,7 +6298,9 @@ export default function AdminDashboard() {
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-sm font-medium text-gray-600">Total Records</p>
-                              <p className="text-2xl font-bold text-gray-900">{attendanceData.length}</p>
+                              <p className="text-2xl font-bold text-gray-900" data-testid="text-attendance-total">
+                                AM {attendanceCounts.am.total} <span className="text-gray-400">·</span> PM {attendanceCounts.pm.total}
+                              </p>
                             </div>
                             <Users className="w-8 h-8 text-blue-500" />
                           </div>
@@ -6304,8 +6311,8 @@ export default function AdminDashboard() {
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-sm font-medium text-gray-600">Present Students</p>
-                              <p className="text-2xl font-bold text-green-600">
-                                {attendanceData.filter((record: any) => record.status === 'present').length}
+                              <p className="text-2xl font-bold text-green-600" data-testid="text-attendance-present">
+                                AM {attendanceCounts.am.present} <span className="text-gray-400">·</span> PM {attendanceCounts.pm.present}
                               </p>
                             </div>
                             <CheckCircle className="w-8 h-8 text-green-500" />
@@ -6317,8 +6324,8 @@ export default function AdminDashboard() {
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-sm font-medium text-gray-600">Absent Students</p>
-                              <p className="text-2xl font-bold text-blue-600">
-                                {attendanceData.filter((record: any) => record.status === 'absent').length}
+                              <p className="text-2xl font-bold text-blue-600" data-testid="text-attendance-absent">
+                                AM {attendanceCounts.am.absent} <span className="text-gray-400">·</span> PM {attendanceCounts.pm.absent}
                               </p>
                             </div>
                             <X className="w-8 h-8 text-blue-500" />
@@ -6339,6 +6346,19 @@ export default function AdminDashboard() {
                             <SelectItem value="all">All</SelectItem>
                             <SelectItem value="present">Present</SelectItem>
                             <SelectItem value="absent">Absent</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Label className="text-sm font-medium whitespace-nowrap">Run:</Label>
+                        <Select value={attendanceRunFilter} onValueChange={setAttendanceRunFilter}>
+                          <SelectTrigger className="w-[110px] h-9" data-testid="select-attendance-run">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="all">All</SelectItem>
+                            <SelectItem value="am">AM</SelectItem>
+                            <SelectItem value="pm">PM</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -6388,6 +6408,7 @@ export default function AdminDashboard() {
                         <TableRow>
                           <TableHead>Student</TableHead>
                           <TableHead>Status</TableHead>
+                          <TableHead>Run</TableHead>
                           <TableHead>Route</TableHead>
                           <TableHead>Driver</TableHead>
                           <TableHead>Time Recorded</TableHead>
@@ -6397,6 +6418,7 @@ export default function AdminDashboard() {
                         {attendanceData
                           .filter((record: any) => {
                             if (attendanceStatusFilter !== 'all' && record.status !== attendanceStatusFilter) return false;
+                            if (attendanceRunFilter !== 'all' && rowRun(record) !== attendanceRunFilter) return false;
                             if (attendanceRouteFilter !== 'all' && record.routeId !== attendanceRouteFilter) return false;
                             if (attendanceDriverFilter !== 'all' && record.driverId !== attendanceDriverFilter) return false;
                             if (attendanceSearchFilter) {
@@ -6449,6 +6471,9 @@ export default function AdminDashboard() {
                                     </div>
                                   )}
                                 </Badge>
+                              </TableCell>
+                              <TableCell data-testid={`text-attendance-run-${record.id}`}>
+                                <Badge variant="outline">{rowRun(record) === 'pm' ? 'PM' : 'AM'}</Badge>
                               </TableCell>
                               <TableCell>
                                 <div className="flex items-center space-x-2">
