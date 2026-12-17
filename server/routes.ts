@@ -222,20 +222,59 @@ function toTripDto(trip: Trip, events: TripEvent[]): TripDto {
   };
 }
 
-// The caller's open trip of TODAY (company day) with no child check yet: the
-// I3 rule blocks Arrived at Homebase and going off duty while one exists. An
-// open trip of an earlier day never blocks.
-async function tripBlockingHomebase(user: { id: string; companyId: string | null }): Promise<boolean> {
-  const trip = await storage.getOpenTripForDriver(user.id);
-  if (!trip || trip.childrenCheckedAt) return false;
+// Q393f I1: the ONE "current trip" rule. The caller's own open trip, in the
+// caller's company, of TODAY (the company's day). An open trip of an earlier
+// day is not current: { trip: null }. null = the read failed (callers that
+// guard something fail closed on it).
+async function todaysOpenTrip(user: { id: string; companyId: string | null }): Promise<{ trip: Trip | null } | null> {
+  const read = await storage.readOpenTripForDriver(user.id);
+  if (!read) return null;
+  const trip = read.trip;
+  if (!trip || trip.driverId !== user.id || !user.companyId || trip.companyId !== user.companyId) return { trip: null };
   const company = await storage.getCompanyById(trip.companyId);
-  return trip.localDate === tripLocalDate(company?.timezone);
+  if (!company) return null;
+  return { trip: trip.localDate === tripLocalDate(company.timezone) ? trip : null };
+}
+
+// I3: today's open trip with no child check yet blocks Arrived at Homebase and
+// going off duty; an earlier day's never does. Q393f: a failed read is
+// 'error' (the caller answers 500 and writes nothing), never "no trip".
+async function tripHomebaseGate(user: { id: string; companyId: string | null }): Promise<'blocked' | 'clear' | 'error'> {
+  let read: { trip: Trip | null } | null;
+  try {
+    read = await todaysOpenTrip(user);
+  } catch {
+    read = null;
+  }
+  if (!read) {
+    logTripFailure('homebase_check', 'read_failed');
+    return 'error';
+  }
+  return read.trip && !read.trip.childrenCheckedAt ? 'blocked' : 'clear';
+}
+const TRIP_CHECK_FAILED = "Could not check the trip. Try again.";
+
+// The school is on the route (route.schoolId, routeSchools or a stop's
+// schoolId) and in the route's company.
+async function isSchoolOnRoute(route: { id: string; schoolId: string | null; companyId: string }, schoolId: string): Promise<boolean> {
+  let onRoute = route.schoolId === schoolId;
+  if (!onRoute) onRoute = (await storage.getSchoolsByRouteId(route.id)).some(s => s.id === schoolId);
+  if (!onRoute) onRoute = (await storage.getStopsByRouteId(route.id)).some(s => s.schoolId === schoolId);
+  return onRoute && (await isSchoolInCompany(schoolId, route.companyId));
+}
+
+// Q393f M1: the school is on the TRIP's route.
+async function isSchoolOnTripRoute(trip: Trip, schoolId: string): Promise<boolean> {
+  const route = await storage.getRouteById(trip.routeId);
+  if (!route || route.companyId !== trip.companyId) return false;
+  return isSchoolOnRoute({ id: route.id, schoolId: route.schoolId, companyId: trip.companyId }, schoolId);
 }
 
 // After the bus is back: closes the caller's open trip when its child check is
 // done (whatever the journey's homebase stamp says). Never fails the request.
 async function closeOpenTripAtHomebase(user: { id: string; firstName?: string | null; lastName?: string | null }): Promise<void> {
-  const trip = await storage.getOpenTripForDriver(user.id);
+  const read = await storage.readOpenTripForDriver(user.id);
+  const trip = read?.trip;
   if (!trip || !trip.childrenCheckedAt) return;
   const closed = await storage.closeTrip(trip.id, { id: user.id, name: tripPersonName(user) });
   if (!closed) logTripFailure('close', 'no_result');
@@ -244,22 +283,30 @@ async function closeOpenTripAtHomebase(user: { id: string; firstName?: string | 
 // Q393a Goal 4: an existing handler adds its event to the caller's open trip
 // (only when one is open; once per stop or school per trip). The place name
 // and planned order are copied now. A failure is logged and never fails the
-// request.
+// request. Q393f: only TODAY's open trip (I1), and only a stop or school on
+// the trip's own route (M1); otherwise nothing is added.
 async function appendToOpenTrip(
-  user: { id: string; firstName?: string | null; lastName?: string | null },
+  user: { id: string; companyId: string | null; firstName?: string | null; lastName?: string | null },
   eventType: 'stop_arrive' | 'stop_depart' | 'school_arrive' | 'school_depart',
   place: { routeStopId?: string; schoolId?: string },
 ): Promise<void> {
   try {
-    const trip = await storage.getOpenTripForDriver(user.id);
+    const read = await todaysOpenTrip(user);
+    if (!read) {
+      logTripFailure(eventType, 'read_failed');
+      return;
+    }
+    const trip = read.trip;
     if (!trip) return;
     let placeName: string | null = null;
     let plannedOrder: number | null = null;
     if (place.routeStopId) {
       const stop = await storage.getRouteStopById(place.routeStopId);
-      placeName = stop?.name ?? null;
-      plannedOrder = stop?.order ?? null;
+      if (!stop || stop.routeId !== trip.routeId) return;
+      placeName = stop.name ?? null;
+      plannedOrder = stop.order ?? null;
     } else if (place.schoolId) {
+      if (!(await isSchoolOnTripRoute(trip, place.schoolId))) return;
       const school = await storage.getSchoolById(place.schoolId);
       placeName = school?.name ?? null;
     }
@@ -3287,8 +3334,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q393a I3: going off duty with an open trip of today needs its child
       // check first. Nothing is written.
       const goingOff = !desired && !!user.isOnDuty;
-      if (goingOff && !isMasterAdminUser(user) && await tripBlockingHomebase(user)) {
-        return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
+      if (goingOff && !isMasterAdminUser(user)) {
+        const gate = await tripHomebaseGate(user);
+        if (gate === 'error') return res.status(500).json({ message: TRIP_CHECK_FAILED });
+        if (gate === 'blocked') {
+          return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
+        }
       }
 
       // If driver is going off duty, create shift report
@@ -4471,7 +4522,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Q393a I3: an open trip of today needs its child check first. Nothing
       // is written.
-      if (await tripBlockingHomebase(user)) {
+      const gate = await tripHomebaseGate(user);
+      if (gate === 'error') return res.status(500).json({ message: TRIP_CHECK_FAILED });
+      if (gate === 'blocked') {
         return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
       }
 
@@ -6364,15 +6417,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     return { ...route, companyId: route.companyId };
   }
 
-  // The school is on the route (route.schoolId, routeSchools or a stop's
-  // schoolId) and in the route's company.
-  async function isSchoolOnRoute(route: { id: string; schoolId: string | null; companyId: string }, schoolId: string): Promise<boolean> {
-    let onRoute = route.schoolId === schoolId;
-    if (!onRoute) onRoute = (await storage.getSchoolsByRouteId(route.id)).some(s => s.id === schoolId);
-    if (!onRoute) onRoute = (await storage.getStopsByRouteId(route.id)).some(s => s.schoolId === schoolId);
-    return onRoute && (await isSchoolInCompany(schoolId, route.companyId));
-  }
-
   // The caller's own trip in the caller's company, with its events; null = 404.
   async function callerTrip(user: User, tripId: string) {
     const found = await storage.getTripWithEvents(tripId);
@@ -6430,13 +6474,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Q393f H2: a DELIBERATE exemption, like children-checked. NO on-duty and NO
+  // assignedRouteId check: a driver whose route changed mid-trip (or who is
+  // clocking off) must still see the trip to tick the child check. Its guards:
+  // driver / driver_admin role (a master admin gets 403, tripDriverCaller), the
+  // caller's OWN trip and the caller's company (todaysOpenTrip). Only TODAY's
+  // open trip is current (I1).
   app.get('/api/driver/trips/current', isAuthenticated, async (req: any, res) => {
     try {
       const user = await tripDriverCaller(req, res);
       if (!user) return;
-      const open = await storage.getOpenTripForDriver(user.id);
-      if (!open || !user.companyId || open.companyId !== user.companyId) return res.json({ trip: null });
-      const trip = await tripDtoById(open.id);
+      const read = await todaysOpenTrip(user);
+      if (!read) return res.status(500).json({ message: "Failed to load the trip" });
+      if (!read.trip) return res.json({ trip: null });
+      const trip = await tripDtoById(read.trip.id);
       res.json({ trip });
     } catch (error) {
       logTripFailure('current', errorCode(error));
@@ -6474,8 +6525,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         placeName = (await storage.getSchoolById(schoolId))?.name ?? null;
       }
 
-      const open = await storage.getOpenTripForDriver(user.id);
-      if (!open || open.companyId !== route.companyId) {
+      // Q393f: only today's open trip (I1), and only when it is on this route
+      // (M1: the place was checked against routeId above).
+      const read = await todaysOpenTrip(user);
+      if (!read) return res.status(500).json({ message: "Failed to skip the stop" });
+      const open = read.trip;
+      if (!open || open.companyId !== route.companyId || open.routeId !== routeId) {
         return res.status(409).json({ code: 'NO_TRIP', message: "Tap Leave homebase first" });
       }
       const eventType = routeStopId ? 'stop_skip' : 'school_skip';
@@ -6549,6 +6604,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const found = await storage.getTripWithEvents(String(req.params.id));
       if (!found || found.trip.driverId !== user.id) return res.status(404).json({ message: "Trip not found" });
       if (!user.companyId || found.trip.companyId !== user.companyId) return res.status(404).json({ message: "Trip not found" });
+      // Q393f I1: only a trip of today can get the check.
+      const company = await storage.getCompanyById(found.trip.companyId);
+      if (!company) return res.status(500).json({ message: "Failed to save the check" });
+      if (found.trip.localDate !== tripLocalDate(company.timezone)) {
+        return res.status(409).json({ code: 'NOT_TODAY', message: "Only a trip of today can get the check" });
+      }
       const checked = await storage.markChildrenChecked(found.trip.id, { id: user.id, name: tripPersonName(user) });
       if (!checked) {
         logTripFailure('children_checked', 'no_result');
@@ -6582,6 +6643,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const found = await storage.getTripWithEvents(String(req.params.id));
       if (!found || !user.companyId || found.trip.companyId !== user.companyId) {
         return res.status(404).json({ message: "Trip not found" });
+      }
+      // Q393f: a Driver + Admin never closes their OWN trip (that would skip
+      // the child check); another admin closes it.
+      if (found.trip.driverId === user.id) {
+        return res.status(403).json({ message: "Another admin must close your own trip" });
       }
       const closed = await storage.closeTripIncomplete(found.trip.id, { id: user.id, name: tripPersonName(user) }, parsed.data.reason);
       if (!closed) {
@@ -6623,6 +6689,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const found = await callerTrip(user, String(req.params.id));
       if (!found) return res.status(404).json({ message: "Trip not found" });
       const { trip } = found;
+      // Q393f H1: only a trip of the caller's assigned route.
+      if (trip.routeId !== user.assignedRouteId) return res.status(404).json({ message: "Trip not found" });
 
       const company = await storage.getCompanyById(trip.companyId);
       if (trip.localDate !== tripLocalDate(company?.timezone)) {

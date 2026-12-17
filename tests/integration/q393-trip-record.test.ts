@@ -3,8 +3,10 @@
 // decision A (stop notices once) and decision J (clear-company refuses a
 // school with trip records). Real HTTP + real Postgres. Each guard test names
 // the clause whose deletion turns it red; foreign rows are seeded so they are
-// reachable.
-import { describe, it, expect, beforeAll } from 'vitest';
+// reachable. Q393f adds: only today's open trip is current, the route match,
+// the late-event assigned route, another same-company driver's trip, no
+// self-close and the child check failing closed.
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import {
   trips,
@@ -19,6 +21,7 @@ import {
   systemNotifications,
   type Trip,
 } from '@shared/schema';
+import { storage } from '../../server/storage';
 import { useIntegrationHarness, type Agent } from './harness';
 import { clearCompanyData, TRIP_RECORD_REFUSAL } from '../../scripts/clear-company-data';
 import { tripLocalDate } from '../../server/tripDay';
@@ -400,12 +403,12 @@ describe('Q393a late-event (I4)', () => {
 describe('Q393a another company\'s trip', () => {
   let foreignTrip: string;
   beforeAll(async () => {
-    // A company-B trip row whose driver id is the caller's (bad data), so only
-    // the company check stands between the caller and it.
+    // A company-B trip row whose driver id and route are the caller's (bad
+    // data), so only the company check stands between the caller and it.
     const [t] = await h.db.insert(trips).values({
       companyId: h.ids.companyB,
       driverId: h.ids.driverA,
-      routeId: h.ids.routeB,
+      routeId: h.ids.routeA,
       run: 'am',
       localDate: today(),
       startedAt: new Date(Date.now() - 3_600_000),
@@ -423,7 +426,7 @@ describe('Q393a another company\'s trip', () => {
   it('late-event on another company\'s trip gives 404 (red if the company check in callerTrip is deleted)', async () => {
     const res = await driverA.post(`/api/driver/trips/${foreignTrip}/late-event`).send({
       eventType: 'stop_arrive',
-      routeStopId: h.ids.stopB1,
+      routeStopId: h.ids.stopA2,
       occurredAt: new Date(Date.now() - 60_000).toISOString(),
       reason: 'Forgot to tap',
     });
@@ -460,6 +463,162 @@ describe('Q393a admin close (5b)', () => {
     expect(fix[0].recordedById).toBe(h.ids.adminA);
     expect((await adminA.post(`/api/admin/trips/${open.id}/close`).send({ reason: 'Phone died' })).status).toBe(409);
     expect((await driverA.get('/api/driver/trips/current')).body).toEqual({ trip: null });
+  });
+});
+
+// Q393f. On entry driverA (on duty, routeA, busA) has no open trip.
+async function insertTrip(values: Partial<typeof trips.$inferInsert> & { driverId: string }): Promise<Trip> {
+  const [t] = await h.db.insert(trips).values({
+    companyId: h.ids.companyA,
+    routeId: h.ids.routeA,
+    run: 'am',
+    localDate: today(),
+    startedAt: new Date(Date.now() - 3_600_000),
+    status: 'open',
+    ...values,
+  }).returning();
+  return t;
+}
+const endTrip = (id: string) => h.db.update(trips).set({ status: 'incomplete' }).where(eq(trips.id, id));
+
+describe('Q393f I1: an open trip of an earlier day is not current', () => {
+  let old: Trip;
+  beforeAll(async () => {
+    expect(await openTrips()).toHaveLength(0);
+    old = await insertTrip({ driverId: h.ids.driverA, localDate: yesterday(), startedAt: new Date(Date.now() - 26 * 3_600_000) });
+  });
+  afterAll(async () => { await endTrip(old.id); });
+
+  it('trips/current gives null (red if todaysOpenTrip stops comparing localDate with today)', async () => {
+    const res = await driverA.get('/api/driver/trips/current');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ trip: null });
+  });
+
+  it('mark-stop-completed adds no event to it (red if appendToOpenTrip uses any open trip)', async () => {
+    const res = await driverA.post('/api/driver/mark-stop-completed').send({ routeId: h.ids.routeA, routeStopId: h.ids.stopA1, stopSequence: 1 });
+    expect(res.status).toBe(200);
+    expect(await eventsOf(old.id)).toHaveLength(0);
+  });
+
+  it('stop-skip gives 409 NO_TRIP (red if stop-skip uses any open trip)', async () => {
+    const res = await driverA.post('/api/driver/stop-skip').send({ routeId: h.ids.routeA, routeStopId: h.ids.stopA2 });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('NO_TRIP');
+    expect(await eventsOf(old.id)).toHaveLength(0);
+  });
+
+  it('children-checked gives 409 NOT_TODAY (red if the children-checked localDate check is deleted)', async () => {
+    const res = await driverA.post(`/api/driver/trips/${old.id}/children-checked`).send({});
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('NOT_TODAY');
+    expect((await tripRow(old.id)).childrenCheckedAt).toBeNull();
+    expect(await eventsOf(old.id)).toHaveLength(0);
+  });
+});
+
+describe('Q393f a route change mid-trip', () => {
+  let t: TripJson;
+  beforeAll(async () => {
+    t = await startTrip('am');
+    await h.db.update(users).set({ assignedRouteId: routeA2 }).where(eq(users.id, h.ids.driverA));
+  });
+  afterAll(async () => {
+    await h.db.update(users).set({ assignedRouteId: h.ids.routeA }).where(eq(users.id, h.ids.driverA));
+    await endTrip(t.id);
+  });
+
+  it('a stop of another route adds no event to today\'s trip (red if the stop.routeId !== trip.routeId match in appendToOpenTrip is deleted)', async () => {
+    const res = await driverA.post('/api/driver/mark-stop-completed').send({ routeId: routeA2, routeStopId: stopA2x, stopSequence: 1 });
+    expect(res.status).toBe(200);
+    expect((await eventsOf(t.id)).filter((e) => e.routeStopId === stopA2x)).toHaveLength(0);
+  });
+
+  it('late-event on a trip whose route is not the assigned one gives 404 (red if trip.routeId !== user.assignedRouteId in late-event is deleted)', async () => {
+    const before = (await eventsOf(t.id)).length;
+    const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send({
+      eventType: 'stop_arrive',
+      routeStopId: h.ids.stopA2,
+      occurredAt: new Date().toISOString(),
+      reason: 'Forgot to tap',
+    });
+    expect(res.status).toBe(404);
+    expect(await eventsOf(t.id)).toHaveLength(before);
+  });
+});
+
+describe('Q393f another same-company driver\'s trip', () => {
+  let other: Trip;
+  beforeAll(async () => {
+    expect(await openTrips()).toHaveLength(0);
+    other = await insertTrip({ driverId: h.ids.driverA2 });
+  });
+  afterAll(async () => { await endTrip(other.id); });
+
+  it('children-checked gives 404 (red if found.trip.driverId !== user.id in children-checked is deleted)', async () => {
+    const res = await driverA.post(`/api/driver/trips/${other.id}/children-checked`).send({});
+    expect(res.status).toBe(404);
+    expect((await tripRow(other.id)).childrenCheckedAt).toBeNull();
+  });
+
+  it('late-event gives 404 (red if the driverId check in callerTrip is deleted)', async () => {
+    const res = await driverA.post(`/api/driver/trips/${other.id}/late-event`).send({
+      eventType: 'stop_arrive',
+      routeStopId: h.ids.stopA2,
+      occurredAt: new Date(Date.now() - 60_000).toISOString(),
+      reason: 'Forgot to tap',
+    });
+    expect(res.status).toBe(404);
+    expect(await eventsOf(other.id)).toHaveLength(0);
+  });
+
+  it('trips/current never returns it (red if the driverId filter of readOpenTripForDriver and the driverId check in todaysOpenTrip are deleted)', async () => {
+    const res = await driverA.get('/api/driver/trips/current');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ trip: null });
+  });
+});
+
+describe('Q393f admin close: no self-close', () => {
+  let driverAdmin: Agent;
+  let own: Trip;
+  beforeAll(async () => {
+    driverAdmin = await h.loginAs('driverAdminA'); // 5th login
+    own = await insertTrip({ driverId: h.ids.driverAdminA });
+  });
+  afterAll(async () => { await endTrip(own.id); });
+
+  it('a Driver + Admin closing their own trip gets 403 and nothing changes (red if the trip.driverId === user.id refusal is deleted)', async () => {
+    const res = await driverAdmin.post(`/api/admin/trips/${own.id}/close`).send({ reason: 'Phone died' });
+    expect(res.status).toBe(403);
+    expect((await tripRow(own.id)).status).toBe('open');
+    expect(await eventsOf(own.id)).toHaveLength(0);
+    // Another admin of the school can.
+    expect((await adminA.post(`/api/admin/trips/${own.id}/close`).send({ reason: 'Phone died' })).status).toBe(200);
+  });
+});
+
+describe('Q393f the child check fails closed', () => {
+  afterAll(() => { vi.restoreAllMocks(); });
+
+  it('when the open-trip read fails, arrive-homebase and going off duty answer 500 and write nothing (red if a failed read counts as "no trip")', async () => {
+    vi.spyOn(storage, 'readOpenTripForDriver').mockResolvedValue(null);
+    const [journeyBefore] = await h.db.select().from(busJourneys).where(eq(busJourneys.busId, h.ids.busA));
+    const reports = (await h.db.select().from(driverShiftReports)).length;
+
+    const home = await driverA.post('/api/driver/arrive-homebase').send({});
+    expect(home.status).toBe(500);
+    expect(home.body).toEqual({ message: 'Could not check the trip. Try again.' });
+    const [journeyAfter] = await h.db.select().from(busJourneys).where(eq(busJourneys.busId, h.ids.busA));
+    expect(journeyAfter).toEqual(journeyBefore);
+
+    const off = await driverA.patch('/api/driver/duty-status').send({ isOnDuty: false });
+    expect(off.status).toBe(500);
+    expect(off.body).toEqual({ message: 'Could not check the trip. Try again.' });
+    const [me] = await h.db.select().from(users).where(eq(users.id, h.ids.driverA));
+    expect(me.isOnDuty).toBe(true);
+    expect(me.assignedRouteId).toBe(h.ids.routeA);
+    expect((await h.db.select().from(driverShiftReports)).length).toBe(reports);
   });
 });
 

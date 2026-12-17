@@ -478,6 +478,9 @@ export interface IStorage {
   // row, and trips rows change only through the methods below. Each returns
   // null on a failed read or write and never throws.
   getOpenTripForDriver(driverId: string): Promise<Trip | null>;
+  // Q393f: { trip } (null = no open trip) or null when the read failed, so a
+  // caller can fail closed.
+  readOpenTripForDriver(driverId: string): Promise<{ trip: Trip | null } | null>;
   getTripWithEvents(tripId: string): Promise<TripWithEvents | null>;
   startTrip(data: StartTripInput): Promise<StartTripResult | null>;
   addTripEvent(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields): Promise<TripEvent | null>;
@@ -4021,6 +4024,19 @@ export class DatabaseStorage implements IStorage {
         .where(and(eq(trips.driverId, driverId), eq(trips.status, 'open')))
         .limit(1);
       return trip ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async readOpenTripForDriver(driverId: string): Promise<{ trip: Trip | null } | null> {
+    try {
+      const [trip] = await db
+        .select()
+        .from(trips)
+        .where(and(eq(trips.driverId, driverId), eq(trips.status, 'open')))
+        .limit(1);
+      return { trip: trip ?? null };
     } catch {
       return null;
     }

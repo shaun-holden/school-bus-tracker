@@ -858,6 +858,7 @@ export const tripEvents = pgTable("trip_events", {
   replacesEventId: varchar("replaces_event_id"),
 }, (table) => [
   index("IDX_trip_events_trip_time").on(table.tripId, table.occurredAt),
+  index("IDX_trip_events_company").on(table.companyId, table.occurredAt),
 ]);
 
 export const TRIP_EVENT_TYPES = [
