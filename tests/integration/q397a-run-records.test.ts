@@ -39,6 +39,7 @@ let driverA: Agent;
 let parentA: Agent;
 let adminA: Agent;
 let driverOnB: Agent;
+let driverOnBId: string;
 
 const send = () => vi.mocked(pushService.sendToUsers);
 const pushesOfType = (type: string) =>
@@ -50,11 +51,11 @@ async function clearTrips(): Promise<void> {
 }
 
 // driverA's open trip of today in this run (the run every tap below uses).
-async function openTrip(run: Run, companyId: string = h.ids.companyA): Promise<void> {
+async function openTrip(run: Run, companyId: string = h.ids.companyA, driverId: string = h.ids.driverA): Promise<void> {
   await clearTrips();
   await h.db.insert(trips).values({
     companyId,
-    driverId: h.ids.driverA,
+    driverId,
     routeId: h.ids.routeA,
     run,
     localDate: tripLocalDate(TZ),
@@ -68,7 +69,7 @@ const attendanceRows = () =>
 beforeAll(async () => {
   // A company-A driver wrongly assigned to company B's route (bad data):
   // only the route tenant check can stop it.
-  await insertUser(
+  driverOnBId = await insertUser(
     { email: 'q397a-driver-on-b@sbt.test', firstName: 'A-DriverOnB', lastName: 'Seed', role: 'driver', companyId: h.ids.companyA, assignedRouteId: h.ids.routeB },
     { password: true },
   );
@@ -190,9 +191,11 @@ describe('Q397a legacy rows and the run source', () => {
     expect(await attendanceRows()).toHaveLength(2);
   });
 
-  it('no open trip → the clock run in the company zone, and the action answers 200', async () => {
+  it('no open trip → the clock run in the company zone, and the action answers 200 with no fallback log (Q399a1: red if { trip: null } is logged)', async () => {
+    const warn = vi.spyOn(console, 'warn');
     const res = await driverA.post(MARK).send({ studentId: h.ids.studentA, status: 'present' });
     expect(res.status).toBe(200);
+    expect(warn.mock.calls.filter((c) => c[0] === 'Trip run fallback')).toHaveLength(0);
     // The clock can only move forward: am → am/pm, pm → pm.
     const before = runForTime(TZ);
     expect(res.body.run === before || (before === 'am' && res.body.run === 'pm')).toBe(true);
@@ -200,15 +203,20 @@ describe('Q397a legacy rows and the run source', () => {
 
   it('a failed trip read (null) → the clock run, and the action still answers 200 (red if currentRun fails the action)', async () => {
     vi.spyOn(storage, 'readOpenTripForDriver').mockResolvedValue(null);
+    const warn = vi.spyOn(console, 'warn');
     const res = await driverA.post(MARK).send({ studentId: h.ids.studentA, status: 'present' });
     expect(res.status).toBe(200);
     expect(['am', 'pm']).toContain(res.body.run);
+    // Q399a1: one fallback line, a code and no ids.
+    expect(warn.mock.calls.filter((c) => c[0] === 'Trip run fallback')).toEqual([['Trip run fallback', { code: 'read_failed' }]]);
   });
 
   it('a trip read that throws → the clock run, and the action still answers 200', async () => {
     vi.spyOn(storage, 'readOpenTripForDriver').mockRejectedValue(new Error('q397a made-up failure'));
+    const warn = vi.spyOn(console, 'warn');
     const res = await driverA.post(STOP).send({ routeId: h.ids.routeA, routeStopId: h.ids.stopA1, stopSequence: 1 });
     expect(res.status).toBe(200);
+    expect(warn.mock.calls.filter((c) => c[0] === 'Trip run fallback')).toEqual([['Trip run fallback', { code: 'Error' }]]);
   });
 
   it('a PM stop departure with only an AM arrival → 409 NOT_ARRIVED; the AM departure works (red if markStopDeparted stops matching the run)', async () => {
@@ -250,22 +258,20 @@ describe('Q397a parent reads', () => {
   });
 
   it('stop-progress counts only the run under way now (red if the run filter is removed)', async () => {
-    const now = runForTime(TZ);
+    // Q399a1: the open AM trip on routeA sets the run, whatever the clock.
+    await openTrip('am');
     const at = new Date();
     await h.db.insert(routeStopCompletions).values({
       companyId: h.ids.companyA, routeStopId: h.ids.stopA1, routeId: h.ids.routeA, driverId: h.ids.driverA, busId: h.ids.busA,
-      stopSequence: 1, completionDate: at, arrivedAt: at, run: other(now),
+      stopSequence: 1, completionDate: at, arrivedAt: at, run: 'pm',
     });
     const off = await parentA.get(`/api/parent/stop-progress/${h.ids.studentA}`);
     expect(off.status).toBe(200);
-    // Taken right after the clock read; a noon flip in between is ignored.
-    if (runForTime(TZ) === now) {
-      expect(off.body.hasArrived).toBe(false);
-      expect(off.body.completedStopsCount).toBe(0);
-    }
+    expect(off.body.hasArrived).toBe(false);
+    expect(off.body.completedStopsCount).toBe(0);
     await h.db.insert(routeStopCompletions).values({
       companyId: h.ids.companyA, routeStopId: h.ids.stopA1, routeId: h.ids.routeA, driverId: h.ids.driverA, busId: h.ids.busA,
-      stopSequence: 1, completionDate: at, arrivedAt: at, run: runForTime(TZ),
+      stopSequence: 1, completionDate: at, arrivedAt: at, run: 'am',
     });
     const on = await parentA.get(`/api/parent/stop-progress/${h.ids.studentA}`);
     expect(on.body.hasArrived).toBe(true);
@@ -275,6 +281,8 @@ describe('Q397a parent reads', () => {
 
 describe('Q397a X-1 tenant checks on the changed paths', () => {
   it('POST student-attendance in the PM run: a company-A driver on company B\'s route → 404, no row (red if isOutsideCallerTenant(user, route.companyId) is deleted)', async () => {
+    // Q399a1: the driver's own open PM trip makes this the PM run.
+    await openTrip('pm', h.ids.companyA, driverOnBId);
     const res = await driverOnB.post(MARK).send({ studentId: h.ids.studentB, status: 'present' });
     expect(res.status).toBe(404);
     expect(await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, h.ids.studentB))).toHaveLength(0);

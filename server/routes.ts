@@ -330,13 +330,18 @@ const TRIP_CHECK_FAILED = "Could not check the trip. Try again.";
 // on another route: the run is the driver's), else the clock in the company
 // zone (before 12:00 = am). A failed trip read falls back to the clock and
 // never fails the action (the opposite of tripHomebaseGate, on purpose).
+// Q399a1: a failed read logs one line (no ids); no trip today does not.
 async function currentRun(user: { id: string; companyId: string | null }, timezone: string | null | undefined): Promise<'am' | 'pm'> {
   try {
     const read = await todaysOpenTrip(user);
-    const run = read?.trip?.run;
-    if (run === 'am' || run === 'pm') return run;
-  } catch {
-    // fall back to the clock
+    if (read === null) {
+      console.warn("Trip run fallback", { code: 'read_failed' });
+    } else {
+      const run = read.trip?.run;
+      if (run === 'am' || run === 'pm') return run;
+    }
+  } catch (error) {
+    console.warn("Trip run fallback", { code: errorCode(error) });
   }
   return runForTime(companyZone(timezone));
 }
@@ -6966,6 +6971,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (at.getTime() > Date.now() || tripLocalDate(company.timezone, at) !== found.trip.localDate) {
           return res.status(400).json({ code: 'TIME_OUTSIDE_TRIP', message: "The time must be on the trip's day and not in the future" });
         }
+        // Q399a1: a fixed start stays before the (effective) end and a fixed
+        // end after the start. An open trip (no end) may move its start.
+        if (!remove && (original.eventType === 'depart_homebase' || original.eventType === 'arrive_homebase')) {
+          const t = effectiveTripTimes(found.trip, found.events);
+          const badOrder = original.eventType === 'depart_homebase'
+            ? !!t.endedAt && at.getTime() >= t.endedAt.getTime()
+            : at.getTime() <= t.startedAt.getTime();
+          if (badOrder) {
+            return res.status(400).json({ code: 'TIME_ORDER', message: "The start must be before the end" });
+          }
+        }
         occurredAt = at;
       }
 
@@ -7165,9 +7181,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get completed stops today
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
       const tz = company?.timezone || 'UTC';
-      // Q397: only the run under way now (before 12:00 local = am), so the PM
-      // "stops away" never counts the morning's stops.
-      const run = runForTime(companyZone(company?.timezone));
+      // Q397: only the run under way now, so the PM "stops away" never counts
+      // the morning's stops. Q399a1: the run of the open trip on the student's
+      // route today (in the route's company: a NULL-company parent reaches the
+      // child by link), else the clock (before 12:00 local = am).
+      const route = await storage.getRouteById(student.routeId);
+      const routeCompany = !route?.companyId
+        ? null
+        : route.companyId === company?.id ? company : await storage.getCompanyById(route.companyId);
+      const tripRun = route?.companyId && routeCompany
+        ? await storage.getOpenTripRunForRoute(student.routeId, route.companyId, tripLocalDate(routeCompany.timezone))
+        : null;
+      const run = tripRun ?? runForTime(companyZone(routeCompany?.timezone ?? company?.timezone));
       const completedStops = await storage.getTodayCompletedStops(student.routeId, tz, run);
       const lastCompleted = await storage.getLastCompletedStop(student.routeId, tz, run);
 
