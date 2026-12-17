@@ -51,8 +51,8 @@ beforeAll(async () => {
   await h.db.update(users).set({ isOnDuty: true, assignedRouteId: routeR1 }).where(eq(users.id, h.ids.driverAdminA));
   await h.db.update(users).set({ isOnDuty: true, assignedRouteId: h.ids.routeA }).where(eq(users.id, h.ids.driverA));
 
-  rowR1 = (await storage.markStudentAttendance(h.ids.driverAdminA, kid.id, routeR1, 'present', tzA, h.ids.companyA)).attendance.id;
-  rowR2 = (await storage.markStudentAttendance(h.ids.driverA, h.ids.studentA, h.ids.routeA, 'present', tzA, h.ids.companyA)).attendance.id;
+  rowR1 = (await storage.markStudentAttendance(h.ids.driverAdminA, kid.id, routeR1, 'present', tzA, h.ids.companyA, 'am')).attendance.id;
+  rowR2 = (await storage.markStudentAttendance(h.ids.driverA, h.ids.studentA, h.ids.routeA, 'present', tzA, h.ids.companyA, 'am')).attendance.id;
 
   // A company-B driver_admin, on duty, "assigned" company A's R1 (bad data),
   // so company A's R1 rows are reachable through the driver branch.

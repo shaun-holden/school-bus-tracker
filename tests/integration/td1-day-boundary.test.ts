@@ -11,7 +11,7 @@
 // both a UTC and a New York session, so every family asserts on R0 and R2.
 // (In a New York session the old form still matches R1, so R1 alone would
 // not catch it.) Accepted flake: a run that straddles Chicago midnight.
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { eq, sql } from 'drizzle-orm';
 import {
   attendance,
@@ -20,9 +20,11 @@ import {
   studentCheckIns,
   busJourneys,
   routeStopCompletions,
+  tripEvents,
+  trips,
 } from '@shared/schema';
 import { onLocalDay } from '../../server/storage';
-import { runForTime } from '../../server/tripDay';
+import { tripLocalDate } from '../../server/tripDay';
 import { useIntegrationHarness, type Agent } from './harness';
 import { inArray } from 'drizzle-orm';
 import { users } from '@shared/schema';
@@ -84,13 +86,37 @@ beforeEach(async () => {
   for (const t of [studentAttendance, attendance, schoolVisits, studentCheckIns, busJourneys, routeStopCompletions]) {
     await h.db.delete(t);
   }
+  await clearTrips();
 });
+
+afterEach(async () => {
+  await clearTrips();
+});
+
+// Q399a1: rows are seeded in the AM run, and a test that POSTs (or reads stop
+// progress) after seeding first opens an AM trip for driverA, so the server's
+// run matches the seed whatever the clock (copied from q397a).
+async function clearTrips(): Promise<void> {
+  await h.db.delete(tripEvents);
+  await h.db.delete(trips);
+}
+async function openTrip(run: 'am' | 'pm'): Promise<void> {
+  await clearTrips();
+  await h.db.insert(trips).values({
+    companyId: h.ids.companyA,
+    driverId: h.ids.driverA,
+    routeId: h.ids.routeA,
+    run,
+    localDate: tripLocalDate(TZ),
+    startedAt: new Date(Date.now() - 60_000),
+  });
+}
 
 // ---- fixtures ---------------------------------------------------------------
 async function mark(at: Date, status: 'present' | 'absent' = 'present') {
   const [r] = await h.db
     .insert(studentAttendance)
-    .values({ companyId: h.ids.companyA, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status, attendanceDate: at, run: runForTime(TZ) })
+    .values({ companyId: h.ids.companyA, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status, attendanceDate: at, run: 'am' })
     .returning({ id: studentAttendance.id });
   return r.id;
 }
@@ -104,7 +130,7 @@ async function absenceRow(at: Date) {
 async function visit(at: Date) {
   const [r] = await h.db
     .insert(schoolVisits)
-    .values({ companyId: h.ids.companyA, driverId: h.ids.driverA, schoolId: h.ids.schoolA, routeId: h.ids.routeA, arrivedAt: at, visitDate: at, run: runForTime(TZ) })
+    .values({ companyId: h.ids.companyA, driverId: h.ids.driverA, schoolId: h.ids.schoolA, routeId: h.ids.routeA, arrivedAt: at, visitDate: at, run: 'am' })
     .returning({ id: schoolVisits.id });
   return r.id;
 }
@@ -125,7 +151,7 @@ async function journey(at: Date) {
 async function completion(at: Date, stopId: string, seq: number) {
   const [r] = await h.db
     .insert(routeStopCompletions)
-    .values({ companyId: h.ids.companyA, routeStopId: stopId, routeId: h.ids.routeA, driverId: h.ids.driverA, busId: h.ids.busA, stopSequence: seq, completionDate: at, arrivedAt: at, run: runForTime(TZ) })
+    .values({ companyId: h.ids.companyA, routeStopId: stopId, routeId: h.ids.routeA, driverId: h.ids.driverA, busId: h.ids.busA, stopSequence: seq, completionDate: at, arrivedAt: at, run: 'am' })
     .returning({ id: routeStopCompletions.id });
   return r.id;
 }
@@ -182,6 +208,7 @@ describe('TD-1 POST /api/student-attendance (markStudentAttendance)', () => {
 
   it('R1 (absent) today → marking present updates R1, no duplicate', async () => {
     const r1 = await mark(R1, 'absent');
+    await openTrip('am');
     const res = await driverA.post('/api/student-attendance').send({ studentId: h.ids.studentA, status: 'present' });
     expect(res.status).toBe(200);
     const rows = await todayRows();
@@ -192,6 +219,7 @@ describe('TD-1 POST /api/student-attendance (markStudentAttendance)', () => {
 
   it('only R0 (yesterday evening, absent) → marking present inserts a NEW today row and leaves R0 absent (red if markStudentAttendance goes back to the inline predicate)', async () => {
     const r0 = await mark(R0, 'absent');
+    await openTrip('am');
     const res = await driverA.post('/api/student-attendance').send({ studentId: h.ids.studentA, status: 'present' });
     expect(res.status).toBe(200);
     expect(res.body.id).not.toBe(r0);
@@ -212,6 +240,7 @@ describe('TD-1 school visits (getTodaysSchoolVisits, recordSchoolArrival)', () =
 
   it('arrival with R1 present updates R1 (no new row)', async () => {
     const r1 = await visit(R1);
+    await openTrip('am');
     const res = await driverA.post('/api/driver-school-arrival').send({ schoolId: h.ids.schoolA });
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(r1);
@@ -220,6 +249,7 @@ describe('TD-1 school visits (getTodaysSchoolVisits, recordSchoolArrival)', () =
 
   it('arrival with only R0 present inserts a NEW today visit and leaves R0 unchanged', async () => {
     const r0 = await visit(R0);
+    await openTrip('am');
     const res = await driverA.post('/api/driver-school-arrival').send({ schoolId: h.ids.schoolA });
     expect(res.status).toBe(200);
     expect(res.body.id).not.toBe(r0);
@@ -309,6 +339,7 @@ describe('TD-1 stop completions (getTodayCompletedStops, getLastCompletedStop)',
   it('parent stop progress: R1 completes stop 1 today, R0 completed stop 2 yesterday evening → hasArrived, 1 completed, last = stop 1', async () => {
     await completion(R0, h.ids.stopA2, 2);
     await completion(R1, h.ids.stopA1, 1);
+    await openTrip('am');
     const res = await parentA.get(`/api/parent/stop-progress/${h.ids.studentA}`);
     expect(res.status).toBe(200);
     expect(res.body.hasArrived).toBe(true);

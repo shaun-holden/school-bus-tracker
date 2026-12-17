@@ -111,7 +111,6 @@ import {
 } from "@shared/schema";
 import { db } from "./db";
 import { MESSAGING_DRIVER_ROLES } from "./tenant";
-import { runForTime } from "./tripDay";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
 
 /** `db` or a transaction handle from `db.transaction` (Q237). */
@@ -342,15 +341,15 @@ export interface IStorage {
   
   // School visit operations for driver arrivals/departures
   getSchoolVisitsByDriverRoute(driverId: string, routeId: string): Promise<SchoolVisit[]>;
-  recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone?: string, companyId?: string | null, run?: RunName): Promise<{ visit: SchoolVisit; created: boolean }>;
+  recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone: string, companyId: string | null, run: RunName): Promise<{ visit: SchoolVisit; created: boolean }>;
   getSchoolVisitById(id: string): Promise<SchoolVisit | undefined>;
   recordSchoolDeparture(visitId: string, timezone?: string): Promise<{ visit?: SchoolVisit; today: boolean; departed: boolean }>;
   getTodaysSchoolVisits(driverId: string, timezone?: string): Promise<SchoolVisit[]>;
 
   // Student attendance operations
   getTodaysStudentAttendance(driverId: string, routeId: string, timezone?: string): Promise<StudentAttendance[]>;
-  markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone?: string, companyId?: string | null, run?: RunName): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }>;
-  markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string, run?: RunName): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }>;
+  markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone: string, companyId: string | null, run: RunName): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }>;
+  markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string, run: RunName): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }>;
   getAttendanceByRoute(routeId: string, dateString?: string, timezone?: string): Promise<StudentAttendance[]>;
   getAllAttendanceData(companyId?: string, timezone?: string): Promise<StudentAttendance[]>;
   getTodaysAttendanceForStudents(studentIds: string[], timezone?: string): Promise<StudentAttendance[]>;
@@ -496,13 +495,13 @@ export interface IStorage {
   getBusJourneysByBus(busId: string, limit?: number): Promise<BusJourney[]>;
 
   // Route stop completion tracking
-  markStopCompleted(data: { routeStopId: string; routeId: string; driverId: string; busId: string; companyId: string; stopSequence: number; run?: RunName }, timezone?: string): Promise<{ completion: RouteStopCompletion; first: boolean }>;
+  markStopCompleted(data: { routeStopId: string; routeId: string; driverId: string; busId: string; companyId: string; stopSequence: number; run: RunName }, timezone: string): Promise<{ completion: RouteStopCompletion; first: boolean }>;
   // Q397: run given → only that run's completions; omitted → the whole day.
   getTodayCompletedStops(routeId: string, timezone?: string, run?: RunName): Promise<RouteStopCompletion[]>;
   getLastCompletedStop(routeId: string, timezone?: string, run?: RunName): Promise<RouteStopCompletion | undefined>;
   // Q393a: stamps departed_at on today's newest completion of the stop by this
   // driver (once). null = the write failed.
-  markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone?: string, run?: RunName): Promise<StopDepartedResult | null>;
+  markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone: string, run: RunName): Promise<StopDepartedResult | null>;
 
   // Q393a trip record. Add-only: no method updates or deletes a trip_events
   // row, and trips rows change only through the methods below. Each returns
@@ -510,6 +509,9 @@ export interface IStorage {
   // Q393f: { trip } (null = no open trip) or null when the read failed, so a
   // caller can fail closed.
   readOpenTripForDriver(driverId: string): Promise<{ trip: Trip | null } | null>;
+  // Q399a1: the run of the newest open trip on this route, company and local
+  // day; null when there is none or the read failed (the caller uses the clock).
+  getOpenTripRunForRoute(routeId: string, companyId: string, localDate: string): Promise<RunName | null>;
   getTripWithEvents(tripId: string): Promise<TripWithEvents | null>;
   startTrip(data: StartTripInput): Promise<StartTripResult | null>;
   // Q393l: adds only to an OPEN trip ('not_open' otherwise).
@@ -519,7 +521,6 @@ export interface IStorage {
   // (cap 100 per source) or 'added'; null on failure.
   addTripEventGuarded(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields & { source: 'late_driver' | 'admin_fix' }): Promise<GuardedTripEventResult | null>;
   getTripsForCompanyDay(companyId: string, localDate: string, filters?: TripDayFilters): Promise<Trip[] | null>;
-  getChangedTripIds(tripIds: string[]): Promise<Set<string> | null>;
   getEventsForTrips(tripIds: string[]): Promise<TripEvent[] | null>;
   markChildrenChecked(tripId: string, user: TripActor): Promise<ChildrenCheckedResult | null>;
   closeTrip(tripId: string, user: TripActor): Promise<CloseTripResult | null>;
@@ -1796,8 +1797,8 @@ export class DatabaseStorage implements IStorage {
   // (key built in JS, bound): find today's visit (tenant day via onLocalDay)
   // and stamp arrivedAt, or insert one. created = this call inserted, so only
   // the first arrival of the day pushes. Every read/write uses tx.
-  // Q397: one visit per (day, run); run omitted → the clock run.
-  async recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone: string = 'UTC', companyId?: string | null, run: RunName = runForTime(timezone)): Promise<{ visit: SchoolVisit; created: boolean }> {
+  // Q397: one visit per (day, run); the caller passes the run (Q399a1).
+  async recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone: string, companyId: string | null, run: RunName): Promise<{ visit: SchoolVisit; created: boolean }> {
     const now = new Date();
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
     const lockKey = `visit:${driverId}:${schoolId}:${routeId}`;
@@ -1919,8 +1920,8 @@ export class DatabaseStorage implements IStorage {
   // (key built in JS, bound). previousStatus = today's row status before this
   // update, or null when this call inserted, so the caller can push only on a
   // transition to present. Every read/write uses tx.
-  // Q397: one row per (day, run); run omitted → the clock run.
-  async markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone: string = 'UTC', companyId?: string | null, run: RunName = runForTime(timezone)): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }> {
+  // Q397: one row per (day, run); the caller passes the run (Q399a1).
+  async markStudentAttendance(driverId: string, studentId: string, routeId: string, status: "present" | "absent", timezone: string, companyId: string | null, run: RunName): Promise<{ attendance: StudentAttendance; previousStatus: 'present' | 'absent' | null }> {
     const today = new Date();
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(today);
     const lockKey = `att:${studentId}:${driverId}:${routeId}`;
@@ -1986,8 +1987,8 @@ export class DatabaseStorage implements IStorage {
   // onLocalDay, newest first). no_row / not_present write nothing. The update
   // is guarded by status = 'present' AND dropped_off_at IS NULL, so only the
   // first drop-off stamps it (dropped); a repeat re-reads the row (already).
-  // Q397: this run's row only; run omitted → the clock run.
-  async markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string, run: RunName = runForTime(timezone)): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }> {
+  // Q397: this run's row only; the caller passes the run (Q399a1).
+  async markStudentDroppedOff(studentId: string, driverId: string, routeId: string, timezone: string, run: RunName): Promise<{ result: 'no_row' | 'not_present' | 'dropped' | 'already'; attendance?: StudentAttendance }> {
     const now = new Date();
     const dateString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
 
@@ -3974,10 +3975,10 @@ export class DatabaseStorage implements IStorage {
     busId: string;
     companyId: string;
     stopSequence: number;
-    // Q397: first = no completion of this stop in this (day, run); omitted → the clock run.
-    run?: RunName;
-  }, timezone: string = 'UTC'): Promise<{ completion: RouteStopCompletion; first: boolean }> {
-    const run: RunName = data.run ?? runForTime(timezone);
+    // Q397: first = no completion of this stop in this (day, run); required (Q399a1).
+    run: RunName;
+  }, timezone: string): Promise<{ completion: RouteStopCompletion; first: boolean }> {
+    const run: RunName = data.run;
     // Store wall-clock for both fields (instead of UTC-midnight + now);
     // the read side projects through onLocalDay to bucket by tenant day.
     const now = new Date();
@@ -3992,6 +3993,7 @@ export class DatabaseStorage implements IStorage {
         .from(routeStopCompletions)
         .where(and(
           eq(routeStopCompletions.routeStopId, data.routeStopId),
+          eq(routeStopCompletions.routeId, data.routeId),
           onLocalDay(routeStopCompletions.completionDate, timezone, todayString),
           runMatches(routeStopCompletions.run, run)
         ))
@@ -4050,8 +4052,8 @@ export class DatabaseStorage implements IStorage {
   // Q393a (decision B): the bus left the stop. Only today's (tenant day)
   // newest completion of this stop by this driver is stamped, and only once.
   // Q397: only this run's arrival can be departed (a PM "left" with only an
-  // AM arrival is not_arrived); run omitted → the clock run.
-  async markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone: string = 'UTC', run: RunName = runForTime(timezone)): Promise<StopDepartedResult | null> {
+  // AM arrival is not_arrived); the caller passes the run (Q399a1).
+  async markStopDeparted(routeStopId: string, routeId: string, driverId: string, timezone: string, run: RunName): Promise<StopDepartedResult | null> {
     try {
       const now = new Date();
       const todayString = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(now);
@@ -4093,6 +4095,26 @@ export class DatabaseStorage implements IStorage {
         .where(and(eq(trips.driverId, driverId), eq(trips.status, 'open')))
         .limit(1);
       return { trip: trip ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  async getOpenTripRunForRoute(routeId: string, companyId: string, localDate: string): Promise<RunName | null> {
+    try {
+      const [row] = await db
+        .select({ run: trips.run })
+        .from(trips)
+        .where(and(
+          eq(trips.routeId, routeId),
+          eq(trips.companyId, companyId),
+          eq(trips.status, 'open'),
+          eq(trips.localDate, localDate),
+        ))
+        .orderBy(desc(trips.startedAt))
+        .limit(1);
+      if (!row) return null;
+      return row.run === 'pm' ? 'pm' : 'am';
     } catch {
       return null;
     }
@@ -4270,7 +4292,9 @@ export class DatabaseStorage implements IStorage {
           .from(tripEvents)
           .where(and(eq(tripEvents.tripId, tripId), eq(tripEvents.source, fields.source)));
         if ((row?.n ?? 0) >= TRIP_SOURCE_CAP) return { result: 'too_many' };
-        const [event] = await tx.insert(tripEvents).values(this.tripEventValues(tripId, companyId, eventType, fields)).returning();
+        // Q399a1: recordedAt is taken AFTER the lock (the column default is the
+        // transaction start), so a fix that waited behind another is newer.
+        const [event] = await tx.insert(tripEvents).values({ ...this.tripEventValues(tripId, companyId, eventType, fields), recordedAt: new Date() }).returning();
         return { result: 'added', event };
       });
     } catch {
@@ -4292,20 +4316,6 @@ export class DatabaseStorage implements IStorage {
         .from(trips)
         .where(and(...where))
         .orderBy(asc(trips.startedAt), asc(trips.id));
-    } catch {
-      return null;
-    }
-  }
-
-  // The trips (of these ids) that have a late or office-fixed event: one query.
-  async getChangedTripIds(tripIds: string[]): Promise<Set<string> | null> {
-    if (tripIds.length === 0) return new Set();
-    try {
-      const rows = await db
-        .selectDistinct({ tripId: tripEvents.tripId })
-        .from(tripEvents)
-        .where(and(inArray(tripEvents.tripId, tripIds), inArray(tripEvents.source, ['late_driver', 'admin_fix'])));
-      return new Set(rows.map((r) => r.tripId));
     } catch {
       return null;
     }

@@ -4,11 +4,11 @@
 // admins saw no driver marks at all. Real HTTP + real Postgres; the marks are
 // created through the real POST path (not inserted with a companyId), so the
 // admin test can't pass for the wrong reason.
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { studentAttendance } from '@shared/schema';
+import { studentAttendance, tripEvents, trips } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
-import { runForTime } from '../../server/tripDay';
+import { tripLocalDate } from '../../server/tripDay';
 import { inArray } from 'drizzle-orm';
 import { users } from '@shared/schema';
 
@@ -37,7 +37,31 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await h.db.delete(studentAttendance);
+  await clearTrips();
 });
+
+afterEach(async () => {
+  await clearTrips();
+});
+
+// Q399a1: the legacy row is seeded in the AM run and driverA's AM trip is
+// opened before the POST, so the server's run matches whatever the clock
+// (copied from q397a).
+async function clearTrips(): Promise<void> {
+  await h.db.delete(tripEvents);
+  await h.db.delete(trips);
+}
+async function openTrip(run: 'am' | 'pm'): Promise<void> {
+  await clearTrips();
+  await h.db.insert(trips).values({
+    companyId: h.ids.companyA,
+    driverId: h.ids.driverA,
+    routeId: h.ids.routeA,
+    run,
+    localDate: tripLocalDate('America/Chicago'),
+    startedAt: new Date(Date.now() - 60_000),
+  });
+}
 
 describe('Q47 driver marks carry the route company', () => {
   it('starting from zero rows, driverA marks studentA present → the row has company A and adminA\'s GET /api/student-attendance shows it (red if markStudentAttendance stops passing route.companyId, M11)', async () => {
@@ -62,8 +86,9 @@ describe('Q47 driver marks carry the route company', () => {
   it('a legacy NULL-company mark from today, re-marked, gets company A and becomes visible to adminA (coalesce on the update path)', async () => {
     const [legacy] = await h.db
       .insert(studentAttendance)
-      .values({ companyId: null, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status: 'absent', attendanceDate: new Date(), run: runForTime('America/Chicago') })
+      .values({ companyId: null, studentId: h.ids.studentA, driverId: h.ids.driverA, routeId: h.ids.routeA, status: 'absent', attendanceDate: new Date(), run: 'am' })
       .returning({ id: studentAttendance.id });
+    await openTrip('am');
     const res = await driverA.post('/api/student-attendance').send({ studentId: h.ids.studentA, status: 'present' });
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(legacy.id);
