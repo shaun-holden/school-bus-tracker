@@ -357,6 +357,38 @@ describe('Q393r1 CSV', () => {
   });
 });
 
+describe('Q399a3 CSV bus and driver filters (T6: the CSV is what the screen shows)', () => {
+  it('X-1: company A\'s CSV filtered to a company-B bus is the header only, no company-B rows (red if getTripsForCompanyDay drops eq(trips.companyId, companyId))', async () => {
+    const res = await adminA.get(`/api/reports/trips.csv?date=${DAY}&busId=${h.ids.busB}`);
+    expect(res.status).toBe(200);
+    expect(res.text).not.toContain('B-Only');
+    expect(res.text.split('\r\n').filter(Boolean)).toHaveLength(1);
+  });
+
+  it('driverId = driver A gives only driver A\'s trips; busId = bus A only that bus\'s trip (red if the CSV ignores the filters)', async () => {
+    const all = await adminA.get(`/api/reports/trips.csv?date=${DAY}`);
+    expect(all.text).toContain('A-Stop One');
+    expect(all.text).toContain('A-Stop Two');
+    const byDriver = await adminA.get(`/api/reports/trips.csv?date=${DAY}&driverId=${h.ids.driverA}`);
+    expect(byDriver.status).toBe(200);
+    expect(byDriver.text).toContain('A-Stop One');
+    expect(byDriver.text).not.toContain('A-Stop Two');
+    const byBus = await adminA.get(`/api/reports/trips.csv?date=${DAY}&busId=${h.ids.busA}`);
+    expect(byBus.status).toBe(200);
+    expect(byBus.text).toContain('A-Stop One');
+    expect(byBus.text).not.toContain('A-Stop Two');
+  });
+
+  it('a repeated busId or driverId (not a string) gives 400 BAD_INPUT and no file', async () => {
+    for (const q of [`busId=a&busId=b`, `driverId=a&driverId=b`]) {
+      const res = await adminA.get(`/api/reports/trips.csv?date=${DAY}&${q}`);
+      expect(res.status, q).toBe(400);
+      expect(res.body.code).toBe('BAD_INPUT');
+      expect(res.headers['content-disposition']).toBeUndefined();
+    }
+  });
+});
+
 it('the company zone is used for the day check (sanity: the seeded zone)', () => {
   expect(tripLocalDate(TZ, new Date(`${DAY}T04:59:00Z`))).toBe('2026-03-09');
 });

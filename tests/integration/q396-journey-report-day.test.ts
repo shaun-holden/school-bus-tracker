@@ -221,7 +221,7 @@ describe('Q399a2 journeys report: more checks', () => {
     expect(ids(imp).sort()).toEqual([lateEvening, midDay, foreignRefs].sort());
     const master = await h.loginAs('master');
     const plain = await master.get(q);
-    expect(plain.status).toBe(400);
-    expect(plain.body.message).toBe('Company ID not found');
+    expect(plain.status).toBe(403);
+    expect(plain.body.message).toBe('Pick a school first');
   });
 });

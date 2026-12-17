@@ -6883,8 +6883,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const reader = await tripReportReader(req, res);
       if (!reader) return;
       const date = reportDate(req.query.date);
-      if (!date) return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
-      const list = await storage.getTripsForCompanyDay(reader.companyId, date);
+      // Q399a3 (T6): the CSV downloads what the screen shows: the same bus and
+      // driver filters as the list, only narrowing inside the reader's company.
+      const { busId, driverId } = req.query;
+      if (!date || (busId !== undefined && typeof busId !== 'string') || (driverId !== undefined && typeof driverId !== 'string')) {
+        return res.status(400).json({ code: 'BAD_INPUT', message: "A date (YYYY-MM-DD) is required" });
+      }
+      const list = await storage.getTripsForCompanyDay(reader.companyId, date, {
+        busId: busId || undefined,
+        driverId: driverId || undefined,
+      });
       const events = list ? await storage.getEventsForTrips(list.map((t) => t.id)) : null;
       if (!list || !events) {
         logTripFailure('reports_csv', 'no_result');
@@ -8126,6 +8134,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const user = await getCaller(req);
+      // Q399a3: a master not impersonating picks a school first (the same
+      // reply as the trip reports).
+      if (user && isUnscopedMaster(user)) {
+        return res.status(403).json({ message: "Pick a school first" });
+      }
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Only admins can view journey reports" });
       }
