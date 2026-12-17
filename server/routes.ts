@@ -25,7 +25,7 @@ import {
   TRIP_EVENT_TYPES,
 } from "@shared/schema";
 import { tripLocalDate, companyZone } from "./tripDay";
-import { buildTripCsv } from "./tripCsv";
+import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -241,7 +241,10 @@ const FIXABLE_EVENT_TYPES: readonly string[] = [
   'stop_skip', 'school_skip', 'depart_homebase', 'arrive_homebase',
 ];
 
-function toTripListItem(t: Trip, changed: boolean): TripListItem {
+// Q393p1: events = this trip's events. startedAt / endedAt are the EFFECTIVE
+// times (the office's newest fix of the start / end), changed comes from them.
+function toTripListItem(t: Trip, events: TripEvent[]): TripListItem {
+  const times = effectiveTripTimes(t, events);
   return {
     id: t.id,
     run: t.run,
@@ -251,12 +254,12 @@ function toTripListItem(t: Trip, changed: boolean): TripListItem {
     busId: t.busId,
     busNumber: t.busNumber,
     routeName: t.routeName,
-    startedAt: t.startedAt,
-    endedAt: t.endedAt,
+    startedAt: times.startedAt,
+    endedAt: times.endedAt,
     status: t.status,
     childrenCheckedAt: t.childrenCheckedAt,
     childrenCheckedByName: t.childrenCheckedByName,
-    changed,
+    changed: events.some((e) => CHANGED_SOURCES.includes(e.source)),
   };
 }
 function toTripEventItem(e: TripEvent): TripEventItem {
@@ -6804,13 +6807,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         busId: busId || undefined,
         driverId: driverId || undefined,
       });
-      const changed = list ? await storage.getChangedTripIds(list.map((t) => t.id)) : null;
-      if (!list || !changed) {
+      // Q393p1: one query for every event of the listed trips (the effective
+      // times and the changed flag both come from them).
+      const events = list ? await storage.getEventsForTrips(list.map((t) => t.id)) : null;
+      if (!list || !events) {
         logTripFailure('reports_list', 'no_result');
         return res.status(500).json({ message: "Failed to load the trips" });
       }
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ timezone: reader.zone, trips: list.map((t) => toTripListItem(t, changed.has(t.id))) });
+      const byTrip = new Map<string, TripEvent[]>();
+      for (const e of events) {
+        const rows = byTrip.get(e.tripId);
+        if (rows) rows.push(e);
+        else byTrip.set(e.tripId, [e]);
+      }
+      res.json({ timezone: reader.zone, trips: list.map((t) => toTripListItem(t, byTrip.get(t.id) ?? [])) });
     } catch (error) {
       logTripFailure('reports_list', errorCode(error));
       res.status(500).json({ message: "Failed to load the trips" });
@@ -6850,11 +6861,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!found || found.trip.companyId !== reader.companyId) {
         return res.status(404).json({ message: "Trip not found" });
       }
-      const changed = found.events.some((e) => CHANGED_SOURCES.includes(e.source));
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         timezone: reader.zone,
-        trip: toTripListItem(found.trip, changed),
+        trip: toTripListItem(found.trip, found.events),
         events: found.events.map(toTripEventItem),
       });
     } catch (error) {

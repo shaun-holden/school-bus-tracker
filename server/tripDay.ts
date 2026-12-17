@@ -12,6 +12,10 @@
 export function companyZone(timezone: string | null | undefined): string {
   const zone = timezone && timezone.trim() ? timezone.trim() : '';
   if (!zone) return 'UTC';
+  // Q393p1: only UTC or an IANA-shaped name (Area/Place, e.g. Etc/GMT+5).
+  // A bare offset such as +05:30 is refused: Postgres reads its sign the
+  // other way, so the JS and SQL days would disagree.
+  if (zone !== 'UTC' && !/^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+)+$/.test(zone)) return 'UTC';
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone });
     return zone;

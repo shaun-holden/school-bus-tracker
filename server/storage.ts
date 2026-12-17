@@ -490,10 +490,11 @@ export interface IStorage {
   readOpenTripForDriver(driverId: string): Promise<{ trip: Trip | null } | null>;
   getTripWithEvents(tripId: string): Promise<TripWithEvents | null>;
   startTrip(data: StartTripInput): Promise<StartTripResult | null>;
-  addTripEvent(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields): Promise<TripEvent | null>;
   // Q393l: adds only to an OPEN trip ('not_open' otherwise).
   addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' } | null>;
-  // Q393l: the number of late_driver rows on the trip (one count query), or null.
+  // Q393n1/Q393p1: a late_driver or admin_fix row under the trip lock:
+  // 'duplicate' (the same as the newest fix of that original), 'too_many'
+  // (cap 100 per source) or 'added'; null on failure.
   addTripEventGuarded(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields & { source: 'late_driver' | 'admin_fix' }): Promise<GuardedTripEventResult | null>;
   getTripsForCompanyDay(companyId: string, localDate: string, filters?: TripDayFilters): Promise<Trip[] | null>;
   getChangedTripIds(tripIds: string[]): Promise<Set<string> | null>;
@@ -4147,15 +4148,6 @@ export class DatabaseStorage implements IStorage {
     };
   }
 
-  async addTripEvent(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields): Promise<TripEvent | null> {
-    try {
-      const [event] = await db.insert(tripEvents).values(this.tripEventValues(tripId, companyId, eventType, fields)).returning();
-      return event ?? null;
-    } catch {
-      return null;
-    }
-  }
-
   // Inserts only when this trip has no event of this type for this stop or
   // school yet (serialized per trip, so a double tap adds one row).
   async addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' } | null> {
@@ -4194,26 +4186,29 @@ export class DatabaseStorage implements IStorage {
 
   // Q393n1: a late_driver or admin_fix row, checked and written under the
   // same per-trip lock as addTripEventOnce, so parallel posts can't pass the
-  // cap or write the same fix twice. An admin_fix with the same replaced row,
-  // type and time as an existing one gives that row back ('duplicate').
-  // Each source is capped at TRIP_SOURCE_CAP rows per trip.
+  // cap or write the same fix twice. Q393p1 (decision G): an admin_fix that
+  // equals the NEWEST fix of that original (latest recordedAt, then id; the
+  // same type and time) gives that row back ('duplicate'); correcting back to
+  // an older value adds a new row. Each source is capped at TRIP_SOURCE_CAP
+  // rows per trip.
   async addTripEventGuarded(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields & { source: 'late_driver' | 'admin_fix' }): Promise<GuardedTripEventResult | null> {
     try {
       return await db.transaction(async (tx): Promise<GuardedTripEventResult> => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`trip-events:${tripId}`}))`);
         if (fields.source === 'admin_fix' && fields.replacesEventId && fields.occurredAt) {
-          const [same] = await tx
+          const [newest] = await tx
             .select()
             .from(tripEvents)
             .where(and(
               eq(tripEvents.tripId, tripId),
               eq(tripEvents.source, 'admin_fix'),
               eq(tripEvents.replacesEventId, fields.replacesEventId),
-              eq(tripEvents.eventType, eventType),
-              eq(tripEvents.occurredAt, fields.occurredAt),
             ))
+            .orderBy(desc(tripEvents.recordedAt), desc(tripEvents.id))
             .limit(1);
-          if (same) return { result: 'duplicate', event: same };
+          if (newest && newest.eventType === eventType && newest.occurredAt.getTime() === fields.occurredAt.getTime()) {
+            return { result: 'duplicate', event: newest };
+          }
         }
         const [row] = await tx
           .select({ n: sql<number>`count(*)::int` })

@@ -340,12 +340,12 @@ describe('Q393r1 CSV', () => {
     expect(res.status).toBe(200);
     const lines = res.text.split('\r\n');
     expect(lines.at(-1)).toBe('');
-    expect(lines[0]).toBe('"Date","Run","Bus","Driver","Route","Row","Event","Place","Time","Source","Recorded by","Reason","Corrects row","Trip status","Child check by","Child check at"');
+    expect(lines[0]).toBe('"Date","Run","Bus","Driver","Route","Row","Event","Place","Time","Source","Recorded by","Reason","Corrects row","Trip status","Child check by","Child check at","Trip start","Trip end"');
     expect(lines.slice(1, -1)).toEqual([
-      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","1","depart_homebase",,"07:00:00","tap","Test Driver",,,"closed","Test Driver","07:50:00"`,
-      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","2","stop_arrive","'=SUM(1+1)","07:10:05","tap","Test Driver",,,"closed","Test Driver","07:50:00"`,
-      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","3","stop_arrive","'=SUM(1+1)","07:11:00","admin_fix","Test Admin","Clock was off","2","closed","Test Driver","07:50:00"`,
-      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","4","stop_depart","Say ""hi"" stop","07:12:00","tap","Test Driver",,,"closed","Test Driver","07:50:00"`,
+      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","1","depart_homebase",,"07:00:00","tap","Test Driver",,,"closed","Test Driver","07:50:00","07:00:00","08:00:00"`,
+      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","2","stop_arrive","'=SUM(1+1)","07:10:05","tap","Test Driver",,,"closed","Test Driver","07:50:00","07:00:00","08:00:00"`,
+      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","3","stop_arrive","'=SUM(1+1)","07:11:00","admin_fix","Test Admin","Clock was off","2","closed","Test Driver","07:50:00","07:00:00","08:00:00"`,
+      `"${CSV_DAY}","am","A-100","Test Driver","Test Route","4","stop_depart","Say ""hi"" stop","07:12:00","tap","Test Driver",,,"closed","Test Driver","07:50:00","07:00:00","08:00:00"`,
     ]);
     for (const id of [tripCsv, h.ids.companyA, h.ids.driverA, h.ids.routeA, h.ids.busA]) expect(res.text).not.toContain(id);
   });
@@ -490,5 +490,73 @@ describe('Q393n1 Fix a time polish', () => {
     const detail = await adminA.get(`/api/reports/trips/${tripN}`);
     expect(detail.status).toBe(200);
     expect(detail.headers['cache-control']).toBe('no-store');
+  });
+});
+
+// ---- Q393p1 (decision G): correct a time again; effective trip times ----
+const P_DAY = '2026-03-25'; // CDT: UTC-5
+
+describe('Q393p1 correct a time again', () => {
+  let tripP: string;
+  let pDepart: string;
+  let pArrive: string;
+  let pLeave: string;
+
+  beforeAll(async () => {
+    const A = h.ids.companyA;
+    tripP = await insertTrip({ companyId: A, driverId: h.ids.driverA, routeId: h.ids.routeA, localDate: P_DAY, run: 'am',
+      startedAt: `${P_DAY}T12:00:00Z` });
+    pDepart = await insertEvent(tripP, A, { eventType: 'depart_homebase', occurredAt: `${P_DAY}T12:00:00Z` });
+    pArrive = await insertEvent(tripP, A, { eventType: 'stop_arrive', occurredAt: `${P_DAY}T12:10:00Z`, placeName: 'A-Stop P' });
+    pLeave = await insertEvent(tripP, A, { eventType: 'stop_depart', occurredAt: `${P_DAY}T12:12:00Z`, placeName: 'A-Stop P' });
+  });
+
+  const fixP = (replacesEventId: string, body: { occurredAt?: string; remove?: true }) =>
+    adminA.post(`/api/admin/trips/${tripP}/events`).send({ replacesEventId, reason: 'Clock was off', ...body });
+  const fixesOf = async (originalId: string) => (await eventsOf(tripP)).filter((e) => e.replacesEventId === originalId);
+
+  it('fix T1, fix T2, then T1 again: three 201s and three fix rows (red if the duplicate check matches any earlier fix)', async () => {
+    const t1 = `${P_DAY}T12:11:00Z`;
+    const t2 = `${P_DAY}T12:09:00Z`;
+    expect((await fixP(pArrive, { occurredAt: t1 })).status).toBe(201);
+    expect((await fixP(pArrive, { occurredAt: t2 })).status).toBe(201);
+    expect((await fixP(pArrive, { occurredAt: t1 })).status).toBe(201);
+    expect(await fixesOf(pArrive)).toHaveLength(3);
+    // The same as the NEWEST fix is still a duplicate: 200, nothing written.
+    const again = await fixP(pArrive, { occurredAt: t1 });
+    expect(again.status).toBe(200);
+    expect(await fixesOf(pArrive)).toHaveLength(3);
+  });
+
+  it('remove, fix T3, remove again: three 201s and two voids (red if the duplicate check matches any earlier fix)', async () => {
+    expect((await fixP(pLeave, { remove: true })).status).toBe(201);
+    expect((await fixP(pLeave, { occurredAt: `${P_DAY}T12:13:00Z` })).status).toBe(201);
+    expect((await fixP(pLeave, { remove: true })).status).toBe(201);
+    const fixes = await fixesOf(pLeave);
+    expect(fixes).toHaveLength(3);
+    expect(fixes.filter((e) => e.eventType === 'void')).toHaveLength(2);
+    // A remove when the newest is already a remove: 200, nothing written.
+    expect((await fixP(pLeave, { remove: true })).status).toBe(200);
+    expect(await fixesOf(pLeave)).toHaveLength(3);
+  });
+
+  it('after two depart_homebase fixes, the list and detail startedAt are the NEWEST fix time; the trips row is unchanged (red if toTripListItem uses the trips row times)', async () => {
+    const before = (await h.db.select().from(trips).where(eq(trips.id, tripP)))[0];
+    expect((await fixP(pDepart, { occurredAt: `${P_DAY}T11:50:00Z` })).status).toBe(201);
+    expect((await fixP(pDepart, { occurredAt: `${P_DAY}T11:55:00Z` })).status).toBe(201);
+    const want = `${P_DAY}T11:55:00.000Z`;
+    const list = await adminA.get(`/api/reports/trips?date=${P_DAY}`);
+    expect(list.status).toBe(200);
+    const item = (list.body.trips as ListItem[]).find((t) => t.id === tripP);
+    expect(item?.startedAt).toBe(want);
+    expect(item?.changed).toBe(true);
+    const detail = await adminA.get(`/api/reports/trips/${tripP}`);
+    expect((detail.body.trip as ListItem).startedAt).toBe(want);
+    // The CSV's Trip start is the same newest fix (06:55 CDT), Trip end the row (08:00).
+    const csv = await adminA.get(`/api/reports/trips.csv?date=${P_DAY}`);
+    const rows = csv.text.split('\r\n').filter(Boolean).slice(1);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(r.endsWith(',"06:55:00","08:00:00"')).toBe(true);
+    expect((await h.db.select().from(trips).where(eq(trips.id, tripP)))[0]).toEqual(before);
   });
 });

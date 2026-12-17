@@ -47,9 +47,48 @@ export function zoneTime(at: Date | null | undefined, zone: string): string | nu
   return at.toISOString().slice(11, 19);
 }
 
+// ---- Q393p1 (decision G): effective trip times ----
+
+export type TimesTrip = { startedAt: Date; endedAt: Date | null };
+export type TimesEvent = {
+  id: string;
+  eventType: string;
+  source: string;
+  replacesEventId: string | null;
+  occurredAt: Date;
+  recordedAt: Date;
+};
+
+/** Newest first: the latest recordedAt, ties broken by id (descending). */
+export function newestFirst(a: TimesEvent, b: TimesEvent): number {
+  return b.recordedAt.getTime() - a.recordedAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+/**
+ * The trip's start and end as corrected by the office. Every fix targets the
+ * original driver event, so the current value of the start (end) is the
+ * newest admin_fix of the trip's depart_homebase (arrive_homebase): its time,
+ * or the trips row value when that newest fix is a void (a start or end can't
+ * be removed). With no fix, the trips row value. The row is never changed.
+ */
+export function effectiveTripTimes(trip: TimesTrip, events: TimesEvent[]): { startedAt: Date; endedAt: Date | null } {
+  const originalType = new Map<string, string>();
+  for (const e of events) if (e.source !== 'admin_fix') originalType.set(e.id, e.eventType);
+  const current = <T extends Date | null>(type: string, rowValue: T): Date | T => {
+    const fixes = events.filter((e) =>
+      e.source === 'admin_fix' && !!e.replacesEventId && originalType.get(e.replacesEventId) === type);
+    if (fixes.length === 0) return rowValue;
+    const newest = [...fixes].sort(newestFirst)[0];
+    return newest.eventType === 'void' ? rowValue : newest.occurredAt;
+  };
+  return { startedAt: current('depart_homebase', trip.startedAt), endedAt: current('arrive_homebase', trip.endedAt) };
+}
+
 export const TRIP_CSV_HEADER = [
   'Date', 'Run', 'Bus', 'Driver', 'Route', 'Row', 'Event', 'Place', 'Time', 'Source',
   'Recorded by', 'Reason', 'Corrects row', 'Trip status', 'Child check by', 'Child check at',
+  // Q393p1 (DeShaun's A): the trip's EFFECTIVE start and end (the office's newest fix).
+  'Trip start', 'Trip end',
 ] as const;
 
 // The fields the CSV reads (no ids are ever written).
@@ -63,6 +102,8 @@ export type CsvTrip = {
   status: string;
   childrenCheckedByName: string | null;
   childrenCheckedAt: Date | null;
+  startedAt: Date;
+  endedAt: Date | null;
 };
 export type CsvEvent = {
   id: string;
@@ -83,7 +124,8 @@ const byTime = (a: CsvEvent, b: CsvEvent) =>
 /**
  * One row per event, trips in the given order, events by time within a trip.
  * Row = the event's number within its trip (1, 2, …); Corrects row = the
- * replaced event's number. Times in `zone` as HH:MM:SS.
+ * replaced event's number. Times in `zone` as HH:MM:SS. Trip start / Trip
+ * end are the effective times (effectiveTripTimes).
  */
 export function buildTripCsv(tripList: CsvTrip[], events: CsvEvent[], zone: string): string {
   const byTrip = new Map<string, CsvEvent[]>();
@@ -97,6 +139,9 @@ export function buildTripCsv(tripList: CsvTrip[], events: CsvEvent[], zone: stri
     const list = [...(byTrip.get(t.id) ?? [])].sort(byTime);
     const rowOf = new Map(list.map((e, i) => [e.id, i + 1] as const));
     const checkAt = zoneTime(t.childrenCheckedAt, zone);
+    const times = effectiveTripTimes(t, list);
+    const tripStart = zoneTime(times.startedAt, zone);
+    const tripEnd = zoneTime(times.endedAt, zone);
     list.forEach((e, i) => {
       rows.push(csvRow([
         t.localDate,
@@ -115,6 +160,8 @@ export function buildTripCsv(tripList: CsvTrip[], events: CsvEvent[], zone: stri
         t.status,
         t.childrenCheckedByName,
         checkAt,
+        tripStart,
+        tripEnd,
       ]));
     });
   }
