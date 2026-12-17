@@ -25,6 +25,7 @@ import { showRebuyNotice, type PendingStatus } from "@/lib/onboardingRoute";
 import { showViewSwitch } from "@/lib/driverView";
 import { formatStoredDate } from "@/lib/localDate";
 import { rowRun, runCounts } from "@/lib/runStops";
+import { offRouteSchools, routeSchoolIdsOf, studentsOffRoute, type CheckStudent } from "@/lib/routeSchoolCheck";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -236,13 +237,16 @@ function halfFilledStopMessage(row?: RouteStopRow): string {
   return "Each stop needs a name and an address";
 }
 
-function RouteStopCount({ routeId }: { routeId: string }) {
+function RouteStopCount({ routeId, students }: { routeId: string; students?: unknown }) {
   const { data: schools } = useQuery({
     queryKey: ["/api/routes", routeId, "schools"],
     retry: false,
   });
 
   const schoolCount = Array.isArray(schools) ? schools.length : 0;
+  // Q389: students on this route whose school isn't one of its schools (the dashboard's
+  // cached /api/students list and this cell's own schools reply; no new request).
+  const offRouteCount = studentsOffRoute(students as CheckStudent[] | undefined, routeId, routeSchoolIdsOf(schools)).length;
   
   return (
     <div className="flex items-center space-x-1">
@@ -251,6 +255,11 @@ function RouteStopCount({ routeId }: { routeId: string }) {
       {schoolCount > 0 && (
         <Badge variant="secondary" className="ml-1">
           {schoolCount} {schoolCount === 1 ? 'school' : 'schools'}
+        </Badge>
+      )}
+      {offRouteCount > 0 && (
+        <Badge variant="outline" className="ml-1 border-amber-300 bg-amber-50 text-amber-800" data-testid={`badge-route-off-school-${routeId}`}>
+          {offRouteCount} {offRouteCount === 1 ? "student's" : "students'"} school not on this route
         </Badge>
       )}
     </div>
@@ -2970,6 +2979,14 @@ export default function AdminDashboard() {
     enabled: !!editingRoute?.id,
     retry: false,
   });
+  // Q389 (T1): students on the open route whose school isn't on it. A warning only: saving is unchanged.
+  const editRouteOffSchools = editingRoute?.id
+    ? offRouteSchools(
+        studentsOffRoute(students as CheckStudent[] | undefined, editingRoute.id, routeSchoolIdsOf(routeSchools)),
+        Array.isArray(schools) ? schools : null,
+      )
+    : [];
+  const editRouteOffCount = editRouteOffSchools.reduce((n, s) => n + s.count, 0);
 
   // Fetch stops for the currently editing route
   const { data: routeStopsData } = useQuery({
@@ -4608,7 +4625,7 @@ export default function AdminDashboard() {
                               </div>
                             </TableCell>
                             <TableCell>
-                              <RouteStopCount routeId={route.id} />
+                              <RouteStopCount routeId={route.id} students={students} />
                             </TableCell>
                             <TableCell>
                               <Badge variant={route.isActive === false ? 'secondary' : 'default'}>
@@ -6716,6 +6733,13 @@ export default function AdminDashboard() {
                       Add School
                     </Button>
                   </div>
+                  {/* Q389: school names and counts only, never student names; no button, no block */}
+                  {editRouteOffCount > 0 && (
+                    <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" data-testid="text-route-off-school-warning">
+                      {editRouteOffCount} {editRouteOffCount === 1 ? "student on this route goes" : "students on this route go"} to a school that isn't on it:{" "}
+                      {editRouteOffSchools.map((s) => `${s.name} (${s.count})`).join(", ")}. Add the school to the route, or change the students' route.
+                    </div>
+                  )}
                   <Card>
                     <CardContent className="p-4">
                       {routeSchools && Array.isArray(routeSchools) && routeSchools.length > 0 ? (
