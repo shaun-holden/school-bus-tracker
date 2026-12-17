@@ -6,7 +6,7 @@
 // reachable. Q393f adds: only today's open trip is current, the route match,
 // the late-event assigned route, another same-company driver's trip, no
 // self-close and the child check failing closed.
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import {
   trips,
@@ -19,9 +19,11 @@ import {
   buses,
   driverShiftReports,
   systemNotifications,
+  routeStopCompletions,
   type Trip,
 } from '@shared/schema';
 import { storage } from '../../server/storage';
+import { db } from '../../server/db';
 import { useIntegrationHarness, type Agent } from './harness';
 import { clearCompanyData, TRIP_RECORD_REFUSAL } from '../../scripts/clear-company-data';
 import { tripLocalDate } from '../../server/tripDay';
@@ -684,7 +686,7 @@ describe('Q393h today\'s trip at homebase, and a missed time inside the trip', (
     const before = (await eventsOf(t.id)).length;
     const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send(late(new Date(endedAt.getTime() + 10 * 60_000)));
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'The time must be between the trip start and its end' });
+    expect(res.body).toEqual({ code: 'TIME_OUTSIDE_TRIP', message: 'The time must be between the trip start and its end' });
     expect(await eventsOf(t.id)).toHaveLength(before);
   });
 
@@ -706,6 +708,163 @@ describe('Q393h no silent UTC day', () => {
     vi.restoreAllMocks();
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ message: 'Failed to start the trip' });
+    expect(await h.db.select().from(trips).where(eq(trips.driverId, h.ids.driverA))).toHaveLength(before);
+  });
+});
+
+// Q393l. On entry driverA (on duty, routeA, busA) has no open trip.
+const lateBody = (at: Date) => ({
+  eventType: 'stop_arrive',
+  routeStopId: h.ids.stopA2,
+  occurredAt: at.toISOString(),
+  reason: 'Forgot to tap',
+});
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+
+describe('Q393l every close sets the end time', () => {
+  it('the admin close sets endedAt, and a late-event after the close gives 400 TIME_OUTSIDE_TRIP with no row (red if endedAt is dropped from closeTripIncomplete)', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const t = await startTrip('am');
+    expect((await adminA.post(`/api/admin/trips/${t.id}/close`).send({ reason: 'Phone died' })).status).toBe(200);
+    const row = await tripRow(t.id);
+    expect(row.status).toBe('incomplete');
+    expect(row.endedAt).not.toBeNull();
+    await pause(20);
+    const before = (await eventsOf(t.id)).length;
+    const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send(lateBody(new Date()));
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ code: 'TIME_OUTSIDE_TRIP', message: 'The time must be between the trip start and its end' });
+    expect(await eventsOf(t.id)).toHaveLength(before);
+  });
+
+  it('the startTrip auto-close of yesterday\'s trip sets endedAt', async () => {
+    const old = await insertTrip({ driverId: h.ids.driverA, localDate: yesterday(), startedAt: new Date(Date.now() - 26 * 3_600_000) });
+    const next = await startTrip('am');
+    const row = await tripRow(old.id);
+    expect(row.status).toBe('incomplete');
+    expect(row.endedAt).not.toBeNull();
+    await endTrip(next.id);
+  });
+
+  it('late-event on a trip that is not open and has no endedAt gives 409 NOT_OPEN with no row (red if the NOT_OPEN refusal is dropped)', async () => {
+    const legacy = await insertTrip({ driverId: h.ids.driverA, status: 'incomplete' });
+    const res = await driverA.post(`/api/driver/trips/${legacy.id}/late-event`).send(lateBody(new Date(Date.now() - 10 * 60_000)));
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ code: 'NOT_OPEN', message: 'This trip has no end time' });
+    expect(await eventsOf(legacy.id)).toHaveLength(0);
+  });
+});
+
+describe('Q393l no UTC day: a missing company row', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('stop-departure gives 500 and writes nothing (red if stop-departure falls back to UTC)', async () => {
+    const before = await h.db.select().from(routeStopCompletions).where(eq(routeStopCompletions.driverId, h.ids.driverA));
+    vi.spyOn(storage, 'getCompanyById').mockResolvedValue(undefined);
+    const res = await driverA.post('/api/driver/stop-departure').send({ routeId: h.ids.routeA, routeStopId: h.ids.stopA1 });
+    vi.restoreAllMocks();
+    expect(res.status).toBe(500);
+    expect(res.body).toEqual({ message: 'Failed to record the departure' });
+    expect(await h.db.select().from(routeStopCompletions).where(eq(routeStopCompletions.driverId, h.ids.driverA))).toEqual(before);
+  });
+
+  it('late-event gives 500 and writes nothing (red if the late-event company check is deleted)', async () => {
+    const t = await insertTrip({ driverId: h.ids.driverA });
+    try {
+      vi.spyOn(storage, 'getCompanyById').mockResolvedValue(undefined);
+      const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send(lateBody(new Date(Date.now() - 10 * 60_000)));
+      vi.restoreAllMocks();
+      expect(res.status).toBe(500);
+      expect(res.body).toEqual({ message: 'Failed to add the time' });
+      expect(await eventsOf(t.id)).toHaveLength(0);
+    } finally {
+      await endTrip(t.id);
+    }
+  });
+});
+
+describe('Q393l going off duty closes the trip only after the duty update', () => {
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await h.db.update(users).set({ isOnDuty: true, dutyStartTime: new Date(), assignedRouteId: h.ids.routeA }).where(eq(users.id, h.ids.driverA));
+    await h.db.update(buses).set({ driverId: h.ids.driverA }).where(eq(buses.id, h.ids.busA));
+  });
+
+  it('when the duty update fails, today\'s checked trip stays open (red if the close runs before updateDriverProfile)', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const t = await startTrip('am');
+    expect((await driverA.post(`/api/driver/trips/${t.id}/children-checked`).send({})).status).toBe(200);
+    vi.spyOn(storage, 'updateDriverProfile').mockResolvedValue(undefined);
+    const res = await driverA.patch('/api/driver/duty-status').send({ isOnDuty: false });
+    vi.restoreAllMocks();
+    expect(res.status).toBe(404);
+    expect((await tripRow(t.id)).status).toBe('open');
+    expect((await eventsOf(t.id)).filter((e) => e.eventType === 'arrive_homebase')).toHaveLength(0);
+    await endTrip(t.id);
+  });
+});
+
+describe('Q393l an event is added only to an open trip', () => {
+  it('addTripEventOnce on a trip that is not open gives not_open and adds no row (red if the status check in addTripEventOnce is dropped)', async () => {
+    const closed = await insertTrip({ driverId: h.ids.driverA, status: 'closed', endedAt: new Date() });
+    const res = await storage.addTripEventOnce(closed.id, 'stop_skip', { routeStopId: h.ids.stopA2 }, { source: 'tap' });
+    expect(res).toEqual({ result: 'not_open' });
+    expect(await eventsOf(closed.id)).toHaveLength(0);
+  });
+});
+
+describe('Q393l the missed-time cap, codes and the 23505 fallback', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('late-event with 100 late_driver rows already on the trip gives 409 TOO_MANY with no row (red if the 100-row cap is dropped)', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const t = await startTrip('am');
+    try {
+      const at = new Date((await tripRow(t.id)).startedAt.getTime() + 1_000);
+      await h.db.insert(tripEvents).values(Array.from({ length: 100 }, () => ({
+        tripId: t.id,
+        companyId: h.ids.companyA,
+        eventType: 'stop_arrive',
+        routeStopId: h.ids.stopA2,
+        occurredAt: at,
+        source: 'late_driver',
+        reason: 'Seeded',
+      })));
+      const before = (await eventsOf(t.id)).length;
+      await pause(20);
+      const res = await driverA.post(`/api/driver/trips/${t.id}/late-event`).send(lateBody(new Date()));
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ code: 'TOO_MANY', message: 'Too many missed times on this trip' });
+      expect(await eventsOf(t.id)).toHaveLength(before);
+    } finally {
+      await endTrip(t.id);
+    }
+  });
+
+  it('a bad trips/start body gives 400 with code BAD_INPUT', async () => {
+    const res = await driverA.post('/api/driver/trips/start').send({ routeId: h.ids.routeA, run: 'noon' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('BAD_INPUT');
+  });
+
+  it('startTrip\'s 23505 fallback with a failed open-trip read gives null and never starts a trip (red if a failed read counts as "no trip")', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const before = (await h.db.select().from(trips).where(eq(trips.driverId, h.ids.driverA))).length;
+    vi.spyOn(db, 'transaction').mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
+    vi.spyOn(storage, 'readOpenTripForDriver').mockResolvedValue(null);
+    const res = await storage.startTrip({
+      companyId: h.ids.companyA,
+      driverId: h.ids.driverA,
+      driverName: null,
+      busId: null,
+      busNumber: null,
+      routeId: h.ids.routeA,
+      routeName: null,
+      run: 'am',
+      localDate: today(),
+    });
+    vi.restoreAllMocks();
+    expect(res).toBeNull();
     expect(await h.db.select().from(trips).where(eq(trips.driverId, h.ids.driverA))).toHaveLength(before);
   });
 });

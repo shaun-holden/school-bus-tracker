@@ -2,11 +2,21 @@
 // Pure (no imports), so unit tests run without a database.
 
 /**
+ * Q393l: the zone of an EXISTING company row. Its timezone column may be
+ * empty (NULL); then the app-wide day rule is UTC, the same as the stop and
+ * journey day queries use. (A missing company row is a 500 at the caller,
+ * never this.)
+ */
+export function companyZone(timezone: string | null | undefined): string {
+  return timezone && timezone.trim() ? timezone.trim() : 'UTC';
+}
+
+/**
  * The calendar day of `now` in `timezone` (an IANA name such as
  * America/New_York). An empty or unknown zone falls back to UTC.
  */
 export function tripLocalDate(timezone: string | null | undefined, now: Date = new Date()): string {
-  const zone = timezone && timezone.trim() ? timezone.trim() : 'UTC';
+  const zone = companyZone(timezone);
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: zone,

@@ -22,7 +22,7 @@ import {
   type Trip,
   type TripEvent,
 } from "@shared/schema";
-import { tripLocalDate } from "./tripDay";
+import { tripLocalDate, companyZone } from "./tripDay";
 import { z } from "zod";
 import crypto from "crypto";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
@@ -3488,12 +3488,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         shiftSummary = summary;
       }
 
-      // Q393a: going off duty is also arriving at homebase: close the checked
-      // trip (the journey is stamped directly above, not through the endpoint).
-      if (goingOff && !isMasterAdminUser(user)) {
-        await closeOpenTripAtHomebase(user);
-      }
-      
       const updatedData = {
         isOnDuty: Boolean(isOnDuty),
         dutyStartTime: isOnDuty ? new Date() : null,
@@ -3502,6 +3496,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updatedUser = await storage.updateDriverProfile(userId, updatedData);
       if (!updatedUser) {
         return res.status(404).json({ message: "Driver not found" });
+      }
+      // Q393a: going off duty is also arriving at homebase: close the checked
+      // trip (the journey is stamped directly above, not through the endpoint).
+      // Q393l: only after the duty update returned a row.
+      if (goingOff && !isMasterAdminUser(user)) {
+        await closeOpenTripAtHomebase(user);
       }
       // Trimmed response: never return the full user row. Q363: going off
       // duty adds shiftSummary (when the shift report was saved).
@@ -6450,7 +6450,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await tripDriverCaller(req, res);
       if (!user) return;
       const parsed = startTripBodySchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "Route and run are required" });
+      if (!parsed.success) return res.status(400).json({ code: 'BAD_INPUT', message: "Route and run are required" });
       const { routeId, run } = parsed.data;
       const route = await tripDriverRoute(user, routeId);
       if (!route) return res.status(404).json({ message: "Route not found" });
@@ -6523,7 +6523,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await tripDriverCaller(req, res);
       if (!user) return;
       const parsed = stopSkipBodySchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "A route and one stop or school are required" });
+      if (!parsed.success) return res.status(400).json({ code: 'BAD_INPUT', message: "A route and one stop or school are required" });
       const { routeId, routeStopId, schoolId } = parsed.data;
       const route = await tripDriverRoute(user, routeId);
       if (!route) return res.status(404).json({ message: "Route not found" });
@@ -6561,6 +6561,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure(eventType, 'no_result');
         return res.status(500).json({ message: "Failed to skip the stop" });
       }
+      // Q393l: the trip closed in between: like no open trip.
+      if (added.result === 'not_open') {
+        return res.status(409).json({ code: 'NO_TRIP', message: "Tap Leave homebase first" });
+      }
       if (added.result === 'added') return res.json({ event: toTripEventDto(added.event) });
       // A repeat tap: the event that is already there.
       const found = await storage.getTripWithEvents(open.id);
@@ -6585,16 +6589,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await tripDriverCaller(req, res);
       if (!user) return;
       const parsed = stopDepartureBodySchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "Route stop ID and route ID are required" });
+      if (!parsed.success) return res.status(400).json({ code: 'BAD_INPUT', message: "Route stop ID and route ID are required" });
       const { routeStopId, routeId } = parsed.data;
       const route = await tripDriverRoute(user, routeId);
       if (!route) return res.status(404).json({ message: "Route not found" });
       const stop = await storage.getRouteStopById(routeStopId);
       if (!stop || stop.routeId !== routeId) return res.status(404).json({ message: "Stop not found" });
 
+      // Q393l: no silent UTC day.
       const company = await storage.getCompanyById(route.companyId);
-      const tz = company?.timezone || 'UTC';
-      const result = await storage.markStopDeparted(routeStopId, routeId, user.id, tz);
+      if (!company) {
+        logTripFailure('stop_departure', 'no_company');
+        return res.status(500).json({ message: "Failed to record the departure" });
+      }
+      const result = await storage.markStopDeparted(routeStopId, routeId, user.id, companyZone(company.timezone));
       if (!result) {
         logTripFailure('stop_departure', 'no_result');
         return res.status(500).json({ message: "Failed to record the departure" });
@@ -6654,7 +6662,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Admins only" });
       }
       const parsed = adminCloseTripBodySchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "A reason of 3 to 200 characters is required" });
+      if (!parsed.success) return res.status(400).json({ code: 'BAD_INPUT', message: "A reason of 3 to 200 characters is required" });
       const found = await storage.getTripWithEvents(String(req.params.id));
       if (!found || !user.companyId || found.trip.companyId !== user.companyId) {
         return res.status(404).json({ message: "Trip not found" });
@@ -6680,6 +6688,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  const LATE_EVENT_CAP = 100;
   const LATE_EVENT_TYPES = ['stop_arrive', 'stop_depart', 'stop_skip', 'school_arrive', 'school_depart', 'school_skip'] as const;
   const lateEventBodySchema = z.object({
     eventType: z.enum(LATE_EVENT_TYPES),
@@ -6698,7 +6707,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await tripDriverCaller(req, res);
       if (!user) return;
       const parsed = lateEventBodySchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ message: "Event, place, time and a reason of 3 to 200 characters are required" });
+      if (!parsed.success) return res.status(400).json({ code: 'BAD_INPUT', message: "Event, place, time and a reason of 3 to 200 characters are required" });
       const { eventType, routeStopId, schoolId, occurredAt, reason } = parsed.data;
       if (!user.isOnDuty) return res.status(404).json({ message: "Trip not found" });
       const found = await callerTrip(user, String(req.params.id));
@@ -6717,10 +6726,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       // Q393h: a closed trip of today may still get a missed time (I4), but
       // only inside the trip: from its start to its end (now while open).
+      // Q393l: a trip that is not open and has no end time (old rows) gets none.
+      if (trip.status !== 'open' && !trip.endedAt) {
+        return res.status(409).json({ code: 'NOT_OPEN', message: "This trip has no end time" });
+      }
       const at = new Date(occurredAt);
       const endMs = trip.endedAt ? trip.endedAt.getTime() : Date.now();
       if (at.getTime() < trip.startedAt.getTime() || at.getTime() > endMs) {
-        return res.status(400).json({ message: "The time must be between the trip start and its end" });
+        return res.status(400).json({ code: 'TIME_OUTSIDE_TRIP', message: "The time must be between the trip start and its end" });
       }
 
       // The place must be on the trip's route.
@@ -6742,6 +6755,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         placeName = (await storage.getSchoolById(schoolId))?.name ?? null;
       }
 
+      // Q393l: at most 100 missed times per trip (one count query).
+      const lateCount = await storage.countLateDriverEvents(trip.id);
+      if (lateCount === null) {
+        logTripFailure('late_event', 'count_failed');
+        return res.status(500).json({ message: "Failed to add the time" });
+      }
+      if (lateCount >= LATE_EVENT_CAP) {
+        return res.status(409).json({ code: 'TOO_MANY', message: "Too many missed times on this trip" });
+      }
       const event = await storage.addTripEvent(trip.id, trip.companyId, eventType, {
         routeStopId: routeStopId ?? null,
         schoolId: schoolId ?? null,

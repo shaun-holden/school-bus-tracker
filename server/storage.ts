@@ -477,14 +477,16 @@ export interface IStorage {
   // Q393a trip record. Add-only: no method updates or deletes a trip_events
   // row, and trips rows change only through the methods below. Each returns
   // null on a failed read or write and never throws.
-  getOpenTripForDriver(driverId: string): Promise<Trip | null>;
   // Q393f: { trip } (null = no open trip) or null when the read failed, so a
   // caller can fail closed.
   readOpenTripForDriver(driverId: string): Promise<{ trip: Trip | null } | null>;
   getTripWithEvents(tripId: string): Promise<TripWithEvents | null>;
   startTrip(data: StartTripInput): Promise<StartTripResult | null>;
   addTripEvent(tripId: string, companyId: string, eventType: TripEventType, fields: TripEventFields): Promise<TripEvent | null>;
-  addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' } | null>;
+  // Q393l: adds only to an OPEN trip ('not_open' otherwise).
+  addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' } | null>;
+  // Q393l: the number of late_driver rows on the trip (one count query), or null.
+  countLateDriverEvents(tripId: string): Promise<number | null>;
   markChildrenChecked(tripId: string, user: TripActor): Promise<ChildrenCheckedResult | null>;
   closeTrip(tripId: string, user: TripActor): Promise<CloseTripResult | null>;
   closeTripIncomplete(tripId: string, admin: TripActor, reason: string): Promise<CloseTripResult | null>;
@@ -4016,19 +4018,6 @@ export class DatabaseStorage implements IStorage {
 
   // ---- Q393a trip record (add-only) ----
 
-  async getOpenTripForDriver(driverId: string): Promise<Trip | null> {
-    try {
-      const [trip] = await db
-        .select()
-        .from(trips)
-        .where(and(eq(trips.driverId, driverId), eq(trips.status, 'open')))
-        .limit(1);
-      return trip ?? null;
-    } catch {
-      return null;
-    }
-  }
-
   async readOpenTripForDriver(driverId: string): Promise<{ trip: Trip | null } | null> {
     try {
       const [trip] = await db
@@ -4062,62 +4051,71 @@ export class DatabaseStorage implements IStorage {
   // of today (or later) is returned as 'open'; otherwise the trip and its
   // depart_homebase event are written. Two racing starts that still hit the
   // partial unique index (23505) get 'open' with the trip that won.
+  // Q393l: on a 23505 (another start won the race) the open trip is read
+  // again: a failed read gives null (never "no trip"); a trip gives 'open';
+  // no open trip any more (it closed in between) tries the start once more.
   async startTrip(data: StartTripInput): Promise<StartTripResult | null> {
-    try {
-      return await db.transaction(async (tx): Promise<StartTripResult> => {
-        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`trip-driver:${data.driverId}`}))`);
-        const now = new Date();
-        const [open] = await tx
-          .select()
-          .from(trips)
-          .where(and(eq(trips.driverId, data.driverId), eq(trips.status, 'open')))
-          .limit(1)
-          .for('update');
-        if (open) {
-          if (open.localDate >= data.localDate) return { result: 'open', trip: open };
-          await tx.update(trips).set({ status: 'incomplete' }).where(eq(trips.id, open.id));
-          await tx.insert(tripEvents).values({
-            tripId: open.id,
-            companyId: open.companyId,
-            eventType: 'auto_closed',
-            occurredAt: now,
-            recordedById: data.driverId,
-            recordedByName: data.driverName,
-            source: 'tap',
-            reason: AUTO_CLOSE_REASON,
-          });
-        }
-        const [trip] = await tx.insert(trips).values({
-          companyId: data.companyId,
-          driverId: data.driverId,
-          busId: data.busId,
-          routeId: data.routeId,
-          run: data.run,
-          localDate: data.localDate,
-          driverName: data.driverName,
-          busNumber: data.busNumber,
-          routeName: data.routeName,
-          startedAt: now,
-          status: 'open',
-        }).returning();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await this.startTripOnce(data);
+      } catch (error) {
+        if (pgError(error)?.code !== '23505') return null;
+        const read = await this.readOpenTripForDriver(data.driverId);
+        if (!read) return null;
+        if (read.trip) return { result: 'open', trip: read.trip };
+      }
+    }
+    return null;
+  }
+
+  private startTripOnce(data: StartTripInput): Promise<StartTripResult> {
+    return db.transaction(async (tx): Promise<StartTripResult> => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`trip-driver:${data.driverId}`}))`);
+      const now = new Date();
+      const [open] = await tx
+        .select()
+        .from(trips)
+        .where(and(eq(trips.driverId, data.driverId), eq(trips.status, 'open')))
+        .limit(1)
+        .for('update');
+      if (open) {
+        if (open.localDate >= data.localDate) return { result: 'open', trip: open };
+        await tx.update(trips).set({ status: 'incomplete', endedAt: now }).where(eq(trips.id, open.id));
         await tx.insert(tripEvents).values({
-          tripId: trip.id,
-          companyId: trip.companyId,
-          eventType: 'depart_homebase',
+          tripId: open.id,
+          companyId: open.companyId,
+          eventType: 'auto_closed',
           occurredAt: now,
           recordedById: data.driverId,
           recordedByName: data.driverName,
           source: 'tap',
+          reason: AUTO_CLOSE_REASON,
         });
-        return { result: 'started', trip };
-      });
-    } catch (error) {
-      if (pgError(error)?.code === '23505') {
-        const open = await this.getOpenTripForDriver(data.driverId);
-        if (open) return { result: 'open', trip: open };
       }
-      return null;
-    }
+      const [trip] = await tx.insert(trips).values({
+        companyId: data.companyId,
+        driverId: data.driverId,
+        busId: data.busId,
+        routeId: data.routeId,
+        run: data.run,
+        localDate: data.localDate,
+        driverName: data.driverName,
+        busNumber: data.busNumber,
+        routeName: data.routeName,
+        startedAt: now,
+        status: 'open',
+      }).returning();
+      await tx.insert(tripEvents).values({
+        tripId: trip.id,
+        companyId: trip.companyId,
+        eventType: 'depart_homebase',
+        occurredAt: now,
+        recordedById: data.driverId,
+        recordedByName: data.driverName,
+        source: 'tap',
+      });
+      return { result: 'started', trip };
+    });
   }
 
   private tripEventValues(tripId: string, companyId: string, eventType: TripEventType, f: TripEventFields): InsertTripEvent {
@@ -4149,12 +4147,18 @@ export class DatabaseStorage implements IStorage {
 
   // Inserts only when this trip has no event of this type for this stop or
   // school yet (serialized per trip, so a double tap adds one row).
-  async addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' } | null> {
+  async addTripEventOnce(tripId: string, eventType: TripEventType, place: TripPlace, fields: TripEventFields): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' } | null> {
     try {
-      return await db.transaction(async (tx): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' }> => {
+      return await db.transaction(async (tx): Promise<{ result: 'added'; event: TripEvent } | { result: 'already' | 'not_found' | 'not_open' }> => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`trip-events:${tripId}`}))`);
-        const [trip] = await tx.select({ id: trips.id, companyId: trips.companyId }).from(trips).where(eq(trips.id, tripId)).limit(1);
+        const [trip] = await tx
+          .select({ id: trips.id, companyId: trips.companyId, status: trips.status })
+          .from(trips)
+          .where(eq(trips.id, tripId))
+          .limit(1)
+          .for('update');
         if (!trip) return { result: 'not_found' };
+        if (trip.status !== 'open') return { result: 'not_open' };
         const placeWhere = place.routeStopId
           ? eq(tripEvents.routeStopId, place.routeStopId)
           : place.schoolId
@@ -4172,6 +4176,18 @@ export class DatabaseStorage implements IStorage {
           .returning();
         return { result: 'added', event };
       });
+    } catch {
+      return null;
+    }
+  }
+
+  async countLateDriverEvents(tripId: string): Promise<number | null> {
+    try {
+      const [row] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(tripEvents)
+        .where(and(eq(tripEvents.tripId, tripId), eq(tripEvents.source, 'late_driver')));
+      return row?.n ?? 0;
     } catch {
       return null;
     }
@@ -4241,7 +4257,7 @@ export class DatabaseStorage implements IStorage {
         if (trip.status !== 'open') return { result: 'not_open' };
         const [updated] = await tx
           .update(trips)
-          .set({ status: 'incomplete' })
+          .set({ status: 'incomplete', endedAt: new Date() })
           .where(eq(trips.id, tripId))
           .returning();
         await tx.insert(tripEvents).values(this.tripEventValues(tripId, trip.companyId, 'auto_closed', {
