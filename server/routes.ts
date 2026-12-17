@@ -279,6 +279,14 @@ function toTripEventItem(e: TripEvent): TripEventItem {
 function isTripEventType(t: string): t is TripEventType {
   return (TRIP_EVENT_TYPES as readonly string[]).includes(t);
 }
+// Q396: the journeys report covers at most this many local days.
+const JOURNEY_REPORT_MAX_DAYS = 92;
+// A YYYY-MM-DD day moved by n days (calendar arithmetic, no zone).
+function shiftDay(day: string, n: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
 // A real calendar day as YYYY-MM-DD, else null (it goes into a file name).
 function reportDate(v: unknown): string | null {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
@@ -8063,39 +8071,55 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Company ID not found" });
       }
 
+      // Q396: days are the school's local days (companyZone: UTC when the
+      // zone is empty, never a hard-coded zone).
+      const company = await storage.getCompanyById(user.companyId);
+      const tz = companyZone(company?.timezone);
       const { startDate, endDate } = req.query;
-      const start = startDate ? new Date(startDate as string) : new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-      const end = endDate ? new Date(endDate as string) : new Date();
+      const today = tripLocalDate(tz);
+      const toDate = endDate === undefined ? today : reportDate(endDate);
+      const fromDate = startDate === undefined ? (toDate ? shiftDay(toDate, -7) : null) : reportDate(startDate);
+      if (!fromDate || !toDate) {
+        return res.status(400).json({ code: 'BAD_INPUT', message: "Dates must be YYYY-MM-DD" });
+      }
+      const spanDays = (Date.parse(`${toDate}T00:00:00Z`) - Date.parse(`${fromDate}T00:00:00Z`)) / 86_400_000;
+      if (spanDays < 0 || spanDays + 1 > JOURNEY_REPORT_MAX_DAYS) {
+        return res.status(400).json({ code: 'BAD_INPUT', message: `Pick a range of 1 to ${JOURNEY_REPORT_MAX_DAYS} days` });
+      }
 
-      const journeys = await storage.getBusJourneysForDateRange(user.companyId, start, end);
+      const journeys = await storage.getBusJourneysForDateRange(user.companyId, fromDate, toDate, tz);
 
-      // Fetch bus and driver details for each journey (with company scoping)
-      const enrichedJourneys = await Promise.all(
-        journeys.map(async (journey) => {
-          // Only include related entities that belong to the same company
-          const bus = journey.busId ? await storage.getBusById(journey.busId) : null;
-          const driver = journey.driverId ? await storage.getUser(journey.driverId) : null;
-          const school = journey.schoolId ? await storage.getSchoolById(journey.schoolId) : null;
-          const route = journey.routeId ? await storage.getRouteById(journey.routeId) : null;
+      // Q396: batched lookups (one query per kind, not 4 per journey). Only
+      // records of the admin's company are attached (tenant isolation).
+      const uniq = (ids: (string | null)[]) => Array.from(new Set(ids.filter((id): id is string => !!id)));
+      const [busRows, driverRows, schoolRows, routeRows] = await Promise.all([
+        storage.getBusesByIds(uniq(journeys.map((j) => j.busId))),
+        storage.getUserNamesWithCompanyByIds(uniq(journeys.map((j) => j.driverId))),
+        storage.getSchoolsByIds(uniq(journeys.map((j) => j.schoolId))),
+        storage.getRoutesByIds(uniq(journeys.map((j) => j.routeId))),
+      ]);
+      const own = <T extends { id: string; companyId: string | null }>(rows: T[]) =>
+        new Map(rows.filter((r) => r.companyId === user.companyId).map((r) => [r.id, r] as const));
+      const busById = own(busRows);
+      const driverById = own(driverRows);
+      const schoolById = own(schoolRows);
+      const routeById = own(routeRows);
 
-          // Verify entities belong to the admin's company (tenant isolation)
-          const validBus = bus && bus.companyId === user.companyId ? bus : null;
-          const validDriver = driver && driver.companyId === user.companyId ? driver : null;
-          const validSchool = school && school.companyId === user.companyId ? school : null;
-          const validRoute = route && route.companyId === user.companyId ? route : null;
+      const enrichedJourneys = journeys.map((journey) => {
+        const validBus = journey.busId ? busById.get(journey.busId) : undefined;
+        const validDriver = journey.driverId ? driverById.get(journey.driverId) : undefined;
+        const validSchool = journey.schoolId ? schoolById.get(journey.schoolId) : undefined;
+        const validRoute = journey.routeId ? routeById.get(journey.routeId) : undefined;
+        return {
+          ...journey,
+          bus: validBus ? { id: validBus.id, busNumber: validBus.busNumber } : null,
+          driver: validDriver ? { id: validDriver.id, firstName: validDriver.firstName, lastName: validDriver.lastName } : null,
+          school: validSchool ? { id: validSchool.id, name: validSchool.name } : null,
+          route: validRoute ? { id: validRoute.id, name: validRoute.name } : null,
+        };
+      });
 
-          return {
-            ...journey,
-            bus: validBus ? { id: validBus.id, busNumber: validBus.busNumber } : null,
-            driver: validDriver ? { id: validDriver.id, firstName: validDriver.firstName, lastName: validDriver.lastName } : null,
-            school: validSchool ? { id: validSchool.id, name: validSchool.name } : null,
-            route: validRoute ? { id: validRoute.id, name: validRoute.name } : null,
-          };
-        })
-      );
-
-      const company = await storage.getCompanyById(user.companyId!);
-      res.json({ journeys: enrichedJourneys, timezone: company?.timezone || 'America/New_York' });
+      res.json({ journeys: enrichedJourneys, timezone: tz });
     } catch (error) {
       console.error("Error fetching journey reports:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch journey reports" });
