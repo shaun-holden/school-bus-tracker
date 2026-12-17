@@ -218,6 +218,15 @@ export function missedTimeToIso(
   return { ok: true, occurredAt: occurredAt.toISOString() };
 }
 
+/** Q393g: today's visit for this school ON THIS ROUTE (the same school can sit on two routes). */
+export function visitForSchool<V extends { schoolId: string; routeId?: string | null }>(
+  visits: V[] | null | undefined,
+  schoolId: string,
+  routeId: string,
+): V | undefined {
+  return (visits ?? []).find((v) => v.schoolId === schoolId && v.routeId === routeId);
+}
+
 type NamedStudent = { id: string; firstName?: string | null; lastName?: string | null };
 
 /** First names only; a duplicate first name gets the last-name initial ("Ava R."). */

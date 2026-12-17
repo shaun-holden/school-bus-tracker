@@ -36,6 +36,7 @@ import {
   studentsWithNoStop,
   tripFromOpenError,
   validReason,
+  visitForSchool,
   writeRunChoice,
   type RunItem,
   type RunKind,
@@ -48,7 +49,7 @@ type AnyMutation<V> = UseMutationResult<any, any, V, any>;
 
 type Student = { id: string; firstName?: string | null; lastName?: string | null; stopId?: string | null; schoolId?: string | null };
 type Attendance = { studentId: string; status?: string | null; droppedOffAt?: string | null };
-type Visit = { id: string; schoolId: string; arrivedAt?: string | null; departedAt?: string | null };
+type Visit = { id: string; schoolId: string; routeId?: string | null; arrivedAt?: string | null; departedAt?: string | null };
 
 export interface RunViewProps {
   routeId: string;
@@ -210,8 +211,8 @@ export function RunView(props: RunViewProps) {
 
   const leaveNow = (target: RunItem) => {
     if (target.kind === "school") {
-      // driver-school-departure takes only the visit id: today's visit for that school.
-      const visit = visits.find((v) => v.schoolId === target.schoolId);
+      // driver-school-departure takes only the visit id: today's visit for that school on this route.
+      const visit = visitForSchool(visits, target.schoolId, routeId);
       if (!visit) {
         toast({ title: "Tap I've arrived first", variant: "destructive" });
         return;
@@ -259,7 +260,7 @@ export function RunView(props: RunViewProps) {
       : props.markStopCompletedMutation.isPending && props.markStopCompletedMutation.variables?.routeStopId === target.routeStopId;
   const isLeaving = (target: RunItem) => {
     if (target.kind === "school") {
-      const visit = visits.find((v) => v.schoolId === target.schoolId);
+      const visit = visitForSchool(visits, target.schoolId, routeId);
       return !!visit && props.schoolDepartureMutation.isPending && props.schoolDepartureMutation.variables === visit.id;
     }
     return stopDeparture.isPending && stopDeparture.variables === target.routeStopId;

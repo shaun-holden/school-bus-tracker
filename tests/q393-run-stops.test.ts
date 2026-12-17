@@ -19,6 +19,7 @@ import {
   studentsForItem,
   studentsWithNoStop,
   runStorageKey,
+  visitForSchool,
   type Trip,
   type TripEvent,
 } from "../client/src/lib/runStops";
@@ -324,5 +325,27 @@ describe("dashboard wiring", () => {
     expect(DRIVER.split('data-testid="banner-keep-screen-open"').length - 1).toBe(1);
     const overview = between(DRIVER, '<TabsContent value="overview">', "</TabsContent>");
     expect(overview).not.toContain("banner-keep-screen-open");
+  });
+
+  it("Q393g: the no-bus banner sits above the tab contents, once (red if it goes back to the overview or renders twice)", () => {
+    const above = between(DRIVER, "</TabsList>", "<TabsContent value=");
+    expect(above).toContain("<RouteSkipBanner />");
+    expect(DRIVER.split("<RouteSkipBanner />").length - 1).toBe(1);
+    const overview = between(DRIVER, '<TabsContent value="overview">', "</TabsContent>");
+    expect(overview).not.toContain("RouteSkipBanner");
+  });
+
+  it("Q393g: the school visit lookup matches this route as well as the school (red if the route match is dropped)", () => {
+    const visits = [
+      { id: "other-route", schoolId: "s1", routeId: "r2" },
+      { id: "this-route", schoolId: "s1", routeId: "r1" },
+    ];
+    expect(visitForSchool(visits, "s1", "r1")?.id).toBe("this-route");
+    expect(visitForSchool(visits, "s1", "r2")?.id).toBe("other-route");
+    // Only the other route visited today: no visit (as if none today).
+    expect(visitForSchool([visits[0]], "s1", "r1")).toBeUndefined();
+    expect(visitForSchool(null, "s1", "r1")).toBeUndefined();
+    expect(RUN).not.toMatch(/visits\.find\(/);
+    expect(RUN.split("visitForSchool(visits, target.schoolId, routeId)").length - 1).toBe(2);
   });
 });

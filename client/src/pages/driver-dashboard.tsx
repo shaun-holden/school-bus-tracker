@@ -1471,6 +1471,8 @@ export default function DriverDashboard() {
 
           {/* Q393c: shown above every tab's contents, once each */}
           <div className="mt-4">
+            {/* Q359: no-bus days (information only); Q393g: above every tab, once */}
+            <RouteSkipBanner />
             {/* Q391b: the alert card, until alerts are on */}
             <PushPermissionCard role="driver" />
             {/* Q383a: on duty only; information, no button */}
@@ -1852,8 +1854,6 @@ export default function DriverDashboard() {
 
           {/* Overview Tab */}
           <TabsContent value="overview">
-            {/* Q359: no-bus days (information only) */}
-            <RouteSkipBanner />
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Current Route Status */}
               <Card>
