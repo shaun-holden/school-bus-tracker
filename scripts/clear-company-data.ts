@@ -160,6 +160,15 @@ export const STEPS: readonly Step[] = [
 /** Kept: the school's configuration rows (and its companies row, which has no company column). */
 export const KEPT_CONFIG_TABLES = ["company_settings", "company_modules", "company_roles", "departments"] as const;
 
+/**
+ * Q393a (decision J, keep forever): the trip record is never cleared. A school
+ * with any row in these tables is refused before anything is deleted.
+ */
+export const REFUSE_IF_ROWS = ["trips", "trip_events"] as const;
+
+export const TRIP_RECORD_REFUSAL =
+  "This school has trip records, which are kept forever: it can't be cleared. Nothing was changed.";
+
 /** Order the sets are collected in: each one only reads sets before it. */
 const SET_ORDER: readonly SetName[] = ["users", "schools", "routes", "stops", "students", "buses", "notices", "linkCodes"];
 
@@ -241,7 +250,7 @@ function collectSetSql(set: SetName): string {
 
 /**
  * Every table in shared/schema.ts with a company column must be deleted by a
- * step or be a kept config table; every column a step names must exist. A new
+ * step, be a kept config table or be in REFUSE_IF_ROWS; every column a step names must exist. A new
  * table added without script support makes the script refuse.
  */
 export function checkCoverage(): void {
@@ -251,7 +260,7 @@ export function checkCoverage(): void {
     const cfg = getTableConfig(value);
     columnsByTable.set(cfg.name, new Set(cfg.columns.map((c) => c.name)));
   }
-  const handled = new Set<string>([...STEPS.map((s) => s.table), ...KEPT_CONFIG_TABLES]);
+  const handled = new Set<string>([...STEPS.map((s) => s.table), ...KEPT_CONFIG_TABLES, ...REFUSE_IF_ROWS]);
   for (const [table, cols] of Array.from(columnsByTable)) {
     if (cols.has("company_id") && !handled.has(table)) {
       throw new Refusal(`Table ${table} has a company column but this script does not clear it: update the script first.`);
@@ -462,6 +471,15 @@ async function clearInTransaction(
       // The billing ids checked with the provider are still the ones stored.
       if (opts.clearBilling && (found[0].sub !== checked.sub || found[0].cus !== checked.cus)) {
         throw new Refusal("The school's subscription changed during the run: run it again. Nothing was changed.");
+      }
+      // Q393a (decision J): trip records are kept forever. Dry run and execute
+      // both refuse here, before any delete.
+      for (const table of REFUSE_IF_ROWS) {
+        const { rows } = await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM ${table} WHERE company_id = $1`,
+          [id],
+        );
+        if (rows[0].n > 0) throw new Refusal(TRIP_RECORD_REFUSAL);
       }
       const { rows: adminRows } = await run<{ n: number; login: number }>(
         `SELECT count(*)::int AS n,

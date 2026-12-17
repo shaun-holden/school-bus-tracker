@@ -11,6 +11,7 @@ import {
   decimal,
   pgEnum,
   unique,
+  uniqueIndex,
   date,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
@@ -809,6 +810,79 @@ export const routeSkips = pgTable("route_skips", {
 
 export type RouteSkip = typeof routeSkips.$inferSelect;
 export type InsertRouteSkip = typeof routeSkips.$inferInsert;
+
+// Q393a: the per-trip record (state daycare timeline). One `trips` row per
+// run; `trip_events` is append-only (no code updates or deletes a row).
+// Names are copied at write time so a later rename never rewrites history.
+// Times are UTC wall time like the other tables; `local_date` is the
+// company's calendar day, worked out once at start.
+export const trips = pgTable("trips", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").references(() => companies.id).notNull(),
+  driverId: varchar("driver_id").references(() => users.id).notNull(),
+  busId: varchar("bus_id"),
+  routeId: varchar("route_id").notNull(),
+  run: varchar("run", { length: 2 }).notNull(),
+  localDate: date("local_date", { mode: 'string' }).notNull(),
+  driverName: varchar("driver_name", { length: 200 }),
+  busNumber: varchar("bus_number", { length: 50 }),
+  routeName: varchar("route_name", { length: 200 }),
+  startedAt: timestamp("started_at").notNull(),
+  endedAt: timestamp("ended_at"),
+  childrenCheckedAt: timestamp("children_checked_at"),
+  childrenCheckedById: varchar("children_checked_by_id").references(() => users.id),
+  childrenCheckedByName: varchar("children_checked_by_name", { length: 200 }),
+  status: varchar("status", { length: 12 }).notNull().default('open'),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  index("IDX_trips_company_date").on(table.companyId, table.localDate),
+  index("IDX_trips_driver_status").on(table.driverId, table.status),
+  uniqueIndex("UQ_trips_driver_open").on(table.driverId).where(sql`status = 'open'`),
+]);
+
+export const tripEvents = pgTable("trip_events", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  tripId: varchar("trip_id").references(() => trips.id).notNull(),
+  companyId: varchar("company_id").references(() => companies.id).notNull(),
+  eventType: varchar("event_type", { length: 20 }).notNull(),
+  routeStopId: varchar("route_stop_id"),
+  schoolId: varchar("school_id"),
+  placeName: varchar("place_name", { length: 200 }),
+  plannedOrder: integer("planned_order"),
+  occurredAt: timestamp("occurred_at").notNull(),
+  recordedAt: timestamp("recorded_at").notNull().defaultNow(),
+  recordedById: varchar("recorded_by_id").references(() => users.id),
+  recordedByName: varchar("recorded_by_name", { length: 200 }),
+  source: varchar("source", { length: 12 }).notNull(),
+  reason: varchar("reason", { length: 200 }),
+  replacesEventId: varchar("replaces_event_id"),
+}, (table) => [
+  index("IDX_trip_events_trip_time").on(table.tripId, table.occurredAt),
+  index("IDX_trip_events_company").on(table.companyId, table.occurredAt),
+]);
+
+export const TRIP_EVENT_TYPES = [
+  'depart_homebase',
+  'stop_arrive',
+  'stop_depart',
+  'stop_skip',
+  'school_arrive',
+  'school_depart',
+  'school_skip',
+  'children_checked',
+  'arrive_homebase',
+  'auto_closed',
+  'void',
+] as const;
+export type TripEventType = typeof TRIP_EVENT_TYPES[number];
+export type TripRun = 'am' | 'pm';
+export type TripStatus = 'open' | 'closed' | 'incomplete';
+export type TripEventSource = 'tap' | 'late_driver' | 'admin_fix';
+
+export type Trip = typeof trips.$inferSelect;
+export type InsertTrip = typeof trips.$inferInsert;
+export type TripEvent = typeof tripEvents.$inferSelect;
+export type InsertTripEvent = typeof tripEvents.$inferInsert;
 
 // A real calendar date: 'YYYY-MM-DD' that survives a UTC round trip
 // (2026-02-30 does not).
