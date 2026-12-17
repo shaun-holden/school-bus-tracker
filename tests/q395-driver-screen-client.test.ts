@@ -106,11 +106,32 @@ describe("(d) the child-check card is always reachable", () => {
   it("the Run tab's no-route branch renders ChildCheckCard above the Start-your-shift text when a trip is open (red if removed)", () => {
     const runTab = between(DRIVER, '<TabsContent value="run">', "</TabsContent>");
     const noRoute = runTab.slice(runTab.indexOf(") : ("));
-    expect(noRoute).toMatch(/\{noRouteOpenTrip && \(\s*<ChildCheckCard\s+trip=\{noRouteOpenTrip\}\s+arriveHomebaseMutation=\{arriveHomebaseMutation\}\s+focus=\{childCheckFocus\}/);
+    expect(noRoute).toMatch(/\{isOnDuty && noRouteOpenTrip && \(\s*<ChildCheckCard\s+trip=\{noRouteOpenTrip\}\s+arriveHomebaseMutation=\{arriveHomebaseMutation\}\s+focus=\{childCheckFocus\}/);
     expect(noRoute.indexOf("<ChildCheckCard")).toBeLessThan(noRoute.indexOf("Start your shift with a route to use Run."));
     // The dashboard reads today's trip while on duty, and only an OPEN trip shows the card.
     expect(DRIVER).toMatch(/useQuery<\{ trip: Trip \| null \}>\(\{\s*queryKey: TRIP_KEY,\s*enabled: !!user && isOnDuty,/);
     expect(DRIVER).toContain('const noRouteOpenTrip = dashTripData?.trip && dashTripData.trip.status === "open" ? dashTripData.trip : null;');
+  });
+
+  it("Q395c: the no-route card shows only on duty (red if isOnDuty is dropped from its condition)", () => {
+    const runTab = between(DRIVER, '<TabsContent value="run">', "</TabsContent>");
+    const noRoute = runTab.slice(runTab.indexOf(") : ("));
+    expect(noRoute).toMatch(/\{isOnDuty && noRouteOpenTrip && \(\s*<ChildCheckCard/);
+    expect(noRoute).not.toMatch(/\{noRouteOpenTrip && \(/);
+  });
+
+  it("Q395c: going off duty removes the cached trip (red if the removal is dropped)", () => {
+    expect(DUTY_OK).toMatch(/setIsOnDuty\(updatedUser\.isOnDuty\);[\s\S]*?if \(!updatedUser\.isOnDuty\) \{\s*queryClient\.removeQueries\(\{ queryKey: TRIP_KEY \}\);\s*\}/);
+    // Before the "already off duty" early return, so that path removes it too.
+    expect(DUTY_OK.indexOf("queryClient.removeQueries({ queryKey: TRIP_KEY });")).toBeLessThan(DUTY_OK.indexOf("if (updatedUser?.unchanged)"));
+  });
+
+  it("Q395c: the no-route branch shows an error line when the trip read fails", () => {
+    const runTab = between(DRIVER, '<TabsContent value="run">', "</TabsContent>");
+    const noRoute = runTab.slice(runTab.indexOf(") : ("));
+    expect(DRIVER).toContain("const { data: dashTripData, isError: dashTripError } = useQuery<{ trip: Trip | null }>({");
+    expect(noRoute).toMatch(/\{isOnDuty && dashTripError && \(/);
+    expect(noRoute).toContain("Couldn't load the trip. Pull to refresh or try again.");
   });
 
   it("showChildCheck refetches the trip so the card appears", () => {

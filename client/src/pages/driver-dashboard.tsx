@@ -682,7 +682,7 @@ export default function DriverDashboard() {
   const assignedRouteId = (user as any)?.assignedRouteId;
 
   // Q395b: today's open trip for the Run tab's no-route branch (RunView reads the same key).
-  const { data: dashTripData } = useQuery<{ trip: Trip | null }>({
+  const { data: dashTripData, isError: dashTripError } = useQuery<{ trip: Trip | null }>({
     queryKey: TRIP_KEY,
     enabled: !!user && isOnDuty,
     retry: false,
@@ -1049,6 +1049,12 @@ export default function DriverDashboard() {
       await queryClient.refetchQueries({ queryKey: ["/api/auth/user"] });
       
       setIsOnDuty(updatedUser.isOnDuty);
+      // Q395c: off duty, drop today's trip from the cache (the query is disabled
+      // off duty, so its data would linger and show a stale child-check card).
+      if (!updatedUser.isOnDuty) {
+        queryClient.removeQueries({ queryKey: TRIP_KEY });
+      }
+
       
       // Invalidate all related queries to refresh data
       queryClient.invalidateQueries({ queryKey: ["/api/on-duty-drivers"] });
@@ -1540,12 +1546,19 @@ export default function DriverDashboard() {
               <div className="space-y-4">
                 {/* Q395b: no route but today's trip still open (route cleared mid-trip):
                     the child check stays reachable, so End shift's switch to Run lands on it. */}
-                {noRouteOpenTrip && (
+                {/* Q395c: on duty only (never a stale card after End shift) */}
+                {isOnDuty && noRouteOpenTrip && (
                   <ChildCheckCard
                     trip={noRouteOpenTrip}
                     arriveHomebaseMutation={arriveHomebaseMutation}
                     focus={childCheckFocus}
                   />
+                )}
+                {/* Q395c: a failed trip read is an error, never "no trip" */}
+                {isOnDuty && dashTripError && (
+                  <p className="text-sm text-red-700 text-center" data-testid="text-run-trip-error">
+                    Couldn't load the trip. Pull to refresh or try again.
+                  </p>
                 )}
                 <Card>
                   <CardContent className="p-6 text-center text-gray-600">
