@@ -7,7 +7,7 @@
 // rows are seeded so they are reachable.
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
-import { trips, tripEvents, users, routes, routeStops, routeSchools } from '@shared/schema';
+import { trips, tripEvents, users, routes, routeStops, routeSchools, schools } from '@shared/schema';
 import { storage } from '../../server/storage';
 import { useIntegrationHarness, type Agent } from './harness';
 import { tripLocalDate } from '../../server/tripDay';
@@ -19,6 +19,8 @@ type CheckInItem = { id: string; firstName: string | null; lastName: string | nu
 
 let driverA: Agent;
 let driverAdminA: Agent;
+let master: Agent; // not impersonating
+let masterImp: Agent; // impersonating company A
 let routeA2: string;
 
 const today = () => tripLocalDate(TZ);
@@ -47,6 +49,9 @@ beforeAll(async () => {
   // 2 logins (MAX_LOGINS_PER_FILE is 8).
   driverA = await h.loginAs('driverA');
   driverAdminA = await h.loginAs('driverAdminA');
+  master = await h.loginAs('master');
+  masterImp = await h.loginAs('master');
+  expect((await masterImp.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({})).status).toBe(200);
 
   // driverA is mid-shift on routeA (seeded off duty).
   await h.db.update(users).set({ isOnDuty: true, dutyStartTime: new Date() }).where(eq(users.id, h.ids.driverA));
@@ -88,6 +93,23 @@ describe('Q395a check-in list', () => {
     expect(ids).not.toContain(h.ids.driverB);
     expect(ids).not.toContain(h.ids.driverB2);
     expect(ids).not.toContain(h.ids.driverA_archived);
+  });
+});
+
+describe('Q393n1 check-in list for a master admin', () => {
+  it('an impersonating master gets only the impersonated company\'s drivers (red if the list is not scoped to user.companyId)', async () => {
+    const res = await masterImp.get('/api/driver-profiles-checkin');
+    expect(res.status).toBe(200);
+    const ids = (res.body as CheckInItem[]).map((d) => d.id);
+    expect(ids).toEqual(expect.arrayContaining([h.ids.driverA, h.ids.driverA2, h.ids.driverAdminA]));
+    expect(ids).not.toContain(h.ids.driverB);
+    expect(ids).not.toContain(h.ids.driverB2);
+  });
+
+  it('a master who is not impersonating gets 400 "No company associated with user" (red if the no-company check is dropped)', async () => {
+    const res = await master.get('/api/driver-profiles-checkin');
+    expect(res.status).toBe(400);
+    expect(res.body.message).toBe('No company associated with user');
   });
 });
 
@@ -144,6 +166,8 @@ describe('Q395a trips/current on a failed read', () => {
 describe('Q395a tenant clauses', () => {
   it('stop-skip with a company-B school linked to route A gives 404 (red if isSchoolInCompany is deleted from isSchoolOnRoute)', async () => {
     const tripId = await seedOpenTrip(h.ids.routeA);
+    const [schoolB] = await h.db.select().from(schools).where(eq(schools.id, h.ids.schoolB));
+    expect(schoolB.companyId).toBe(h.ids.companyB);
     await h.db.insert(routeSchools).values({ routeId: h.ids.routeA, schoolId: h.ids.schoolB, order: 9 });
     const res = await driverA.post('/api/driver/stop-skip').send({ routeId: h.ids.routeA, schoolId: h.ids.schoolB });
     expect(res.status).toBe(404);

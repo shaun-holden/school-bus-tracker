@@ -4,7 +4,21 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tripLocalDate } from '../server/tripDay';
+import { tripLocalDate, companyZone } from '../server/tripDay';
+
+describe('Q393n1 companyZone', () => {
+  it('a zone Intl does not know gives UTC (red if companyZone drops the Intl check)', () => {
+    expect(companyZone('Not/AZone')).toBe('UTC');
+    expect(companyZone(' Mars/Base ')).toBe('UTC');
+  });
+
+  it('a valid zone is kept (trimmed); empty or null gives UTC', () => {
+    expect(companyZone('America/Chicago')).toBe('America/Chicago');
+    expect(companyZone(' Europe/London ')).toBe('Europe/London');
+    expect(companyZone('')).toBe('UTC');
+    expect(companyZone(null)).toBe('UTC');
+  });
+});
 
 describe('Q393a tripLocalDate', () => {
   it('a late-evening time in an Eastern school is still that school\'s day (UTC is already tomorrow)', () => {

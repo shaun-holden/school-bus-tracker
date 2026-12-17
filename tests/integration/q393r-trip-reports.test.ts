@@ -1,7 +1,7 @@
 // Q393r1: the office trip reports (list, detail, Fix a time, CSV). Real HTTP
 // + real Postgres. Each title names the guard whose deletion turns it red; a
 // company-B trip on the same day is seeded so the tenant clauses are reachable.
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { trips, tripEvents, type TripEvent } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
@@ -109,7 +109,7 @@ const eventRow = async (id: string): Promise<TripEvent> => (await h.db.select().
 const eventsOf = (tripId: string) => h.db.select().from(tripEvents).where(eq(tripEvents.tripId, tripId));
 
 beforeAll(async () => {
-  // 5 logins (MAX_LOGINS_PER_FILE is 8).
+  // 5 logins here + 1 in the Q393n1 clock test (MAX_LOGINS_PER_FILE is 8).
   adminA = await h.loginAs('adminA');
   driverAdminA = await h.loginAs('driverAdminA');
   driverA = await h.loginAs('driverA');
@@ -359,4 +359,136 @@ describe('Q393r1 CSV', () => {
 
 it('the company zone is used for the day check (sanity: the seeded zone)', () => {
   expect(tripLocalDate(TZ, new Date(`${DAY}T04:59:00Z`))).toBe('2026-03-09');
+});
+
+// ---- Q393n1: the Fix a time allow-list (decision F), the duplicate fix, the
+// fix cap, a real future time and no-store on the JSON replies ----
+const N_DAY = '2026-03-15'; // CDT: UTC-5
+const CLOCK_DAY = '2026-04-14'; // CDT: noon = 17:00Z
+
+describe('Q393n1 Fix a time polish', () => {
+  let tripN: string;
+  let nTap: string;
+  let nChildCheck: string;
+  let nAutoClosed: string;
+  let nFix: string;
+  let nVoid: string;
+  let tripCap: string;
+  let capTap: string;
+
+  beforeAll(async () => {
+    const A = h.ids.companyA;
+    tripN = await insertTrip({ companyId: A, driverId: h.ids.driverA, routeId: h.ids.routeA, localDate: N_DAY, run: 'am',
+      startedAt: `${N_DAY}T12:00:00Z` });
+    nTap = await insertEvent(tripN, A, { eventType: 'stop_arrive', occurredAt: `${N_DAY}T12:10:00Z`, placeName: 'A-Stop N' });
+    nChildCheck = await insertEvent(tripN, A, { eventType: 'children_checked', occurredAt: `${N_DAY}T12:50:00Z` });
+    nAutoClosed = await insertEvent(tripN, A, { eventType: 'auto_closed', occurredAt: `${N_DAY}T12:55:00Z` });
+    nFix = await insertEvent(tripN, A, { eventType: 'stop_arrive', occurredAt: `${N_DAY}T12:11:00Z`, placeName: 'A-Stop N',
+      source: 'admin_fix', reason: 'Clock was off', replacesEventId: nTap });
+    nVoid = await insertEvent(tripN, A, { eventType: 'void', occurredAt: `${N_DAY}T12:10:00Z`, source: 'admin_fix',
+      reason: 'Tapped by mistake', replacesEventId: nTap });
+
+    tripCap = await insertTrip({ companyId: A, driverId: h.ids.driverA, routeId: h.ids.routeA, localDate: N_DAY, run: 'pm',
+      startedAt: `${N_DAY}T20:00:00Z` });
+    capTap = await insertEvent(tripCap, A, { eventType: 'stop_arrive', occurredAt: `${N_DAY}T20:10:00Z` });
+    await h.db.insert(tripEvents).values(Array.from({ length: 100 }, (_, i) => ({
+      tripId: tripCap,
+      companyId: A,
+      eventType: 'stop_arrive',
+      occurredAt: new Date(Date.parse(`${N_DAY}T20:11:00Z`) + i * 1000),
+      source: 'admin_fix',
+      reason: 'Seeded',
+      replacesEventId: capTap,
+    })));
+  });
+
+  const fixN = (replacesEventId: string, body: { occurredAt?: string; remove?: true } = { occurredAt: `${N_DAY}T12:12:00Z` }) =>
+    adminA.post(`/api/admin/trips/${tripN}/events`).send({ replacesEventId, reason: 'Clock was off', ...body });
+
+  it.each([
+    ['the child check (children_checked)', () => nChildCheck],
+    ['an office close (auto_closed)', () => nAutoClosed],
+    ['a void row', () => nVoid],
+  ] as const)('%s gives 409 NOT_FIXABLE and adds nothing (red if the FIXABLE_EVENT_TYPES allow-list is dropped)', async (_what, id) => {
+    const before = (await eventsOf(tripN)).length;
+    const res = await fixN(id());
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ code: 'NOT_FIXABLE', message: "This event can't be changed" });
+    expect(await eventsOf(tripN)).toHaveLength(before);
+  });
+
+  it('an admin_fix row of a fixable type gives 409 NOT_FIXABLE (red if the admin_fix source refusal is dropped)', async () => {
+    const before = (await eventsOf(tripN)).length;
+    const res = await fixN(nFix);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('NOT_FIXABLE');
+    expect(await eventsOf(tripN)).toHaveLength(before);
+  });
+
+  it('the same fix twice writes one row; the second reply is 200 with the same event (red if the duplicate check is dropped)', async () => {
+    const first = await fixN(nTap, { occurredAt: `${N_DAY}T12:13:00Z` });
+    expect(first.status).toBe(201);
+    const again = await fixN(nTap, { occurredAt: `${N_DAY}T12:13:00Z` });
+    expect(again.status).toBe(200);
+    expect(again.body.event).toEqual(first.body.event);
+    const rows = (await eventsOf(tripN)).filter((e) => e.replacesEventId === nTap && e.occurredAt.toISOString() === `${N_DAY}T12:13:00.000Z`);
+    expect(rows).toHaveLength(1);
+    // Re-fixing the same ORIGINAL with another time is still allowed.
+    expect((await fixN(nTap, { occurredAt: `${N_DAY}T12:14:00Z` })).status).toBe(201);
+  });
+
+  it('the same remove twice writes one void row (red if the duplicate check is dropped)', async () => {
+    const tap2 = await insertEvent(tripN, h.ids.companyA, { eventType: 'stop_depart', occurredAt: `${N_DAY}T12:20:00Z` });
+    const first = await fixN(tap2, { remove: true });
+    expect(first.status).toBe(201);
+    const again = await fixN(tap2, { remove: true });
+    expect(again.status).toBe(200);
+    expect(again.body.event.id).toBe(first.body.event.id);
+    expect((await eventsOf(tripN)).filter((e) => e.replacesEventId === tap2)).toHaveLength(1);
+  });
+
+  it('a trip with 100 office fixes gives 409 TOO_MANY and no row (red if the admin_fix cap is dropped)', async () => {
+    const before = (await eventsOf(tripCap)).length;
+    const res = await adminA.post(`/api/admin/trips/${tripCap}/events`)
+      .send({ replacesEventId: capTap, occurredAt: `${N_DAY}T20:30:00Z`, reason: 'Clock was off' });
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ code: 'TOO_MANY', message: 'Too many fixes on this trip' });
+    expect(await eventsOf(tripCap)).toHaveLength(before);
+  });
+
+  it('with the clock at noon on the trip day, a time 60 s ahead gives 400 TIME_OUTSIDE_TRIP (red if at > now is dropped from the fix time check)', async () => {
+    const A = h.ids.companyA;
+    const tripClock = await insertTrip({ companyId: A, driverId: h.ids.driverA, routeId: h.ids.routeA, localDate: CLOCK_DAY,
+      run: 'am', startedAt: `${CLOCK_DAY}T16:00:00Z` });
+    const tap = await insertEvent(tripClock, A, { eventType: 'stop_arrive', occurredAt: `${CLOCK_DAY}T16:30:00Z` });
+    const noon = new Date(`${CLOCK_DAY}T17:00:00Z`);
+    expect(tripLocalDate(TZ, noon)).toBe(CLOCK_DAY);
+    expect(tripLocalDate(TZ, new Date(noon.getTime() + 60_000))).toBe(CLOCK_DAY);
+    // Its own login: a request under the fake clock saves this session with
+    // an expiry in the past, so no other test may use it afterwards.
+    const adminClock = await h.loginAs('adminA');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(noon);
+      const res = await adminClock.post(`/api/admin/trips/${tripClock}/events`)
+        .send({ replacesEventId: tap, occurredAt: new Date(noon.getTime() + 60_000).toISOString(), reason: 'Clock was off' });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('TIME_OUTSIDE_TRIP');
+      // The same day before now is fine (the check is "future", not "day").
+      const ok = await adminClock.post(`/api/admin/trips/${tripClock}/events`)
+        .send({ replacesEventId: tap, occurredAt: new Date(noon.getTime() - 60_000).toISOString(), reason: 'Clock was off' });
+      expect(ok.status).toBe(201);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the JSON list and detail replies carry Cache-Control: no-store (red if no-store is dropped from either)', async () => {
+    const list = await adminA.get(`/api/reports/trips?date=${N_DAY}`);
+    expect(list.status).toBe(200);
+    expect(list.headers['cache-control']).toBe('no-store');
+    const detail = await adminA.get(`/api/reports/trips/${tripN}`);
+    expect(detail.status).toBe(200);
+    expect(detail.headers['cache-control']).toBe('no-store');
+  });
 });

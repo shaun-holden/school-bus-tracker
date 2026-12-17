@@ -841,6 +841,51 @@ describe('Q393l the missed-time cap, codes and the 23505 fallback', () => {
     }
   });
 
+  it('two parallel late-events at 99 late_driver rows give exactly 100 rows, one 201 and one 409 TOO_MANY (red if the cap is counted outside the trip lock)', async () => {
+    expect(await openTrips()).toHaveLength(0);
+    const t = await startTrip('am');
+    try {
+      const at = new Date((await tripRow(t.id)).startedAt.getTime() + 1_000);
+      await h.db.insert(tripEvents).values(Array.from({ length: 99 }, () => ({
+        tripId: t.id,
+        companyId: h.ids.companyA,
+        eventType: 'stop_arrive',
+        routeStopId: h.ids.stopA2,
+        occurredAt: at,
+        source: 'late_driver',
+        reason: 'Seeded',
+      })));
+      await pause(20);
+      const body = lateBody(new Date());
+      // Both posts are held where the guarded write starts its transaction
+      // until both have arrived, so they truly overlap: anything counted
+      // before the trip lock would see 99 in both.
+      const realTx = db.transaction.bind(db);
+      let arrived = 0;
+      let release: () => void = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const fallback = setTimeout(() => release(), 3_000);
+      vi.spyOn(db, 'transaction').mockImplementation(async (...args: Parameters<typeof db.transaction>) => {
+        arrived += 1;
+        if (arrived >= 2) release();
+        await gate;
+        return realTx(...args);
+      });
+      const replies = await Promise.all([
+        driverA.post(`/api/driver/trips/${t.id}/late-event`).send(body),
+        driverA.post(`/api/driver/trips/${t.id}/late-event`).send(body),
+      ]);
+      clearTimeout(fallback);
+      vi.restoreAllMocks();
+      expect(arrived).toBe(2);
+      expect(replies.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect((await eventsOf(t.id)).filter((e) => e.source === 'late_driver')).toHaveLength(100);
+    } finally {
+      vi.restoreAllMocks();
+      await endTrip(t.id);
+    }
+  });
+
   it('a bad trips/start body gives 400 with code BAD_INPUT', async () => {
     const res = await driverA.post('/api/driver/trips/start').send({ routeId: h.ids.routeA, run: 'noon' });
     expect(res.status).toBe(400);

@@ -234,6 +234,12 @@ type TripEventItem = Pick<TripEvent,
   'id' | 'eventType' | 'placeName' | 'plannedOrder' | 'occurredAt' | 'recordedAt' | 'recordedByName'
   | 'source' | 'reason' | 'replacesEventId'>;
 const CHANGED_SOURCES: readonly string[] = ['late_driver', 'admin_fix'];
+// Q393n1 (decision F): the only event types the office may fix or remove.
+// Never the child check, an office close (auto_closed) or an admin_fix row.
+const FIXABLE_EVENT_TYPES: readonly string[] = [
+  'stop_arrive', 'stop_depart', 'school_arrive', 'school_depart',
+  'stop_skip', 'school_skip', 'depart_homebase', 'arrive_homebase',
+];
 
 function toTripListItem(t: Trip, changed: boolean): TripListItem {
   return {
@@ -6803,6 +6809,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure('reports_list', 'no_result');
         return res.status(500).json({ message: "Failed to load the trips" });
       }
+      res.setHeader('Cache-Control', 'no-store');
       res.json({ timezone: reader.zone, trips: list.map((t) => toTripListItem(t, changed.has(t.id))) });
     } catch (error) {
       logTripFailure('reports_list', errorCode(error));
@@ -6844,6 +6851,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Trip not found" });
       }
       const changed = found.events.some((e) => CHANGED_SOURCES.includes(e.source));
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         timezone: reader.zone,
         trip: toTripListItem(found.trip, changed),
@@ -6890,6 +6898,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure('admin_fix', 'bad_type');
         return res.status(500).json({ message: "Failed to fix the time" });
       }
+      // Q393n1 (decision F): only the allow-listed types, never a fix itself.
+      if (!FIXABLE_EVENT_TYPES.includes(original.eventType) || original.source === 'admin_fix') {
+        return res.status(409).json({ code: 'NOT_FIXABLE', message: "This event can't be changed" });
+      }
 
       let occurredAt = original.occurredAt;
       if (parsed.data.occurredAt) {
@@ -6905,7 +6917,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         occurredAt = at;
       }
 
-      const event = await storage.addTripEvent(found.trip.id, found.trip.companyId, remove ? 'void' : original.eventType, {
+      // Q393n1: under the trip lock: the same fix twice gives the first row,
+      // and at most 100 fixes per trip.
+      const added = await storage.addTripEventGuarded(found.trip.id, found.trip.companyId, remove ? 'void' : original.eventType, {
         routeStopId: original.routeStopId,
         schoolId: original.schoolId,
         placeName: original.placeName,
@@ -6917,18 +6931,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         reason,
         replacesEventId: original.id,
       });
-      if (!event) {
+      if (!added) {
         logTripFailure('admin_fix', 'no_result');
         return res.status(500).json({ message: "Failed to fix the time" });
       }
-      res.status(201).json({ event: toTripEventItem(event) });
+      if (added.result === 'too_many') {
+        return res.status(409).json({ code: 'TOO_MANY', message: "Too many fixes on this trip" });
+      }
+      if (added.result === 'duplicate') return res.json({ event: toTripEventItem(added.event) });
+      res.status(201).json({ event: toTripEventItem(added.event) });
     } catch (error) {
       logTripFailure('admin_fix', errorCode(error));
       res.status(500).json({ message: "Failed to fix the time" });
     }
   });
 
-  const LATE_EVENT_CAP = 100;
   const LATE_EVENT_TYPES = ['stop_arrive', 'stop_depart', 'stop_skip', 'school_arrive', 'school_depart', 'school_skip'] as const;
   const lateEventBodySchema = z.object({
     eventType: z.enum(LATE_EVENT_TYPES),
@@ -6995,16 +7012,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         placeName = (await storage.getSchoolById(schoolId))?.name ?? null;
       }
 
-      // Q393l: at most 100 missed times per trip (one count query).
-      const lateCount = await storage.countLateDriverEvents(trip.id);
-      if (lateCount === null) {
-        logTripFailure('late_event', 'count_failed');
-        return res.status(500).json({ message: "Failed to add the time" });
-      }
-      if (lateCount >= LATE_EVENT_CAP) {
-        return res.status(409).json({ code: 'TOO_MANY', message: "Too many missed times on this trip" });
-      }
-      const event = await storage.addTripEvent(trip.id, trip.companyId, eventType, {
+      // Q393l/Q393n1: at most 100 missed times per trip, counted and written
+      // under the trip lock (parallel posts can't pass the cap).
+      const added = await storage.addTripEventGuarded(trip.id, trip.companyId, eventType, {
         routeStopId: routeStopId ?? null,
         schoolId: schoolId ?? null,
         placeName: placeName ? placeName.slice(0, 200) : null,
@@ -7015,11 +7025,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         source: 'late_driver',
         reason,
       });
-      if (!event) {
+      if (!added) {
         logTripFailure('late_event', 'no_result');
         return res.status(500).json({ message: "Failed to add the time" });
       }
-      res.status(201).json({ event: toTripEventDto(event) });
+      if (added.result === 'too_many') {
+        return res.status(409).json({ code: 'TOO_MANY', message: "Too many missed times on this trip" });
+      }
+      res.status(201).json({ event: toTripEventDto(added.event) });
     } catch (error) {
       logTripFailure('late_event', errorCode(error));
       res.status(500).json({ message: "Failed to add the time" });

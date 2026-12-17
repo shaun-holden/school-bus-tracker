@@ -6,9 +6,18 @@
  * empty (NULL); then the app-wide day rule is UTC, the same as the stop and
  * journey day queries use. (A missing company row is a 500 at the caller,
  * never this.)
+ * Q393n1: a zone Intl doesn't know is UTC too, so the JS day and the SQL day
+ * (which would throw on it) always use the same valid zone.
  */
 export function companyZone(timezone: string | null | undefined): string {
-  return timezone && timezone.trim() ? timezone.trim() : 'UTC';
+  const zone = timezone && timezone.trim() ? timezone.trim() : '';
+  if (!zone) return 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return zone;
+  } catch {
+    return 'UTC';
+  }
 }
 
 /**
