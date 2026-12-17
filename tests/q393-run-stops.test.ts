@@ -29,6 +29,8 @@ const read = (p: string) => readFileSync(resolve(__dirname, "..", p), "utf8");
 const DRIVER = read("client/src/pages/driver-dashboard.tsx");
 const RUN = read("client/src/components/driver/RunView.tsx");
 const STOP = read("client/src/components/driver/StopScreen.tsx");
+// Q395b: the child-check card moved out of RunView into its own component.
+const CARD = read("client/src/components/driver/ChildCheckCard.tsx");
 
 function between(src: string, start: string, end: string): string {
   const i = src.indexOf(start);
@@ -187,12 +189,12 @@ describe("child check (I3) and the 409 codes", () => {
   });
 
   it("the Run homebase button is gated only on this trip's child check (red if it is enabled before the check)", () => {
-    expect(RUN).toContain("const homebaseDisabled = !checked || props.arriveHomebaseMutation.isPending;");
-    expect(RUN).toContain("const checked = !!trip?.childrenCheckedAt;");
-    const button = between(RUN, "onClick={arriveHomebase}", 'data-testid="button-run-arrive-homebase"');
+    expect(CARD).toContain("const homebaseDisabled = !checked || arriveHomebaseMutation.isPending;");
+    expect(CARD).toContain("const checked = !!trip?.childrenCheckedAt;");
+    const button = between(CARD, "onClick={arriveHomebase}", 'data-testid="button-run-arrive-homebase"');
     expect(button).toContain("disabled={homebaseDisabled}");
     // The card's order: the checkbox comes before Arrived at Homebase.
-    const card = between(RUN, 'data-testid="card-run-child-check"', "</Card>");
+    const card = between(CARD, 'data-testid="card-run-child-check"', "</Card>");
     expect(card.indexOf("I walked the bus and no child is on board")).toBeLessThan(card.indexOf("Arrived at Homebase"));
     expect(card).toMatch(/checkbox[\s\S]*childrenChecked\.mutate\(trip\.id\)/);
   });
@@ -222,7 +224,7 @@ describe("child check (I3) and the 409 codes", () => {
     expect(fn).toContain('setActiveTab("run");');
     expect(fn).toContain("setChildCheckFocus((n) => n + 1);");
     expect(fn).toContain('title: "Check the bus for children first"');
-    expect(RUN).toMatch(/childCheckRef\.current\?\.scrollIntoView/);
+    expect(CARD).toMatch(/childCheckRef\.current\?\.scrollIntoView/);
   });
 });
 

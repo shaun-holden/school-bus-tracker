@@ -41,6 +41,8 @@ import { dropoffState, dropoffErrorText } from "@/lib/dropoff";
 import { HelpCenter } from "@/components/shared/HelpCenter";
 import { RouteSkipBanner } from "@/components/driver/RouteSkipBanner";
 import { RunView } from "@/components/driver/RunView";
+import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
+import type { Trip } from "@/lib/runStops";
 import { isChildCheckError } from "@/lib/runStops";
 import { setKeepAwake } from "@/lib/keepAwake";
 
@@ -380,6 +382,16 @@ function routeTakeoverFromError(error: unknown): { message: string; firstName: s
   }
 }
 
+// The check-in form's empty values (Q395b: the dialog opens with the caller as driverId).
+const CHECK_IN_DEFAULTS: DriverCheckIn = {
+  driverId: "",
+  fuelLevel: "Full",
+  interiorClean: true,
+  exteriorClean: true,
+  routeId: "",
+  busId: "",
+};
+
 export default function DriverDashboard() {
   const { toast } = useToast();
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -466,14 +478,7 @@ export default function DriverDashboard() {
   // Initialize check-in form
   const checkInForm = useForm<DriverCheckIn>({
     resolver: zodResolver(driverCheckInSchema),
-    defaultValues: {
-      driverId: "",
-      fuelLevel: "Full",
-      interiorClean: true,
-      exteriorClean: true,
-      routeId: "",
-      busId: "",
-    },
+    defaultValues: CHECK_IN_DEFAULTS,
   });
 
   // Driver check-in mutation - ties all duty actions together
@@ -483,22 +488,29 @@ export default function DriverDashboard() {
       // route) throws here, so activate-route runs only after a success.
       const result = await apiRequest("/api/driver-check-in", "POST", data);
       
-      // Also activate route after check-in
-      try {
-        await apiRequest("/api/driver/activate-route", "POST", {});
-      } catch (e) {
-        console.log("Route activation after check-in - handled by check-in");
+      // Also activate route after check-in. Q395b: activate-route acts on the
+      // CALLER's bus, so only when the caller checked in themself.
+      if (data.driverId === user?.id) {
+        try {
+          await apiRequest("/api/driver/activate-route", "POST", {});
+        } catch (e) {
+          console.log("Route activation after check-in - handled by check-in");
+        }
       }
       
       return result;
     },
-    onSuccess: async () => {
+    onSuccess: async (result: any) => {
       setRouteTakeover(null);
       // First, refetch user data to get updated assignedRouteId
       await queryClient.refetchQueries({ queryKey: ["/api/auth/user"] });
-      
-      // Set on duty state
-      setIsOnDuty(true);
+
+      // Q395b: the reply is the driver who was checked in. Only the caller's own
+      // check-in changes this screen's duty state, and only as the server says.
+      const checkedInSelf = !!result && result.id === user?.id;
+      if (checkedInSelf) {
+        setIsOnDuty(!!result.isOnDuty);
+      }
       setShowCheckInDialog(false);
       checkInForm.reset();
       
@@ -517,10 +529,15 @@ export default function DriverDashboard() {
       queryClient.invalidateQueries({ queryKey: ["/api/messages/contacts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/messages/conversations"] });
       
-      toast({
-        title: "Checked In Successfully",
-        description: "You are now on duty with route activated. Drive safely!",
-      });
+      if (checkedInSelf) {
+        toast({
+          title: "Checked In Successfully",
+          description: "You are now on duty with route activated. Drive safely!",
+        });
+      } else {
+        // First name only.
+        toast({ title: `Checked in ${result?.firstName || "the driver"}` });
+      }
     },
     onError: (error, variables) => {
       if (isUnauthorizedError(error)) {
@@ -663,6 +680,14 @@ export default function DriverDashboard() {
 
   // Query for completed stops today - used to show which stops the driver has arrived at
   const assignedRouteId = (user as any)?.assignedRouteId;
+
+  // Q395b: today's open trip for the Run tab's no-route branch (RunView reads the same key).
+  const { data: dashTripData } = useQuery<{ trip: Trip | null }>({
+    queryKey: TRIP_KEY,
+    enabled: !!user && isOnDuty,
+    retry: false,
+  });
+  const noRouteOpenTrip = dashTripData?.trip && dashTripData.trip.status === "open" ? dashTripData.trip : null;
   const { data: completedStops, refetch: refetchCompletedStops } = useQuery<any[]>({
     queryKey: ["/api/routes", assignedRouteId, "completed-stops"],
     enabled: !!user && isOnDuty && !!assignedRouteId,
@@ -697,6 +722,7 @@ export default function DriverDashboard() {
   const showChildCheck = () => {
     setActiveTab("run");
     setChildCheckFocus((n) => n + 1);
+    queryClient.invalidateQueries({ queryKey: TRIP_KEY });
     toast({ title: "Check the bus for children first", variant: "destructive" });
   };
 
@@ -996,7 +1022,8 @@ export default function DriverDashboard() {
         isOnDuty: onDutyStatus
       });
       // Q363: the Shift Complete box shows the server's numbers for this shift.
-      if (!onDutyStatus && isOnDuty) {
+      // Q395b: not when the server says nothing changed (already off duty).
+      if (!onDutyStatus && isOnDuty && !result?.unchanged) {
         setShiftSummary(shiftSummaryFromReply(result, knownStart));
       }
       
@@ -1039,6 +1066,12 @@ export default function DriverDashboard() {
         queryClient.invalidateQueries({ queryKey: ["/api/messages/conversations"] });
       }
       
+      // Q395b: the server's no-op reply (already in that state).
+      if (updatedUser?.unchanged) {
+        toast({ title: updatedUser.isOnDuty ? "You were already on duty" : "You were already off duty" });
+        return;
+      }
+
       toast({
         title: updatedUser.isOnDuty ? "Now On Duty" : "Now Off Duty",
         description: updatedUser.isOnDuty 
@@ -1504,11 +1537,22 @@ export default function DriverDashboard() {
                 arriveHomebaseMutation={arriveHomebaseMutation}
               />
             ) : (
-              <Card>
-                <CardContent className="p-6 text-center text-gray-600">
-                  Start your shift with a route to use Run.
-                </CardContent>
-              </Card>
+              <div className="space-y-4">
+                {/* Q395b: no route but today's trip still open (route cleared mid-trip):
+                    the child check stays reachable, so End shift's switch to Run lands on it. */}
+                {noRouteOpenTrip && (
+                  <ChildCheckCard
+                    trip={noRouteOpenTrip}
+                    arriveHomebaseMutation={arriveHomebaseMutation}
+                    focus={childCheckFocus}
+                  />
+                )}
+                <Card>
+                  <CardContent className="p-6 text-center text-gray-600">
+                    Start your shift with a route to use Run.
+                  </CardContent>
+                </Card>
+              </div>
             )}
           </TabsContent>
 
@@ -2679,7 +2723,7 @@ export default function DriverDashboard() {
                       Choose your driver profile from the administration's driver management system
                     </p>
                     <FormControl>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                      <Select onValueChange={field.onChange} value={field.value}>
                         <SelectTrigger data-testid="select-driver">
                           <SelectValue placeholder="Choose which driver profile you are" />
                         </SelectTrigger>
@@ -2693,7 +2737,12 @@ export default function DriverDashboard() {
                                   </div>
                                   <div className="flex-1">
                                     <div className="font-medium flex items-center gap-2">
-                                      {driver.firstName} {driver.lastName}
+                                      {/* Q395b: a Driver + Admin sees their own item as "<first name> (you)" */}
+                                      {(user as any)?.role === "driver_admin" && driver.id === user?.id ? (
+                                        <>{driver.firstName} (you)</>
+                                      ) : (
+                                        <>{driver.firstName} {driver.lastName}</>
+                                      )}
                                       <span className="inline-flex items-center px-1.5 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800">
                                         Managed
                                       </span>
@@ -2953,6 +3002,8 @@ export default function DriverDashboard() {
               data-testid="button-safety-ok"
               onClick={() => {
                 setShowSafetyDialog(false);
+                // Q395b: check in as yourself by default.
+                checkInForm.reset({ ...CHECK_IN_DEFAULTS, driverId: user?.id ?? "" });
                 setShowCheckInDialog(true);
               }}
             >
