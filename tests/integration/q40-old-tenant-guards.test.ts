@@ -311,7 +311,7 @@ describe('Q134 no-company driver on duty on a no-company shift route', () => {
     }
   });
 
-  it('POST student-attendance for N.student → 404 "Route not found", no row written (red if isOutsideCallerTenant(user, route.companyId) is removed from the student-attendance route check)', async () => {
+  it('POST student-attendance for N.student → 404 "Route not found", no row written (red if isOutsideCallerTenant(user, shiftRoute.companyId) is removed from shiftRouteIfInTenant, used by the student-attendance route check)', async () => {
     try {
       const res = await driverNull.post('/api/student-attendance').send({ studentId: N.student, status: 'present' });
       expect(res.status).toBe(404);

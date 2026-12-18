@@ -280,7 +280,7 @@ describe('Q397a parent reads', () => {
 });
 
 describe('Q397a X-1 tenant checks on the changed paths', () => {
-  it('POST student-attendance in the PM run: a company-A driver on company B\'s route → 404, no row (red if isOutsideCallerTenant(user, route.companyId) is deleted)', async () => {
+  it('POST student-attendance in the PM run: a company-A driver on company B\'s route → 404, no row (red if isOutsideCallerTenant(user, shiftRoute.companyId) is deleted from shiftRouteIfInTenant, used by the student-attendance route check)', async () => {
     // Q399a1: the driver's own open PM trip makes this the PM run.
     await openTrip('pm', h.ids.companyA, driverOnBId);
     const res = await driverOnB.post(MARK).send({ studentId: h.ids.studentB, status: 'present' });
