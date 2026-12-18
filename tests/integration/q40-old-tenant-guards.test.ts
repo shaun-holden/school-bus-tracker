@@ -296,10 +296,10 @@ describe('Q128 GET /api/check-in/waiting/:routeId: which clause refuses', () => 
 // route answers like "no route": [] on the reads, 404 "Route not found" on the
 // write. Each case seeds the foreign rows and asserts them present first.
 const ROUTE_READS = ['/api/driver-route-students', '/api/driver-route-stops', '/api/driver-route-schools'] as const;
-const READ_CLAUSE = 'isOutsideCallerTenant(user, shiftRoute.companyId)';
+const READ_CLAUSE = 'isOutsideCallerTenant(user, shiftRoute.companyId) in shiftRouteIfInTenant';
 
 describe('Q134 no-company driver on duty on a no-company shift route', () => {
-  it(`driver-route-students|stops|schools → 200 [] though N.route has a student, a stop and a school link (red if ${READ_CLAUSE} is removed from driver-route-students|stops|schools)`, async () => {
+  it(`driver-route-students|stops|schools → 200 [] though N.route has a student, a stop and a school link (red if ${READ_CLAUSE} is removed, used by driver-route-students|stops|schools)`, async () => {
     expect((await h.db.select().from(users).where(eq(users.id, N.driver)))[0]).toMatchObject({ isOnDuty: true, assignedRouteId: N.route, companyId: null });
     expect((await h.db.select().from(students).where(eq(students.id, N.student)))[0].routeId).toBe(N.route);
     expect((await h.db.select().from(routeStops).where(eq(routeStops.id, N.stop)))[0].routeId).toBe(N.route);
@@ -324,7 +324,7 @@ describe('Q134 no-company driver on duty on a no-company shift route', () => {
 });
 
 describe('Q134 master impersonating company A, on duty with a stale company-B shift route (routeB)', () => {
-  it(`reads → 200 [] and POST student-attendance for studentB → 404 "Route not found", no row (red if ${READ_CLAUSE} is removed from driver-route-students|stops|schools, or isOutsideCallerTenant(user, route.companyId) from the student-attendance route check)`, async () => {
+  it(`reads → 200 [] and POST student-attendance for studentB → 404 "Route not found", no row (red if ${READ_CLAUSE} is removed, used by driver-route-students|stops|schools and the student-attendance route check)`, async () => {
     // The base harness seeds no routeSchools rows, so link routeB → schoolB.
     const [link] = await h.db.insert(routeSchools).values({ routeId: h.ids.routeB, schoolId: h.ids.schoolB, order: 0 }).returning({ id: routeSchools.id });
     try {
