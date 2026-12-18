@@ -796,8 +796,9 @@ export default function DriverDashboard() {
   const runAttendance = forRun(studentAttendanceData as DriverAttendanceRow[] | undefined, currentRun);
   // Q406: an open trip with no child check goes through the server's child-check flow instead of the warning.
   const skipOffDutyWarning = childCheckNeeded(noRouteOpenTrip);
-  // Q406: children still marked on the bus, over today's rows of BOTH runs (not the forRun list), each child once.
-  const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(studentAttendanceData as DriverAttendanceRow[] | undefined);
+  // Q406b: children still marked on the bus in the CURRENT run only (runAttendance, what the Students tab shows).
+  // An earlier run's rows can't be marked from this screen, so counting them would warn at every End Shift.
+  const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(runAttendance);
   const [confirmOffDuty, setConfirmOffDuty] = useState<number | null>(null);
   const runVisits = forRun(schoolVisits as DriverVisitRow[] | undefined, currentRun);
   const runCompletedStops = forRun(completedStops, currentRun);
