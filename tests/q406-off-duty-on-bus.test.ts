@@ -51,15 +51,6 @@ describe("Q406 countStillOnBus", () => {
     ).toBe(0);
   });
 
-  it("a morning child still on the bus counts at the end of the afternoon (both runs)", () => {
-    expect(
-      countStillOnBus([
-        { studentId: "a", status: "present", droppedOffAt: null },
-        { studentId: "a", status: "present", droppedOffAt: "2026-12-18T21:00:00.000Z" },
-      ]),
-    ).toBe(1);
-  });
-
   it("no list gives 0", () => {
     expect(countStillOnBus(undefined)).toBe(0);
     expect(countStillOnBus(null)).toBe(0);
@@ -71,11 +62,9 @@ describe("Q406 countStillOnBus", () => {
 });
 
 describe("Q406 driver dashboard", () => {
-  it("the count reads today's rows of both runs, not the forRun list (red if it counts one run)", () => {
-    expect(DRIVER).toContain(
-      "const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(studentAttendanceData as DriverAttendanceRow[] | undefined);",
-    );
-    expect(DRIVER).not.toMatch(/countStillOnBus\(runAttendance/);
+  it("Q406b: the count reads the current run's rows only (red if it goes back to both runs)", () => {
+    expect(DRIVER).toContain("const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(runAttendance);");
+    expect(DRIVER).not.toContain("countStillOnBus(studentAttendanceData");
     // Not between the duty mutation and toggleDutyStatus (q393/q395 read that span).
     const span = between(DRIVER, "const toggleDutyMutation = useMutation({", "const toggleDutyStatus = () => {");
     expect(span).not.toMatch(/stillOnBus|confirmOffDuty/);

@@ -1,7 +1,7 @@
 /**
  * Q406: how many children are still marked on the bus. "On the bus" = boarded
- * (status "present") and not yet dropped off. Pass today's rows of BOTH runs;
- * a child with a row in each run counts once. Count only, never names. Pure.
+ * (status "present") and not yet dropped off. Pass the current run's rows
+ * (Q406b); a child with two rows still counts once. Count only, never names. Pure.
  */
 export type OnBusRow = { studentId: string; status: string | null; droppedOffAt?: string | null };
 
