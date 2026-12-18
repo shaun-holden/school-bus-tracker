@@ -43,7 +43,8 @@ import { RouteSkipBanner } from "@/components/driver/RouteSkipBanner";
 import { RunView } from "@/components/driver/RunView";
 import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import type { Trip } from "@/lib/runStops";
-import { currentRunOf, forRun, isChildCheckError } from "@/lib/runStops";
+import { childCheckNeeded, currentRunOf, forRun, isChildCheckError } from "@/lib/runStops";
+import { countStillOnBus } from "@/lib/offDutyCheck";
 import { shiftRouteFirst } from "@/lib/driverRouteLabel";
 import { setKeepAwake } from "@/lib/keepAwake";
 
@@ -793,6 +794,11 @@ export default function DriverDashboard() {
   // Q399b2 (item 16): the two queries reply `unknown` (driverViewQuery / the default fetcher), so
   // they are narrowed here to the few fields this screen reads.
   const runAttendance = forRun(studentAttendanceData as DriverAttendanceRow[] | undefined, currentRun);
+  // Q406: an open trip with no child check goes through the server's child-check flow instead of the warning.
+  const skipOffDutyWarning = childCheckNeeded(noRouteOpenTrip);
+  // Q406: children still marked on the bus, over today's rows of BOTH runs (not the forRun list), each child once.
+  const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(studentAttendanceData as DriverAttendanceRow[] | undefined);
+  const [confirmOffDuty, setConfirmOffDuty] = useState<number | null>(null);
   const runVisits = forRun(schoolVisits as DriverVisitRow[] | undefined, currentRun);
   const runCompletedStops = forRun(completedStops, currentRun);
 
@@ -1154,7 +1160,8 @@ export default function DriverDashboard() {
       // Q392: going on duty shows the driving-safety popup first; its OK opens check-in
       setShowSafetyDialog(true);
     } else {
-      // Go off duty immediately
+      // Q406: children still on the bus → warn first (never block); "Go off duty anyway" goes on.
+      if (stillOnBus > 0) { setConfirmOffDuty(stillOnBus); return; }
       toggleDutyMutation.mutate(false);
     }
   };
@@ -3049,6 +3056,33 @@ export default function DriverDashboard() {
           </Form>
         </DialogContent>
       </Dialog>
+
+      {/* Q406: going off duty with children still on the bus: warn, never block */}
+      <AlertDialog open={confirmOffDuty !== null} onOpenChange={(open) => { if (!open) setConfirmOffDuty(null); }}>
+        <AlertDialogContent data-testid="dialog-off-duty-on-bus">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmOffDuty === 1 ? "1 child is still on the bus" : `${confirmOffDuty} children are still on the bus`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>Their parents haven't been told they're off the bus.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-12" data-testid="button-off-duty-stay" onClick={() => setConfirmOffDuty(null)}>
+              Mark them dropped off
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="h-12"
+              data-testid="button-off-duty-anyway"
+              onClick={() => {
+                toggleDutyMutation.mutate(false);
+                setConfirmOffDuty(null);
+              }}
+            >
+              Go off duty anyway
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Q392: driving-safety popup; only OK goes on to check-in */}
       <AlertDialog open={showSafetyDialog} onOpenChange={setShowSafetyDialog}>
