@@ -29,6 +29,9 @@ ios/App/App/GoogleService-Info.plist
 **/GoogleService-Info.plist
 # Google Play service account key
 fastlane/play-store-*.json
+# Firebase admin and other service-account keys (Q99): never commit
+*firebase-adminsdk*.json
+*service-account*.json
 *.aab
 # .NET settings files (the team kit's READER deny list names them; this project has none)
 appsettings*.json

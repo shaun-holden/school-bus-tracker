@@ -7,7 +7,7 @@
 # One-time prerequisites on the Mac:
 #   - CocoaPods installed (`brew install cocoapods`) — Capacitor's `cap sync` needs it
 #   - The "App" scheme shared in Xcode (Product > Scheme > Manage Schemes > check "Shared")
-#   - ASC_KEY_* env set (below); xcodebuild uses the key for signing — no Xcode sign-in needed
+#   - ASC_KEY_* env set (above); xcodebuild uses the key for signing — no Xcode sign-in needed
 #
 # Usage:
 #   npm run build && npx cap sync ios      # build the web bundle + sync it into iOS
@@ -17,10 +17,15 @@
 # Android extras (see android/keystore.properties.example):
 #   - android/keystore.properties present (release signing) — gitignored
 #   - PLAY_STORE_JSON_KEY env → path to the Google Play service-account JSON
+#   - Node 22 or later for the Capacitor copy step (the project pins 20): run the
+#     lane under Node 24, e.g. `nvm exec 24 fastlane android beta`
+#   - JAVA_HOME env → your JDK
 #   - the app's FIRST .aab must be uploaded manually in the Play Console; after
 #     that this lane automates internal-testing releases.
 
 require "shellwords"
+# The staging, Node and store-settings guards (tested by fastlane/test/guards_test.rb).
+require_relative "guards"
 
 default_platform(:ios)
 
@@ -28,59 +33,6 @@ WORKSPACE = "ios/App/App.xcworkspace"
 PROJECT   = "ios/App/App.xcodeproj"
 SCHEME    = "App"
 APP_ID    = "com.TopNotchTrainingCenter.SchoolBusTracker"
-
-# --- Staging guard (Q26/Q27) -------------------------------------------------
-# VITE_API_BASE_URL is baked into the web bundle at build time. A store build
-# made while pointed at staging would send real users to staging, so both
-# lanes refuse to ship one: an env check, plus a scan of the synced bundle.
-STAGING_PATTERN = /school-bus-tracker-staging|\.up\.railway\.app/
-
-# Repo root, whatever directory fastlane happens to run from.
-def repo_root
-  candidates = []
-  candidates << File.expand_path("..", __dir__) if __dir__
-  candidates << File.expand_path("..") << Dir.pwd
-  root = candidates.find { |d| File.exist?(File.join(d, "capacitor.config.ts")) }
-  UI.user_error!("Could not find the repo root (no capacitor.config.ts near #{Dir.pwd}).") unless root
-  root
-end
-
-def staging_fix_hint(platform)
-  "Fix: `unset VITE_API_BASE_URL` (and make sure it isn't in a local .env), then " \
-  "`npm run build && npx cap sync #{platform}` from the repo root, then re-run this lane."
-end
-
-def ensure_no_staging_env!(platform)
-  if ENV["VITE_API_BASE_URL"].to_s.strip != ""
-    UI.user_error!(
-      "VITE_API_BASE_URL is set (#{ENV["VITE_API_BASE_URL"]}). Store builds must use the " \
-      "production default. #{staging_fix_hint(platform)}"
-    )
-  end
-end
-
-# Fails if the env var is set, the synced bundle is missing/empty, or any file
-# in it mentions a staging/Railway URL. bundle_rel is relative to the repo root.
-def ensure_not_staging!(bundle_rel, platform)
-  ensure_no_staging_env!(platform)
-
-  bundle_dir = File.join(repo_root, bundle_rel)
-  files = Dir.glob(File.join(bundle_dir, "**", "*")).select { |f| File.file?(f) }
-  if files.empty?
-    UI.user_error!(
-      "No web bundle at #{bundle_rel}. Run `npm run build && npx cap sync #{platform}` first."
-    )
-  end
-
-  hits = files.select { |f| File.binread(f).match?(STAGING_PATTERN) }
-  unless hits.empty?
-    shown = hits.first(5).map { |f| f.sub("#{repo_root}/", "") }.join(", ")
-    UI.user_error!(
-      "The synced bundle points at staging (#{shown}). #{staging_fix_hint(platform)}"
-    )
-  end
-  UI.message("Staging guard: #{files.length} bundle files in #{bundle_rel}, no staging URL.")
-end
 
 platform :ios do
   desc "Build the app and upload a new build to TestFlight"
@@ -99,10 +51,14 @@ platform :ios do
     # `npx cap sync ios` last copied in. Refuse a staging bundle.
     ensure_not_staging!("ios/App/App/public", "ios")
 
+    # Q407: every store setting is checked before any build work, and read once.
+    asc_ids = require_env!(["ASC_KEY_ID", "ASC_ISSUER_ID"])
+    asc_key_path = require_env_files!(["ASC_KEY_FILEPATH"])["ASC_KEY_FILEPATH"]
+
     api_key = app_store_connect_api_key(
-      key_id: ENV.fetch("ASC_KEY_ID"),
-      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key_filepath: ENV.fetch("ASC_KEY_FILEPATH"),
+      key_id: asc_ids["ASC_KEY_ID"],
+      issuer_id: asc_ids["ASC_ISSUER_ID"],
+      key_filepath: asc_key_path,
       duration: 1200,
       set_spaceship_token: true
     )
@@ -133,9 +89,9 @@ platform :ios do
     # and app-store profile headlessly (no signed-in Xcode account). Only the .p8 PATH
     # and the key/issuer IDs reach the command line — never the key bytes.
     asc_xcodebuild_auth =
-      "-authenticationKeyPath #{ENV.fetch("ASC_KEY_FILEPATH").shellescape} " \
-      "-authenticationKeyID #{ENV.fetch("ASC_KEY_ID").shellescape} " \
-      "-authenticationKeyIssuerID #{ENV.fetch("ASC_ISSUER_ID").shellescape}"
+      "-authenticationKeyPath #{asc_key_path.shellescape} " \
+      "-authenticationKeyID #{asc_ids["ASC_KEY_ID"].shellescape} " \
+      "-authenticationKeyIssuerID #{asc_ids["ASC_ISSUER_ID"].shellescape}"
 
     build_app(
       workspace: WORKSPACE,
@@ -198,6 +154,12 @@ end
 platform :android do
   desc "Build the release AAB and upload to Play Store internal testing"
   lane :beta do
+    # Q407: check Node, the Play key and JAVA_HOME before any build work, so the
+    # lane stops at once with a plain message instead of half way through.
+    ensure_node_22!
+    play_json_key = require_env_files!(["PLAY_STORE_JSON_KEY"])["PLAY_STORE_JSON_KEY"]
+    ensure_java_home!
+
     # Guard: refuse before building if the bundle would be pointed at staging.
     ensure_no_staging_env!("android")
 
@@ -221,7 +183,6 @@ platform :android do
 
     # Resolve the next versionCode from the highest already on Google Play, so we
     # never hand-bump android/app/build.gradle and never reuse a versionCode.
-    play_json_key = ENV.fetch("PLAY_STORE_JSON_KEY")
     tracks_to_check = ["production", "internal", "beta", "alpha"]
     existing_codes = []
     tracks_to_check.each do |t|
@@ -272,7 +233,7 @@ platform :android do
       package_name: APP_ID,
       track: "internal",
       aab: "android/app/build/outputs/bundle/release/app-release.aab",
-      json_key: ENV.fetch("PLAY_STORE_JSON_KEY"),
+      json_key: play_json_key,
       skip_upload_metadata: true,
       skip_upload_images: true,
       skip_upload_screenshots: true,
