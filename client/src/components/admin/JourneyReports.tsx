@@ -41,6 +41,12 @@ function latestEndDate(start: string): string | undefined {
   return isValid(d) ? format(addDays(d, JOURNEY_MAX_RANGE_DAYS - 1), "yyyy-MM-dd") : undefined;
 }
 
+/** Q403: the earliest start date for this end (end - 91 days = 92 days in all); undefined while the end is blank. */
+export function earliestStartDate(end: string): string | undefined {
+  const d = parseISO(end);
+  return isValid(d) ? format(subDays(d, JOURNEY_MAX_RANGE_DAYS - 1), "yyyy-MM-dd") : undefined;
+}
+
 interface JourneyResponse {
   journeys: BusJourney[];
   timezone: string;
@@ -188,6 +194,7 @@ export function JourneyReports() {
                 id="startDate"
                 type="date"
                 value={startDate}
+                min={earliestStartDate(endDate)}
                 max={endDate}
                 onChange={(e) => setStartDate(e.target.value)}
                 className="w-40"

@@ -186,19 +186,26 @@ describe('Q399a2 journeys report: more checks', () => {
 
   it('no dates: journeys at local noon today and 7 days ago are in, 8 days ago is out (8 local days, today included)', async () => {
     const tz = 'America/Chicago';
-    const today = tripLocalDate(tz);
-    const at = (n: number) => zonedWall(tz, plusDays(today, -n), 12).toISOString();
-    const t0 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(0) });
-    const t7 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(7) });
-    const t8 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(8) });
-    try {
-      const res = await adminA.get(URL);
-      expect(res.status).toBe(200);
-      expect(ids(res)).toContain(t0);
-      expect(ids(res)).toContain(t7);
-      expect(ids(res)).not.toContain(t8);
-    } finally {
-      for (const id of [t0, t7, t8]) await h.db.delete(busJourneys).where(eq(busJourneys.id, id));
+    // Q403: the server takes its own "today" at request time. If the Chicago
+    // day changed while this ran, the rows were built for the wrong day: run
+    // once more (a second change within seconds can't happen).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = tripLocalDate(tz);
+      const at = (n: number) => zonedWall(tz, plusDays(before, -n), 12).toISOString();
+      const t0 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(0) });
+      const t7 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(7) });
+      const t8 = await insertJourney({ companyId: h.ids.companyA, busId: h.ids.busA, at: at(8) });
+      try {
+        const res = await adminA.get(URL);
+        if (tripLocalDate(tz) !== before && attempt === 0) continue;
+        expect(res.status).toBe(200);
+        expect(ids(res)).toContain(t0);
+        expect(ids(res)).toContain(t7);
+        expect(ids(res)).not.toContain(t8);
+        return;
+      } finally {
+        for (const id of [t0, t7, t8]) await h.db.delete(busJourneys).where(eq(busJourneys.id, id));
+      }
     }
   });
 
@@ -212,7 +219,7 @@ describe('Q399a2 journeys report: more checks', () => {
     expect((await driverAdmin.get(q)).status).toBe(200);
   });
 
-  it('an impersonating master gets 200 with only company A\'s rows; a master not impersonating gets 400 (red if the handler reads the master\'s own row)', async () => {
+  it('an impersonating master gets 200 with only company A\'s rows; a master not impersonating gets 403 (red if the handler reads the master\'s own row)', async () => {
     const q = `${URL}?startDate=2026-04-14&endDate=2026-04-14`;
     const masterImp = await h.loginAs('master');
     expect((await masterImp.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({})).status).toBe(200);

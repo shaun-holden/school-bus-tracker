@@ -52,6 +52,23 @@ function zoneCase(): { zone: string; onLocal: Date; utcOnly: Date } {
   return c;
 }
 
+/** The UTC instant whose wall time in `tz` is the given YYYY-MM-DD at hh:00 (copied from q396). */
+function zonedWall(tz: string, ymd: string, hh: number): Date {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const target = Date.UTC(y, m - 1, d, hh, 0, 0);
+  let guess = target;
+  for (let i = 0; i < 3; i++) {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', {
+        timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      }).formatToParts(new Date(guess)).map((p) => [p.type, p.value]),
+    );
+    const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+    guess -= wall - target;
+  }
+  return new Date(guess);
+}
+
 const setZoneA = (zone: string) => h.db.update(companies).set({ timezone: zone }).where(eq(companies.id, h.ids.companyA));
 
 beforeAll(async () => {
@@ -83,6 +100,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   await setZoneA(CHICAGO);
+  await h.db.update(companies).set({ timezone: CHICAGO }).where(eq(companies.id, h.ids.companyB));
   for (const t of [routeStopCompletions, studentCheckIns, studentAttendance, tripEvents]) await h.db.delete(t);
   await h.db.delete(trips);
 });
@@ -169,19 +187,25 @@ describe('Q56b the child\'s school day for a NULL-company parent', () => {
   });
 
   it('check-in status with a child in A and a child in B: both are returned, each by its own school\'s day (red if one zone is used for all children)', async () => {
-    const c = zoneCase();
-    await setZoneA(c.zone);
-    // B stays America/Chicago: its row at local noon today there.
-    const chicagoToday = tripLocalDate(CHICAGO);
-    const [y, m, d] = chicagoToday.split('-').map(Number);
-    let bNoon = Date.UTC(y, m - 1, d, 12);
-    for (let i = 0; i < 3; i++) {
-      const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: CHICAGO, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit' })
-        .formatToParts(new Date(bNoon)).map((x) => [x.type, x.value]));
-      bNoon -= Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour) - Date.UTC(y, m - 1, d, 12);
-    }
-    const aRow = await checkIn(h.ids.studentA, h.ids.companyA, c.onLocal);
-    const bRow = await checkIn(h.ids.studentB, h.ids.companyB, new Date(bNoon));
+    // Q403: A on UTC+14 and B on UTC-11 are 25 hours apart, so their local
+    // days always differ. Each row is on its own school's today but NOT on the
+    // other school's today, so one school's zone for all children drops a row.
+    // (Its today and the other's overlap for 23 hours, so a row can't always
+    // also miss the UTC today; the parent's-zone case is the test above.)
+    const A = 'Pacific/Kiritimati';
+    const B = 'Pacific/Pago_Pago';
+    await setZoneA(A);
+    await h.db.update(companies).set({ timezone: B }).where(eq(companies.id, h.ids.companyB));
+    const localDay = (tz: string, t: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(t);
+    const pick = (own: string, other: string): Date => {
+      for (let hh = 0; hh < 24; hh++) {
+        const t = zonedWall(own, tripLocalDate(own), hh);
+        if (localDay(other, t) !== tripLocalDate(other)) return t;
+      }
+      throw new Error('no splitting hour found');
+    };
+    const aRow = await checkIn(h.ids.studentA, h.ids.companyA, pick(A, B));
+    const bRow = await checkIn(h.ids.studentB, h.ids.companyB, pick(B, A));
     const res = await nullParent.get('/api/check-in/status');
     expect(res.status).toBe(200);
     const got = (res.body as { id: string; studentId: string }[]);
