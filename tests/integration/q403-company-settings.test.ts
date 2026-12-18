@@ -74,7 +74,8 @@ describe('Q403 the route uses the probe', () => {
     const res = await adminA.patch(URL).send({ timezone: 'America/Denver' });
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ message: 'Failed to update company' });
-    expect(err.mock.calls.filter((c) => c[0] === 'Error updating company:')).toHaveLength(1);
+    // Q405: the route no longer logs a fixed word; isKnownPgZone logs the code (mocked here).
+    expect(err.mock.calls.filter((c) => c[0] === 'Error updating company:')).toHaveLength(0);
     expect((await companyRow(h.ids.companyA)).timezone).toBe(START);
   });
 
@@ -90,7 +91,7 @@ describe('Q403 the body schema', () => {
   it('a 501-character homebase → 400 and nothing saved; 500 characters → 200 (red if the 500-character limit is dropped)', async () => {
     const long = await adminA.patch(URL).send({ homebaseAddress: 'x'.repeat(501) });
     expect(long.status).toBe(400);
-    expect(long.body).toEqual({ message: 'Check the homebase address (500 characters at most)' });
+    expect(long.body).toEqual({ message: 'Check the homebase address (500 characters at most)', field: 'homebaseAddress' });
     expect((await companyRow(h.ids.companyA)).homebaseAddress).toBe(startHomebaseA);
     const max = await adminA.patch(URL).send({ homebaseAddress: 'y'.repeat(500) });
     expect(max.status).toBe(200);
