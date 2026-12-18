@@ -139,6 +139,20 @@ function getStatusBadgeVariant(status: string) {
   }
 }
 
+/**
+ * Q150b: the pop-up status badge. A stale bus is the grey outline (Q399b2);
+ * otherwise the status variant. Only an outline badge (idle) gets dark text, so
+ * the filled variants keep their own white-on-colour text.
+ */
+function popupStatusBadge(
+  status: string,
+  isStale: boolean,
+): { variant: "default" | "secondary" | "destructive" | "outline"; className: string | undefined } {
+  const variant = isStale ? "outline" : getStatusBadgeVariant(status);
+  const className = isStale ? "bg-gray-100 text-gray-700 border-gray-300" : variant === "outline" ? "text-gray-700" : undefined;
+  return { variant, className };
+}
+
 function formatLastUpdated(dateString: string | null | undefined): string {
   if (!dateString) return 'Unknown';
   const date = new Date(dateString);
@@ -201,7 +215,7 @@ export function BusTrackingMap({
             icon={getBusIcon(bus.status)}
           >
             <Popup>
-              <div className="p-2 min-w-[200px]">
+              <div className="p-2 min-w-[200px] text-gray-900">
                 <div className="flex items-center gap-2 mb-2">
                   <Bus className="w-5 h-5 text-blue-600" />
                   <span className="font-bold text-lg">Bus #{bus.busNumber}</span>
@@ -210,11 +224,8 @@ export function BusTrackingMap({
                 <div className="space-y-2 text-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-gray-600">Status:</span>
-                    {/* Q399b2 (item 12): a stale bus gets the grey outline (as on the parent card), not the status colour */}
-                    <Badge
-                      variant={isStale ? "outline" : (getStatusBadgeVariant(bus.status) as any)}
-                      className={isStale ? "bg-gray-100 text-gray-700 border-gray-300" : undefined}
-                    >
+                    {/* Q399b2 (item 12): a stale bus gets the grey outline (as on the parent card), not the status colour; Q150b: dark text only on an outline badge */}
+                    <Badge {...popupStatusBadge(bus.status, isStale)}>
                       {isStale ? "Not updating" : bus.status.replace('_', ' ')}
                     </Badge>
                   </div>

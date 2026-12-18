@@ -44,8 +44,11 @@ export default function Navigation() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between items-center h-16">
           <div className="flex items-center min-w-0 flex-1">
-            <i className="fas fa-bus text-white text-2xl mr-3 shrink-0"></i>
-            <h1 className="text-white text-lg sm:text-xl font-semibold truncate min-w-0">SchoolBus Tracker</h1>
+            {/* Q150: tapping the bus icon or the title goes home (each role's dashboard is "/") */}
+            <Link href="/" aria-label="Home" className="flex items-center min-w-0 min-h-11" data-testid="link-home">
+              <i className="fas fa-bus text-white text-2xl mr-3 shrink-0"></i>
+              <h1 className="text-white text-lg sm:text-xl font-semibold truncate min-w-0">SchoolBus Tracker</h1>
+            </Link>
             {user?.role && (
               <span className="hidden min-[380px]:inline-flex shrink-0 ml-2 sm:ml-4 px-2 py-1 bg-white/20 text-white text-sm rounded-md">
                 {formatRole(user.role)}
