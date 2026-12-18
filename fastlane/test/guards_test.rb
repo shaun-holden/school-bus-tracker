@@ -5,6 +5,8 @@
 require "minitest/autorun"
 require "tmpdir"
 require "fileutils"
+require "open3"
+require "rbconfig"
 
 # Stand-in for fastlane's UI: user_error! raises, message does nothing.
 module UI
@@ -143,5 +145,19 @@ class GuardsTest < Minitest::Test
   def test_vite_api_base_url_set_stops
     ENV["VITE_API_BASE_URL"] = "https://made-up.example.test"
     assert_stops(/VITE_API_BASE_URL is set/) { ensure_no_staging_env!("android") }
+  end
+
+  # --- Q407b: the real loading shape (separate process, no stand-in UI) ---
+  def load_shape(mode)
+    out, _status = Open3.capture2e(RbConfig.ruby, File.join(__dir__, "load_shape.rb"), mode)
+    out.strip
+  end
+
+  def test_loaded_with_only_fastlane_ui_raises_through_fastlane_ui_not_name_error
+    assert_equal "FASTLANE_UI", load_shape("fastlane")
+  end
+
+  def test_fastlane_ui_wins_over_a_top_level_ui
+    assert_equal "FASTLANE_UI", load_shape("both")
   end
 end
