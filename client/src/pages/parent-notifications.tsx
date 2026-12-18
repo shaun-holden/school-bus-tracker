@@ -34,13 +34,13 @@ export default function ParentNotifications() {
   }
 
   return (
-    <div className="font-inter bg-background text-gray-800 min-h-screen safe-area-page-below-nav">
+    <div className="font-inter bg-background text-foreground min-h-screen safe-area-page-below-nav">
       <Navigation />
       
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
         <div className="flex items-center gap-4 mb-6">
           <Link href="/parent">
-            <Button variant="ghost" size="sm">
+            <Button variant="outline" size="sm">
               <ArrowLeft className="w-4 h-4 mr-2" />
               Back to Dashboard
             </Button>

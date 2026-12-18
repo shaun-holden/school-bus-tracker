@@ -78,7 +78,7 @@ export default function ParentDashboard() {
   }
 
   return (
-    <div className="font-inter bg-background text-gray-800 min-h-screen safe-area-page-below-nav">
+    <div className="font-inter bg-background text-foreground min-h-screen safe-area-page-below-nav">
       <Navigation />
 
       {/* Q297/Q297b: pull down at the top of the page refetches every query

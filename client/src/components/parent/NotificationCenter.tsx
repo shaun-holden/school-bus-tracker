@@ -107,7 +107,7 @@ export function NotificationCenter() {
     <Card className="border-2 shadow-lg">
       <CardHeader className="bg-gradient-to-r from-yellow-50 to-orange-50 border-b">
         <div className="flex items-center justify-between">
-          <CardTitle className="flex items-center text-xl">
+          <CardTitle className="flex items-center text-xl text-gray-900">
             <div className="relative">
               <Bell className="w-6 h-6 mr-3 text-yellow-600" />
               {(unreadCount?.unreadCount || 0) > 0 && (
@@ -172,7 +172,7 @@ export function NotificationCenter() {
                               <span className={`font-semibold ${notification.isRead ? 'text-gray-600' : 'text-gray-900'}`}>
                                 {notification.title}
                               </span>
-                              <Badge variant="outline" className="text-xs capitalize">
+                              <Badge variant="outline" className="text-xs capitalize text-gray-700 border-gray-300">
                                 {notification.type.replace(/_/g, " ")}
                               </Badge>
                               {!notification.isRead && (

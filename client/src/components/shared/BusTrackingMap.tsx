@@ -201,7 +201,7 @@ export function BusTrackingMap({
             icon={getBusIcon(bus.status)}
           >
             <Popup>
-              <div className="p-2 min-w-[200px]">
+              <div className="p-2 min-w-[200px] text-gray-900">
                 <div className="flex items-center gap-2 mb-2">
                   <Bus className="w-5 h-5 text-blue-600" />
                   <span className="font-bold text-lg">Bus #{bus.busNumber}</span>
@@ -213,7 +213,7 @@ export function BusTrackingMap({
                     {/* Q399b2 (item 12): a stale bus gets the grey outline (as on the parent card), not the status colour */}
                     <Badge
                       variant={isStale ? "outline" : (getStatusBadgeVariant(bus.status) as any)}
-                      className={isStale ? "bg-gray-100 text-gray-700 border-gray-300" : undefined}
+                      className={isStale ? "bg-gray-100 text-gray-700 border-gray-300" : "text-gray-700"}
                     >
                       {isStale ? "Not updating" : bus.status.replace('_', ' ')}
                     </Badge>
