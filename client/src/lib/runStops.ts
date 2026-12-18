@@ -335,6 +335,22 @@ export function studentsWithNoStop<T extends RunStudent>(
   return (Array.isArray(students) ? students : []).filter((s) => !s.stopId || !ids.has(s.stopId));
 }
 
+/** Q404: shown when the open trip went away because its day ended (no one closed it). */
+export const DAY_ENDED_TEXT = "Yesterday's trip was left open. Start a new run when you're driving.";
+
+/**
+ * Q404: which notice to show when the open trip goes away. null = the driver
+ * closed it; "day" = the trip was from an earlier day; "office" = otherwise.
+ */
+export function closedNoticeKind(
+  lastDate: string | null | undefined,
+  today: string,
+  closedAt: string | null | undefined,
+): "office" | "day" | null {
+  if (closedAt) return null;
+  return lastDate && lastDate !== today ? "day" : "office";
+}
+
 /** The phone's calendar day as YYYY-MM-DD. */
 export function localDateString(now: Date = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");

@@ -30,6 +30,8 @@ import {
   firstNameLabels,
   firstOpenIndex,
   forRun,
+  closedNoticeKind,
+  DAY_ENDED_TEXT,
   localDateString,
   missedTimeToIso,
   readRunChoice,
@@ -124,15 +126,25 @@ export function RunView(props: RunViewProps) {
 
   // Q399b2 (item 9): the open trip went away and the driver didn't close it (the
   // office did, or the night sweep). trips/current then answers { trip: null }.
+  // Q404: a trip from an earlier day went away because the day ended, not the office.
   const lastTripIdRef = useRef<string | null>(null);
+  const lastTripDateRef = useRef<string | null>(null);
   const [officeClosed, setOfficeClosed] = useState(false);
+  const [dayEnded, setDayEnded] = useState(false);
   useEffect(() => {
     if (trip) {
+      // Q404: a new trip (from another device or tab) drops an old "Trip closed" time.
+      if (lastTripIdRef.current !== trip.id) setClosedAt(null);
       lastTripIdRef.current = trip.id;
+      lastTripDateRef.current = trip.localDate;
       setOfficeClosed(false);
+      setDayEnded(false);
     } else if (lastTripIdRef.current) {
+      const kind = closedNoticeKind(lastTripDateRef.current, localDateString(), closedAt);
       lastTripIdRef.current = null;
-      if (!closedAt) setOfficeClosed(true);
+      lastTripDateRef.current = null;
+      if (kind === "day") setDayEnded(true);
+      else if (!closedAt) setOfficeClosed(true);
     }
   }, [trip?.id, closedAt]);
 
@@ -146,6 +158,7 @@ export function RunView(props: RunViewProps) {
     onSuccess: (reply: { trip?: Trip }) => {
       setClosedAt(null);
       setOfficeClosed(false);
+      setDayEnded(false);
       if (reply?.trip) queryClient.setQueryData(TRIP_KEY, { trip: reply.trip });
       void refetchTrip();
     },
@@ -155,6 +168,7 @@ export function RunView(props: RunViewProps) {
         const open = tripFromOpenError(err);
         setClosedAt(null);
         setOfficeClosed(false);
+        setDayEnded(false);
         if (open) queryClient.setQueryData(TRIP_KEY, { trip: open });
         void refetchTrip();
         return;
@@ -398,6 +412,11 @@ export function RunView(props: RunViewProps) {
               {OFFICE_CLOSED_TEXT}
             </p>
           )}
+          {!trip && dayEnded && (
+            <p className="text-center text-sm text-amber-700" data-testid="text-trip-day-ended">
+              {DAY_ENDED_TEXT}
+            </p>
+          )}
           {!trip && !tripError && (
             <Button
               className="w-full h-16 text-lg bg-blue-600 hover:bg-blue-700 text-white"
@@ -423,7 +442,6 @@ export function RunView(props: RunViewProps) {
             item={item}
             status={status}
             tripOpen={!!trip}
-            officeClosed={officeClosed}
             children={childrenAt(item)}
             arriving={isArriving(item)}
             leaving={isLeaving(item)}
@@ -497,6 +515,8 @@ export function RunView(props: RunViewProps) {
           focus={props.childCheckFocus}
           onArrived={() => {
             setClosedAt(new Date().toISOString());
+            // Q404: a poll that landed first may have flagged the office; the driver closed it.
+            setOfficeClosed(false);
             // Q393n2: after the AM trip, the next run is PM.
             if (run === "am") pickRun("pm");
           }}

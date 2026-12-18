@@ -1658,7 +1658,7 @@ export default function DriverDashboard() {
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                       {routeStudents.map((student: any) => {
-                        const attendance = runAttendance.find((att: any) => att.studentId === student.id) ?? null;
+                        const attendance = runAttendance.find((att) => att.studentId === student.id) ?? null;
                         const isMarked = !!attendance;
                         const dropState = dropoffState(attendance);
                         const isDroppingOff =
@@ -1691,7 +1691,7 @@ export default function DriverDashboard() {
                               <Badge 
                                 variant="outline"
                                 className={(() => {
-                                  const attendance = runAttendance.find((att: any) => att.studentId === student.id) ?? null;
+                                  const attendance = runAttendance.find((att) => att.studentId === student.id) ?? null;
                                   return attendance?.status === "present" 
                                     ? "bg-green-100 text-green-700 border-green-200" 
                                     : attendance?.status === "absent" 
@@ -1700,7 +1700,7 @@ export default function DriverDashboard() {
                                 })()}
                               >
                                 {(() => {
-                                  const attendance = runAttendance.find((att: any) => att.studentId === student.id) ?? null;
+                                  const attendance = runAttendance.find((att) => att.studentId === student.id) ?? null;
                                   return attendance?.status ? attendance.status.toUpperCase() : "PENDING";
                                 })()}
                               </Badge>
@@ -2255,7 +2255,7 @@ export default function DriverDashboard() {
                         <div className="grid gap-4">
                           {/* School Stops */}
                           {Array.isArray(routeSchools) && routeSchools.map((school: any, index: number) => {
-                            const schoolVisit = runVisits.find((visit: any) => visit.schoolId === school.id) ?? null;
+                            const schoolVisit = runVisits.find((visit) => visit.schoolId === school.id) ?? null;
                             const isDeparted = schoolVisit?.departedAt;
 
                             // Hide departed stops

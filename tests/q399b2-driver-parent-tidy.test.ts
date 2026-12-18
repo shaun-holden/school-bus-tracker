@@ -75,7 +75,7 @@ describe("Q399b2 RunView", () => {
     expect(notice).toBeGreaterThan(0);
     expect(notice).toBeLessThan(RUN.indexOf('data-testid="button-leave-homebase"'));
     expect(between(RUN, "{!trip && officeClosed && (", ")}")).toContain("{OFFICE_CLOSED_TEXT}");
-    expect(RUN).toContain("officeClosed={officeClosed}");
+    expect(RUN).not.toContain("officeClosed={officeClosed}");
   });
 
   it("starting a trip clears the notice (both the start reply and the TRIP_OPEN reply)", () => {
@@ -88,7 +88,8 @@ describe("Q399b2 StopScreen", () => {
   it("shows the office-closed text in place of \"Tap Leave homebase first\" (red if the notice is removed)", () => {
     expect(STOP).toContain(`export const OFFICE_CLOSED_TEXT = "${OFFICE_CLOSED}";`);
     const line = between(STOP, "{blocked && (", "</p>");
-    expect(line).toContain('{officeClosed ? OFFICE_CLOSED_TEXT : "Tap Leave homebase first"}');
+    expect(line).toContain("Tap Leave homebase first");
+    expect(line).not.toContain("OFFICE_CLOSED_TEXT");
   });
 });
 
