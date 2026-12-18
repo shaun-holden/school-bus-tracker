@@ -1458,8 +1458,9 @@ export default function DriverDashboard() {
               <div className="flex items-center">
                 <Users className="h-8 w-8 text-blue-600" />
                 <div className="ml-4">
-                  <p className="text-2xl font-semibold">{Array.isArray(students) ? students.length : 0}</p>
-                  <p className="text-gray-600">Total Students</p>
+                  {/* Q162: the students on this shift route, the same list as the Students tab */}
+                  <p className="text-2xl font-semibold">{Array.isArray(routeStudents) ? routeStudents.length : 0}</p>
+                  <p className="text-gray-600">Route Students</p>
                 </div>
               </div>
             </CardContent>
