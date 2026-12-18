@@ -1915,7 +1915,8 @@ export class DatabaseStorage implements IStorage {
         eq(studentAttendance.routeId, routeId),
         onLocalDay(studentAttendance.attendanceDate, timezone, dateString)
       ))
-      .orderBy(asc(studentAttendance.createdAt));
+      // Newest first, so an old store app's .find sees the current run's row (Q408).
+      .orderBy(desc(studentAttendance.createdAt));
     return attendance;
   }
 
