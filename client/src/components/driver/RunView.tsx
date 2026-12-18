@@ -27,6 +27,7 @@ import {
   buildRunOrder,
   clockTime,
   conflictCode,
+  currentRunOf,
   firstNameLabels,
   firstOpenIndex,
   forRun,
@@ -286,6 +287,12 @@ export function RunView(props: RunViewProps) {
 
   const [confirmSkip, setConfirmSkip] = useState<RunItem | null>(null);
 
+  // Q401: the school-zone run from the trip read (server's currentRun). Leave homebase
+  // on the other run asks first; a late morning run after noon is real, so never block.
+  const expectedRun = currentRunOf(tripData);
+  const [confirmRun, setConfirmRun] = useState<RunKind | null>(null);
+  const runWord = (r: RunKind) => (r === "am" ? "morning" : "afternoon");
+
   const onChild = (studentId: string, action: ChildAction) => {
     if (action === "dropoff") props.dropoffMutation.mutate({ studentId });
     else props.markAttendanceMutation.mutate({ studentId, status: action });
@@ -420,7 +427,7 @@ export function RunView(props: RunViewProps) {
           {!trip && !tripError && (
             <Button
               className="w-full h-16 text-lg bg-blue-600 hover:bg-blue-700 text-white"
-              onClick={() => startTrip.mutate(run)}
+              onClick={() => (run !== expectedRun ? setConfirmRun(run) : startTrip.mutate(run))}
               disabled={startTrip.isPending}
               data-testid="button-leave-homebase"
             >
@@ -522,6 +529,41 @@ export function RunView(props: RunViewProps) {
           }}
         />
       )}
+
+      {/* Q401: the chosen run doesn't match the time of day: ask, never block */}
+      <AlertDialog open={confirmRun !== null} onOpenChange={(open) => { if (!open) setConfirmRun(null); }}>
+        <AlertDialogContent data-testid="dialog-run-time">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {`It's ${expectedRun === "pm" ? "afternoon" : "morning"}. Start the ${confirmRun === "am" ? "morning" : "afternoon"} run?`}
+            </AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-12" data-testid="button-run-time-cancel">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="h-12"
+              data-testid="button-run-time-expected"
+              onClick={() => {
+                pickRun(expectedRun);
+                startTrip.mutate(expectedRun);
+                setConfirmRun(null);
+              }}
+            >
+              Start {runWord(expectedRun)} run
+            </AlertDialogAction>
+            <AlertDialogAction
+              className="h-12"
+              data-testid="button-run-time-chosen"
+              onClick={() => {
+                if (confirmRun) startTrip.mutate(confirmRun);
+                setConfirmRun(null);
+              }}
+            >
+              Start {confirmRun ? runWord(confirmRun) : ""} run
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Skip confirm (H) */}
       <AlertDialog open={!!confirmSkip} onOpenChange={(open) => { if (!open) setConfirmSkip(null); }}>
