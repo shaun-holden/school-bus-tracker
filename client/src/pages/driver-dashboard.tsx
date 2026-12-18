@@ -44,6 +44,7 @@ import { RunView } from "@/components/driver/RunView";
 import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import type { Trip } from "@/lib/runStops";
 import { currentRunOf, forRun, isChildCheckError } from "@/lib/runStops";
+import { shiftRouteFirst } from "@/lib/driverRouteLabel";
 import { setKeepAwake } from "@/lib/keepAwake";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
@@ -1957,21 +1958,26 @@ export default function DriverDashboard() {
           {/* Overview Tab */}
           <TabsContent value="overview">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Current Route Status */}
+              {/* Q161: My routes. On duty, the shift route is first and marked "Today"; the other usual routes stay listed. */}
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center">
                     <MapPin className="w-5 h-5 mr-2" />
-                    Current Route Status
+                    My routes
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
                   {assignedRoutes.length > 0 ? (
                     <div className="space-y-4">
-                      {assignedRoutes.map((route: any, index: number) => (
+                      {shiftRouteFirst(assignedRoutes, isOnDuty ? assignedRouteId : null).map((route: any, index: number) => (
                         <div key={route.id} className="space-y-4">
                           <div className="flex justify-between items-center">
-                            <span className="font-medium">{route.name}</span>
+                            <span className="font-medium flex items-center gap-2">
+                              {route.name}
+                              {isOnDuty && route.id === assignedRouteId && (
+                                <Badge className="bg-blue-100 text-blue-800" data-testid={`badge-route-today-${route.id}`}>Today</Badge>
+                              )}
+                            </span>
                             <Badge variant="secondary" className={route.isActive ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-800"}>
                               {route.isActive ? "Active" : "Inactive"}
                             </Badge>
