@@ -259,7 +259,7 @@ function RouteStopCount({ routeId, students }: { routeId: string; students?: unk
       )}
       {offRouteCount > 0 && (
         <Badge variant="outline" className="ml-1 border-amber-300 bg-amber-50 text-amber-800" data-testid={`badge-route-off-school-${routeId}`}>
-          {offRouteCount} {offRouteCount === 1 ? "student's" : "students'"} school not on this route
+          {offRouteCount} {offRouteCount === 1 ? "student" : "students"} at a school not on this route
         </Badge>
       )}
     </div>
@@ -2980,10 +2980,11 @@ export default function AdminDashboard() {
     retry: false,
   });
   // Q389 (T1): students on the open route whose school isn't on it. A warning only: saving is unchanged.
-  const editRouteOffSchools = editingRoute?.id
+  // Q404: wait for the schools list, so the names never flash as "Unknown school".
+  const editRouteOffSchools = editingRoute?.id && Array.isArray(schools)
     ? offRouteSchools(
         studentsOffRoute(students as CheckStudent[] | undefined, editingRoute.id, routeSchoolIdsOf(routeSchools)),
-        Array.isArray(schools) ? schools : null,
+        schools,
       )
     : [];
   const editRouteOffCount = editRouteOffSchools.reduce((n, s) => n + s.count, 0);

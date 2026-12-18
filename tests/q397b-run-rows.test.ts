@@ -127,7 +127,7 @@ describe("Q397b screens use the rows of their run", () => {
     expect(DRIVER).toContain("const runAttendance = forRun(studentAttendanceData as");
     expect(DRIVER).not.toMatch(/readRunChoice|chosenRun/);
     const students = between(DRIVER, '<TabsContent value="students">', "</TabsContent>");
-    expect(students.split("runAttendance.find((att: any) => att.studentId === student.id)").length - 1).toBe(3);
+    expect(students.split("runAttendance.find((att) => att.studentId === student.id)").length - 1).toBe(3);
     expect(students).not.toContain("studentAttendanceData.find");
   });
 
@@ -135,7 +135,7 @@ describe("Q397b screens use the rows of their run", () => {
     expect(DRIVER).toContain("const runVisits = forRun(schoolVisits as");
     expect(DRIVER).toContain("const runCompletedStops = forRun(completedStops, currentRun);");
     const routes = between(DRIVER, '<TabsContent value="routes">', '<TabsContent value="assignments">');
-    expect(routes).toContain("runVisits.find((visit: any) => visit.schoolId === school.id)");
+    expect(routes).toContain("runVisits.find((visit) => visit.schoolId === school.id)");
     expect(routes).toContain("runCompletedStops.some((cs: any) => cs.routeStopId === stop.id)");
     expect(routes).not.toMatch(/schoolVisits\.find|completedStops\.some/);
   });
