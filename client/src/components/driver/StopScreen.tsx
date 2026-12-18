@@ -26,7 +26,6 @@ export function StopScreen({
   item,
   status,
   tripOpen,
-  officeClosed = false,
   children,
   arriving,
   leaving,
@@ -41,8 +40,6 @@ export function StopScreen({
   item: RunItem;
   status: StopStatus;
   tripOpen: boolean;
-  /** Q399b2: the trip was closed by the office, not the driver (replaces "Tap Leave homebase first"). */
-  officeClosed?: boolean;
   children: StopChild[];
   arriving: boolean;
   leaving: boolean;
@@ -184,7 +181,7 @@ export function StopScreen({
 
         {blocked && (
           <p className="text-sm text-center text-gray-600" data-testid="text-stop-blocked">
-            {officeClosed ? OFFICE_CLOSED_TEXT : "Tap Leave homebase first"}
+            Tap Leave homebase first
           </p>
         )}
       </CardContent>
