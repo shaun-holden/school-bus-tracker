@@ -65,8 +65,20 @@ describe("Q150 map pop-up", () => {
     expect(popup).toContain('<div className="p-2 min-w-[200px] text-gray-900">');
   });
 
-  it("a non-stale status badge has dark text; the stale one keeps its grey classes", () => {
-    expect(MAP).toContain('className={isStale ? "bg-gray-100 text-gray-700 border-gray-300" : "text-gray-700"}');
+  it("Q150b: only an outline (idle) badge gets dark text; filled badges keep theirs; stale keeps its grey classes", () => {
+    const helper = between(MAP, "function popupStatusBadge(", "\n}\n");
+    expect(helper).toContain('const variant = isStale ? "outline" : getStatusBadgeVariant(status);');
+    // Red if every non-stale badge gets text-gray-700 again, if the outline case loses it, or if the stale classes change.
+    expect(helper).toContain('const className = isStale ? "bg-gray-100 text-gray-700 border-gray-300" : variant === "outline" ? "text-gray-700" : undefined;');
+    expect(helper.match(/text-gray-700/g)?.length).toBe(2);
+    // The filled variants are the ones the dark text must not reach.
+    const variants = between(MAP, "function getStatusBadgeVariant(", "\n}\n");
+    expect(variants).toContain("case 'idle':\n      return 'outline';");
+    expect(variants.match(/return 'outline'/g)?.length).toBe(1);
+    // The pop-up badge reads the helper, never a fixed class of its own.
+    const popup = between(MAP, "<Popup>", "</Popup>");
+    expect(popup).toContain("<Badge {...popupStatusBadge(bus.status, isStale)}>");
+    expect(popup).not.toMatch(/<Badge[^>]*className=/);
   });
 });
 

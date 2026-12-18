@@ -100,8 +100,8 @@ describe("Q399b2 parent card and map", () => {
   });
 
   it("a stale bus's map badge uses the grey outline, not the status colour (red if it goes back to the status colour)", () => {
-    expect(MAP).toContain('variant={isStale ? "outline" : (getStatusBadgeVariant(bus.status) as any)}');
-    expect(MAP).toContain('className={isStale ? "bg-gray-100 text-gray-700 border-gray-300" : "text-gray-700"}');
+    expect(MAP).toContain('const variant = isStale ? "outline" : getStatusBadgeVariant(status);');
+    expect(MAP).toContain('const className = isStale ? "bg-gray-100 text-gray-700 border-gray-300" : variant === "outline" ? "text-gray-700" : undefined;');
   });
 });
 
