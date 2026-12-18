@@ -42,6 +42,12 @@ export async function createApp(
     next();
   });
 
+  // Q148: browsers never cache an /api reply (401s, preflights, webhook, 404 too).
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
   app.post(
     '/api/stripe/webhook',
     express.raw({ type: 'application/json' }),

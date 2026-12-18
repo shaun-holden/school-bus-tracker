@@ -54,3 +54,47 @@ describe('Q249 security headers', () => {
     expectSecurityHeaders(res);
   });
 });
+
+describe('Q148 Cache-Control no-store on every /api reply', () => {
+  it('the /api 404 is no-store (red if the /api no-store middleware is removed or its value changes)', async () => {
+    const res = await h.anon().get('/api/q148-does-not-exist');
+    expect(res.status).toBe(404);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('a signed-out 401 is no-store (red if the middleware is mounted after registerRoutes)', async () => {
+    const res = await h.anon().get('/api/auth/user');
+    expect(res.status).toBe(401);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('a signed-in 200 is no-store (red if the middleware is mounted after registerRoutes)', async () => {
+    const adminA = await h.loginAs('adminA');
+    const res = await adminA.get('/api/auth/user');
+    expect(res.status).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('an allowed-origin CORS preflight on /api is no-store (red if the middleware sits below the CORS layer)', async () => {
+    const res = await h
+      .anon()
+      .options('/api/auth/login')
+      .set('Origin', 'capacitor://localhost')
+      .set('Access-Control-Request-Method', 'POST');
+    expect(res.status).toBeLessThan(300);
+    expect(res.headers['access-control-allow-origin']).toBe('capacitor://localhost');
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('a non-/api path is not given no-store (red if the middleware is mounted on every path); /healthz keeps its own no-store', async () => {
+    // The test app serves no client files, so an unmatched non-/api path falls
+    // through to Express's default 404.
+    const res = await h.anon().get('/q148-not-api');
+    expect(res.status).toBe(404);
+    expect(res.headers['cache-control']).toBeUndefined();
+
+    const health = await h.anon().get('/healthz');
+    expect(health.status).toBe(200);
+    expect(health.headers['cache-control']).toBe('no-store');
+  });
+});
