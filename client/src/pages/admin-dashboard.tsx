@@ -26,6 +26,7 @@ import { showViewSwitch } from "@/lib/driverView";
 import { formatStoredDate } from "@/lib/localDate";
 import { rowRun, runCounts } from "@/lib/runStops";
 import { offRouteSchools, routeSchoolIdsOf, studentsOffRoute, type CheckStudent } from "@/lib/routeSchoolCheck";
+import { driverRouteLabel } from "@/lib/driverRouteLabel";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -5458,7 +5459,8 @@ export default function AdminDashboard() {
                         Array.isArray(activeDrivers) && activeDrivers.length > 0 ? (
                         activeDrivers.map((driver: any) => {
                           const assignedBus = Array.isArray(buses) ? buses.find((b: any) => b.driverId === driver.id) : null;
-                          const assignedRoute = Array.isArray(routes) ? routes.find((r: any) => r.driverId === driver.id) : null;
+                          // Q161: the shift route on duty, else every usual route (a driver may hold more than one, Q91).
+                          const routeLabel = driverRouteLabel(driver, Array.isArray(routes) ? routes : []);
                           return (
                             <TableRow key={driver.id}>
                               <TableCell>
@@ -5494,10 +5496,10 @@ export default function AdminDashboard() {
                                 )}
                               </TableCell>
                               <TableCell data-testid={`text-driver-route-${driver.id}`}>
-                                {assignedRoute ? (
+                                {routeLabel !== "No route" ? (
                                   <div className="flex items-center space-x-2">
                                     <RouteIcon className="w-4 h-4 text-green-600" />
-                                    <span>{assignedRoute.name}</span>
+                                    <span>{routeLabel}</span>
                                   </div>
                                 ) : (
                                   <span className="text-gray-500">No route</span>
