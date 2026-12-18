@@ -2532,12 +2532,17 @@ export class DatabaseStorage implements IStorage {
   // Q403: the same AT TIME ZONE the day queries use, with the zone as a bound
   // parameter. An unknown zone is Postgres 22023 → false; any other failure
   // → null (the caller answers 500 and saves nothing).
+  // Q405: this is a zone-name check, not a day-boundary query, so onLocalDay
+  // doesn't apply and the inline AT TIME ZONE is allowed here (the zone is a
+  // bound parameter only).
   async isKnownPgZone(tz: string): Promise<boolean | null> {
     try {
       await db.execute(sql`SELECT (now() AT TIME ZONE ${tz}) IS NOT NULL AS ok`);
       return true;
     } catch (e) {
-      return errorCode(e) === '22023' ? false : null;
+      if (errorCode(e) === '22023') return false;
+      console.error("Zone check failed:", errorCode(e));
+      return null;
     }
   }
 

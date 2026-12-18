@@ -7,8 +7,8 @@
 // different from the UTC day right now, and put back after. Each title names
 // the clause whose deletion turns it red; company-B rows are seeded so they
 // are reachable.
-import { describe, it, expect, beforeAll, afterEach } from 'vitest';
-import { eq, inArray } from 'drizzle-orm';
+import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { eq, inArray, sql } from 'drizzle-orm';
 import {
   companies,
   parentChildLinks,
@@ -19,6 +19,7 @@ import {
   tripEvents,
   trips,
 } from '@shared/schema';
+import { db } from '../../server/db';
 import { storage } from '../../server/storage';
 import { tripLocalDate } from '../../server/tripDay';
 import { useIntegrationHarness, type Agent } from './harness';
@@ -214,14 +215,39 @@ describe('Q56b the child\'s school day for a NULL-company parent', () => {
 });
 
 describe('Q56b (c) trip event times are JS dates', () => {
-  it('a started trip\'s depart event and a tap event have recordedAt within 5 s of the test clock (red if a writer falls back to the session-zone column default on a non-UTC database)', async () => {
-    const started = await storage.startTrip({
+  // Q405: each writer runs inside a transaction whose TimeZone is moved to
+  // UTC-12 first (SET LOCAL ends with the transaction; q258's pattern), so a
+  // writer that left recordedAt to the column default would be about 12 hours
+  // off and the 5-second check would fail. The test database itself is UTC.
+  type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+  async function inUtcMinus12<T>(run: () => Promise<T>): Promise<{ result: T; zone?: string }> {
+    const realTransaction = db.transaction.bind(db);
+    const seen: { zone?: string } = {};
+    const spy = vi.spyOn(db, 'transaction').mockImplementationOnce(((cb: (tx: Tx) => Promise<unknown>) =>
+      realTransaction(async (tx) => {
+        await tx.execute(sql`SET LOCAL TIME ZONE 'Etc/GMT+12'`);
+        seen.zone = ((await tx.execute(sql`SHOW TimeZone`)).rows[0] as { TimeZone: string }).TimeZone;
+        return cb(tx);
+      })) as typeof db.transaction);
+    try {
+      const result = await run();
+      expect(spy).toHaveBeenCalledTimes(1);
+      return { result, zone: seen.zone };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it('a started trip\'s depart event and a tap event, each written in a UTC-12 transaction, have recordedAt within 5 s of the test clock (red if a writer falls back to the session-zone column default)', async () => {
+    const { result: started, zone: startZone } = await inUtcMinus12(() => storage.startTrip({
       companyId: h.ids.companyA, driverId: h.ids.driverA, driverName: 'Test Driver', busId: h.ids.busA, busNumber: 'A-1',
       routeId: h.ids.routeA, routeName: 'Test Route', run: 'am', localDate: tripLocalDate(CHICAGO),
-    });
+    }));
+    expect(startZone).toBe('Etc/GMT+12');
     expect(started?.result).toBe('started');
     if (!started) return;
-    const tap = await storage.addTripEventOnce(started.trip.id, 'stop_arrive', { routeStopId: h.ids.stopA1 }, { recordedById: h.ids.driverA, recordedByName: 'Test Driver' });
+    const { result: tap, zone: tapZone } = await inUtcMinus12(() => storage.addTripEventOnce(started.trip.id, 'stop_arrive', { routeStopId: h.ids.stopA1 }, { recordedById: h.ids.driverA, recordedByName: 'Test Driver' }));
+    expect(tapZone).toBe('Etc/GMT+12');
     expect(tap?.result).toBe('added');
     const rows = await h.db.select().from(tripEvents).where(inArray(tripEvents.tripId, [started.trip.id]));
     expect(rows.map((r) => r.eventType).sort()).toEqual(['depart_homebase', 'stop_arrive']);

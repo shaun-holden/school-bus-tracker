@@ -19,6 +19,7 @@ import {
   createRouteSkipBodySchema,
   type RouteSkip,
   type User,
+  type Company,
   type Trip,
   type TripEvent,
   type TripEventType,
@@ -103,6 +104,19 @@ const myCompanyBodySchema = z.object({
   timezone: z.unknown().optional(),
 });
 const TIME_ZONE_MESSAGE = "Use a full time zone name such as America/Chicago";
+// Q405: GET and PATCH /api/my-company reply with this fixed pick, never the
+// whole row (payment ids, owner and suspension fields stay on the server).
+// The client reads id, homebaseAddress and timezone (admin-dashboard,
+// GettingStarted); name is added for the settings screen.
+function myCompanyReply(company: Company | undefined): Pick<Company, 'id' | 'name' | 'homebaseAddress' | 'timezone'> | undefined {
+  if (!company) return company;
+  return {
+    id: company.id,
+    name: company.name,
+    homebaseAddress: company.homebaseAddress,
+    timezone: company.timezone,
+  };
+}
 
 const sendMessageBodySchema = z.object({
   recipientId: z.string().min(1),
@@ -170,7 +184,7 @@ async function getRouteInCompany(routeId: string, companyId: string | null | und
 // Q359: today's date in the company's zone as 'YYYY-MM-DD' (the en-CA
 // pattern). A NULL or bad timezone falls back to UTC.
 function companyToday(company: { timezone?: string | null } | null | undefined): string {
-  const tz = company?.timezone || 'UTC';
+  const tz = companyZone(company?.timezone);
   try {
     return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date());
   } catch (e) {
@@ -855,7 +869,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized" });
       }
       const company = await storage.getCompanyById(user.companyId);
-      res.json(company);
+      res.json(myCompanyReply(company));
     } catch (error) {
       console.error("Error fetching company:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company" });
@@ -870,9 +884,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || !isAdminRole(user.role) || !user.companyId) {
         return res.status(403).json({ message: "Unauthorized" });
       }
+      // Q405: an array, string, number or null body isn't settings at all.
+      if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) {
+        return res.status(400).json({ message: "Send the settings as an object" });
+      }
       const parsed = myCompanyBodySchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Check the homebase address (500 characters at most)" });
+        return res.status(400).json({ message: "Check the homebase address (500 characters at most)", field: "homebaseAddress" });
       }
       const { homebaseAddress, timezone } = parsed.data;
 
@@ -894,7 +912,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         const known = await storage.isKnownPgZone(canonical);
         if (known === null) {
-          console.error("Error updating company:", 'zone_check_failed');
+          // isKnownPgZone has logged the error code (Q405).
           return res.status(500).json({ message: "Failed to update company" });
         }
         if (!known) {
@@ -911,7 +929,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (zone !== undefined) updates.timezone = zone;
 
       const updated = await storage.updateCompany(user.companyId, updates);
-      res.json(updated);
+      res.json(myCompanyReply(updated));
     } catch (error) {
       console.error("Error updating company:", errorCode(error));
       res.status(500).json({ message: "Failed to update company" });
@@ -2872,7 +2890,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Timezone for day-boundary: use the caller's company zone, default
       // UTC for master-admin requests without an explicit impersonation.
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
 
       // Client sends ?date=YYYY-MM-DD interpreted in the company's timezone.
       // If omitted, use today's calendar date in that zone.
@@ -3423,7 +3441,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // The reported day is a calendar day in the student's company zone.
-      const tz = (student.companyId ? (await storage.getCompanyById(student.companyId))?.timezone : null) || 'UTC';
+      const tz = companyZone(student.companyId ? (await storage.getCompanyById(student.companyId))?.timezone : null);
       const attendance = await storage.createParentAbsence({
         studentId,
         routeId: student.routeId,
@@ -3554,7 +3572,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             // tenant's calendar day (server-local UTC would split a late EST
             // shift across two report rows).
             const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-            tz = company?.timezone || 'UTC';
+            tz = companyZone(company?.timezone);
             // Q363: only this school's rows count (a row of another company, or
             // with no company, never does).
             // Q397: both runs (AM and PM) are summed on purpose: each is a ride,
@@ -3812,7 +3830,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Journey belongs to the route's company (tz and homebase from it too).
         if (checkInRoute.companyId) {
           const company = await storage.getCompanyById(checkInRoute.companyId);
-          const tz = company?.timezone || 'UTC';
+          const tz = companyZone(company?.timezone);
           const existingJourney = await storage.getTodayBusJourney(busId, tz);
           if (!existingJourney) {
             await storage.createBusJourney(busId, driverId, routeId, checkInRoute.companyId, company?.homebaseAddress || undefined);
@@ -4457,7 +4475,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       const visits = await storage.getTodaysSchoolVisits(userId, tz);
       res.json(visits);
     } catch (error) {
@@ -4519,7 +4537,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const company = await storage.getCompanyById(routeCompanyId);
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       // Q397: one visit (and one E2) per day and run.
       const run = await currentRun(user, company?.timezone);
       const { visit, created } = await storage.recordSchoolArrival(userId, schoolId, routeId, tz, routeCompanyId, run);
@@ -4611,7 +4629,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const routeCompanyId = route.companyId;
       const company = await storage.getCompanyById(routeCompanyId);
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
 
       // Only a visit of today (tenant day) can depart; another day's visit is
       // the same 404 as a missing one, with nothing written.
@@ -4685,7 +4703,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!assignedBus) return res.json(null);
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       const journey = await storage.getTodayBusJourney(assignedBus.id, tz);
       res.json(journey ?? null);
     } catch (error) {
@@ -4719,7 +4737,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       // Q114: off duty there is no active journey to stamp (clock-off stamps
       // arrive_homebase itself). Same 404 as a missing journey.
       const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
@@ -4758,7 +4776,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.json([]);
         }
         const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-        const tz = company?.timezone || 'UTC';
+        const tz = companyZone(company?.timezone);
         const attendance = await storage.getTodaysStudentAttendance(userId, routeId, tz);
         res.json(attendance);
       } else {
@@ -4766,7 +4784,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const scope = companyScope(user);
         if (scope === null) return res.json([]);
         const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-        const tz = company?.timezone || 'UTC';
+        const tz = companyZone(company?.timezone);
         const attendance = await storage.getAllAttendanceData(scope, tz);
         res.json(attendance);
       }
@@ -4827,7 +4845,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!route || isOutsideCallerTenant(user, route.companyId)) return res.status(404).json({ message: "Route not found" });
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       // Q397: one row (and one E4) per day and run.
       const run = await currentRun(user, company?.timezone);
       const { attendance, previousStatus } = await storage.markStudentAttendance(userId, studentId, routeId, status, tz, route.companyId ?? null, run);
@@ -4906,7 +4924,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const routeCompanyId = route.companyId;
 
       const company = await storage.getCompanyById(routeCompanyId);
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       // Q397: this run's row only.
       const run = await currentRun(user, company?.timezone);
       const { result, attendance } = await storage.markStudentDroppedOff(studentId, user.id, routeId, tz, run);
@@ -4984,7 +5002,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       const attendance = await storage.getAttendanceByRoute(routeId, dateString, tz);
       res.json(attendance);
     } catch (error) {
@@ -6532,7 +6550,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const company = await storage.getCompanyById(routeCompanyId);
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
 
       // Mark the stop as completed. Q397: first (E1) is per day and run.
       const run = await currentRun(user, company?.timezone);
@@ -7202,7 +7220,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       const completedStops = await storage.getTodayCompletedStops(routeId, tz);
       res.json(completedStops);
     } catch (error) {
@@ -7330,7 +7348,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const effectiveCompanyId = student.companyId || user.companyId;
       const company = effectiveCompanyId ? await storage.getCompanyById(effectiveCompanyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       const checkIn = await storage.enableStudentCheckIn(studentId, userId, deviceId, effectiveCompanyId || undefined, tz);
       // Q280: never the raw row (parentId, driverId, deviceId).
       res.json(parentCheckInView(checkIn, userId));
@@ -7368,7 +7386,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const effectiveCompanyId = student.companyId || user.companyId;
       const company = effectiveCompanyId ? await storage.getCompanyById(effectiveCompanyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       await storage.disableStudentCheckIn(studentId, tz);
       res.json({ success: true, message: "Check-in disabled" });
     } catch (error) {
@@ -7474,7 +7492,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const effectiveCompanyId = student.companyId || user.companyId;
       const company = effectiveCompanyId ? await storage.getCompanyById(effectiveCompanyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
 
       if (status === 'riding') {
         // Create or update check-in to 'waiting' status
@@ -7684,7 +7702,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Day boundary follows the route's tenant zone (same as the driver's
       // company for normal drivers; correct for an impersonating master admin).
       const company = route.companyId ? await storage.getCompanyById(route.companyId) : null;
-      const tz = company?.timezone || 'UTC';
+      const tz = companyZone(company?.timezone);
       const checkIns = await storage.getActiveCheckInsForRoute(routeId, tz);
       
       // Get student details for each check-in
