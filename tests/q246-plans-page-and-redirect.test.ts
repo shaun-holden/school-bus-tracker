@@ -48,8 +48,8 @@ describe('Q246 plansPageTarget', () => {
 });
 
 describe('Q246 safeRedirectPath (exact allow-list SIGN_IN_REDIRECTS)', () => {
-  it("the allow-list is exactly ['/onboarding/plans'], and that path is returned as is", () => {
-    expect([...SIGN_IN_REDIRECTS]).toEqual(['/onboarding/plans']);
+  it("the allow-list is exactly ['/onboarding/plans', '/parent', '/parent/notifications'] (Q417), and that path is returned as is", () => {
+    expect([...SIGN_IN_REDIRECTS]).toEqual(['/onboarding/plans', '/parent', '/parent/notifications']);
     expect(safeRedirectPath('/onboarding/plans')).toBe('/onboarding/plans');
   });
 
@@ -68,6 +68,9 @@ describe('Q246 safeRedirectPath (exact allow-list SIGN_IN_REDIRECTS)', () => {
     'https://evil.example',
     'javascript:alert(1)',
     'onboarding/plans',
+    '/parent/x',
+    '/parent?x',
+    '/parentx',
   ])("anything not exactly allow-listed (%j) → '/' (no prefix rule)", (raw) => {
     expect(safeRedirectPath(raw)).toBe('/');
   });

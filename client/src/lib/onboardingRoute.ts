@@ -107,9 +107,18 @@ export function showRebuyNotice(
 }
 
 /** Q246 (CWE-601, checklist S-21): the only paths the sign-in page may go to after ?redirect=. An exact list, no prefix rule. */
-export const SIGN_IN_REDIRECTS = ['/onboarding/plans'] as const;
+export const SIGN_IN_REDIRECTS = ['/onboarding/plans', '/parent', '/parent/notifications'] as const;
 
 /** raw only when it is exactly one of SIGN_IN_REDIRECTS; anything else → '/'. */
 export function safeRedirectPath(raw: string | null | undefined): string {
   return typeof raw === 'string' && (SIGN_IN_REDIRECTS as readonly string[]).includes(raw) ? raw : '/';
+}
+
+/**
+ * Q417: a parent page (a tapped alert link) is followed after sign-in only for a
+ * parent; anyone else, or a brand-new account (role undefined), goes to '/'.
+ * Every other path is returned as is. Pure.
+ */
+export function redirectForRole(path: string, role: string | null | undefined): string {
+  return path.startsWith('/parent') && role !== 'parent' ? '/' : path;
 }

@@ -17,6 +17,8 @@ import { pendingRoleToApply, clearPendingRole, clearJustSignedUp } from "@/lib/p
 import { initPushTap, subscribePushTap, takePendingPushTap, hasPendingPushTap } from "@/lib/pushTap";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
+import { AuthUnreachable } from "@/components/shared/AuthUnreachable";
+import { authState } from "@/lib/authState";
 import { SplashProvider, useSplash } from "@/lib/splash-context";
 import NotFound from "@/pages/not-found";
 import Landing from "@/pages/landing";
@@ -84,7 +86,9 @@ function PendingCompanyGate() {
 }
 
 function Router() {
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const { isAuthenticated, isLoading, user, error } = useAuth();
+  // Q417: 'out' only when the server said signed out; offline is 'unknown', never signed out.
+  const auth = authState(user, error);
   const isCompanyActive = user?.companyStatus === 'approved' && user?.companyIsActive !== false;
   const { hide: hideSplash } = useSplash();
   const pendingRolePatchSentRef = useRef(false);
@@ -213,11 +217,14 @@ function Router() {
       <Route path="/privacy" component={PrivacyPolicy} />
       <Route path="/delete-account" component={DeleteAccount} />
       <Route path="/support" component={Support} />
-      {/* Q64b: a web push tap opens /parent or /parent/notifications, and a phone
-          keeps getting pushes after its session expires, so a logged-out visitor
-          on those paths goes to "/" (the Landing page with sign-in). */}
-      {!isAuthenticated && <Route path="/parent"><Redirect to="/" replace /></Route>}
-      {!isAuthenticated && <Route path="/parent/notifications"><Redirect to="/" replace /></Route>}
+      {/* Q64b/Q417: a web push tap opens /parent or /parent/notifications, and a phone
+          keeps getting pushes after its session expires, so a signed-out visitor
+          signs in and comes back (fixed targets, never built from the URL). If the
+          sign-in check couldn't reach the server, they get a retry, not sign-in. */}
+      {auth === 'out' && <Route path="/parent"><Redirect to="/auth?redirect=/parent" replace /></Route>}
+      {auth === 'out' && <Route path="/parent/notifications"><Redirect to="/auth?redirect=/parent/notifications" replace /></Route>}
+      {auth === 'unknown' && <Route path="/parent" component={AuthUnreachable} />}
+      {auth === 'unknown' && <Route path="/parent/notifications" component={AuthUnreachable} />}
       {!isAuthenticated ? (
         <Route path="/" component={Landing} />
       ) : (

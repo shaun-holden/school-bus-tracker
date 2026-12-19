@@ -83,8 +83,9 @@ describe("Q150 map pop-up", () => {
 });
 
 describe("Q150 the top-bar title goes home", () => {
-  it("the bus icon and the title sit inside <Link href=\"/\"> with aria-label Home (red if the Link is removed)", () => {
-    const link = between(NAV, '<Link href="/" aria-label="Home"', "</Link>");
+  it("the bus icon and the title sit inside <Link href=\"/\"> with aria-label \"SchoolBus Tracker, home\" and a focus ring (red if the Link is removed)", () => {
+    const link = between(NAV, '<Link href="/" aria-label="SchoolBus Tracker, home"', "</Link>");
+    expect(link).toContain("focus-visible:ring-2");
     expect(link).toContain("min-h-11");
     expect(link).toContain('<i className="fas fa-bus text-white text-2xl mr-3 shrink-0"></i>');
     expect(link).toMatch(/<h1 className="[^"]*\btruncate min-w-0\b[^"]*">SchoolBus Tracker<\/h1>/);

@@ -45,7 +45,7 @@ export default function Navigation() {
         <div className="flex justify-between items-center h-16">
           <div className="flex items-center min-w-0 flex-1">
             {/* Q150: tapping the bus icon or the title goes home (each role's dashboard is "/") */}
-            <Link href="/" aria-label="Home" className="flex items-center min-w-0 min-h-11" data-testid="link-home">
+            <Link href="/" aria-label="SchoolBus Tracker, home" className="flex items-center min-w-0 min-h-11 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-primary" data-testid="link-home">
               <i className="fas fa-bus text-white text-2xl mr-3 shrink-0"></i>
               <h1 className="text-white text-lg sm:text-xl font-semibold truncate min-w-0">SchoolBus Tracker</h1>
             </Link>
