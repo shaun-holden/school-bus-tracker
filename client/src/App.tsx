@@ -213,6 +213,11 @@ function Router() {
       <Route path="/privacy" component={PrivacyPolicy} />
       <Route path="/delete-account" component={DeleteAccount} />
       <Route path="/support" component={Support} />
+      {/* Q64b: a web push tap opens /parent or /parent/notifications, and a phone
+          keeps getting pushes after its session expires, so a logged-out visitor
+          on those paths goes to "/" (the Landing page with sign-in). */}
+      {!isAuthenticated && <Route path="/parent"><Redirect to="/" replace /></Route>}
+      {!isAuthenticated && <Route path="/parent/notifications"><Redirect to="/" replace /></Route>}
       {!isAuthenticated ? (
         <Route path="/" component={Landing} />
       ) : (
