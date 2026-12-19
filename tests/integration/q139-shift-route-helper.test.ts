@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import { and, eq, isNotNull } from 'drizzle-orm';
 import { users, routes, students, studentAttendance } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
+import { storage } from '../../server/storage';
 
 const h = useIntegrationHarness();
 
@@ -15,8 +16,6 @@ let driverA: Agent;
 let master: Agent;
 let nullRoute: string;
 let nullStudent: string;
-
-type SkipLine = { event?: string; reason?: string; studentId?: string | null };
 
 async function setShift(userId: string, assignedRouteId: string | null): Promise<void> {
   await h.db.update(users).set({ isOnDuty: true, dutyStartTime: new Date(), assignedRouteId }).where(eq(users.id, userId));
@@ -27,12 +26,6 @@ function bothRuns(row: { studentId: string; routeId: string; driverId: string })
   return (['am', 'pm'] as const).map(run => ({ ...row, status: 'present' as const, attendanceDate: new Date(), run }));
 }
 
-function skipLines(spy: ReturnType<typeof vi.spyOn>, reason: string): SkipLine[] {
-  return spy.mock.calls
-    .filter((c: unknown[]) => c[0] === 'Parent alert skipped')
-    .map((c: unknown[]) => c[1] as SkipLine)
-    .filter((l: SkipLine) => l.reason === reason);
-}
 
 beforeAll(async () => {
   // A route with no company, and a no-company student on it (for the drop-off
@@ -80,7 +73,7 @@ describe('Q139 driver whose shift route is in school B (X-1/X-2)', () => {
     // drop-off would go through.
     await h.db.insert(studentAttendance).values(bothRuns({ studentId: h.ids.studentB, routeId: h.ids.routeB, driverId: h.ids.driverB }));
     await setShift(h.ids.driverA, h.ids.routeB);
-    const log = vi.spyOn(console, 'log');
+    const getStudent = vi.spyOn(storage, 'getStudentById');
 
     for (const studentId of [h.ids.studentB, h.ids.studentA]) {
       const res = await driverA.post('/api/driver/student-dropoff').send({ studentId });
@@ -89,8 +82,9 @@ describe('Q139 driver whose shift route is in school B (X-1/X-2)', () => {
     }
     expect(await h.db.select().from(studentAttendance).where(and(eq(studentAttendance.studentId, h.ids.studentB), isNotNull(studentAttendance.droppedOffAt)))).toHaveLength(0);
     expect(await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, h.ids.studentA))).toHaveLength(0);
-    // The foreign route refused first: no student-on-route skip for studentA.
-    expect(skipLines(log, 'student_not_on_route').filter(l => l.studentId === h.ids.studentA)).toEqual([]);
+    // Q409: the foreign route refused first, so the student lookup (the
+    // student-on-route check) never ran. The happy path below is the control.
+    expect(getStudent).not.toHaveBeenCalled();
   });
 });
 
@@ -102,7 +96,10 @@ describe('Q139 happy path and no shift route (unchanged replies)', () => {
     expect(mark.body).toMatchObject({ studentId: h.ids.studentA, routeId: h.ids.routeA, status: 'present' });
     expect(await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, h.ids.studentA))).toHaveLength(1);
 
+    // Q409 positive control for the getStudentById spy in the drop-off order test.
+    const getStudent = vi.spyOn(storage, 'getStudentById');
     const drop = await driverA.post('/api/driver/student-dropoff').send({ studentId: h.ids.studentA });
+    expect(getStudent).toHaveBeenCalledWith(h.ids.studentA);
     expect(drop.status).toBe(200);
     expect(drop.body).toMatchObject({ studentId: h.ids.studentA, status: 'present' });
     expect(drop.body.droppedOffAt).toBeTruthy();

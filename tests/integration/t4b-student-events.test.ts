@@ -155,10 +155,8 @@ describe('T4b E5 drop-off endpoint', () => {
 });
 
 describe('T4b follow-ups (SHELL merge)', () => {
-  // Q134: the attendance write now refuses a foreign shift route before
-  // marking, so the E4b notify check (routeInCallerTenant) is defence in depth:
-  // this request no longer reaches it, and the no-notice / no-push assertions
-  // below stay as a regression guard.
+  // Q134/Q409: the route tenant check (shiftRouteIfInTenant) refuses before
+  // marking; the no-notice / no-push assertions below are the regression guard.
   it('E4b: a company-A driver whose assignedRouteId is (bad data) company B\'s route marks B\'s child present → 404 "Route not found", no mark, no B parent notice and no push (red if isOutsideCallerTenant(user, shiftRoute.companyId) is removed from shiftRouteIfInTenant, used by the student-attendance route check)', async () => {
     const res = await driverOnB.post(MARK).send({ studentId: h.ids.studentB, status: 'present' });
     expect(res.status).toBe(404);
