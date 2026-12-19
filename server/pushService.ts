@@ -257,6 +257,9 @@ export interface PushPayload {
   expiresInSec?: number;
   /** Android notification channel. Default: bus_updates. */
   channelId?: "bus_updates" | "messages";
+  /** Q64: the web push tap target (webpush.fcmOptions.link), a fixed path
+   *  from PUSH_LINKS. Default "/". Never sent to APNs or in FCM data. */
+  link?: string;
 }
 /** Old name, kept for callers. */
 export type APNsPayload = PushPayload;
@@ -599,7 +602,7 @@ export class PushService {
           icon: "/icon-192.png",
           badge: "/icon-192.png",
         },
-        fcmOptions: { link: "/" },
+        fcmOptions: { link: payload.link ?? "/" },
       },
       android,
     };
