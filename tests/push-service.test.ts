@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { inspect } from 'util';
 import type { Mock } from 'vitest';
 import type { DeviceToken, User } from '@shared/schema';
+import type { PushLink, PushPayload } from '../server/pushService';
 
 // ---- mocks -----------------------------------------------------------------
 type Reply = { status: number; body?: string } | 'hang';
@@ -834,5 +835,55 @@ describe('Q167 APNs settings are trimmed, repaired and checked once at startup (
     expect(logs).toContain('APNs unknown setting name APNS_FOO');
     expect(logs.join('\n')).not.toContain('key id');
     expect(await pushService.sendToDevice(row(IOS_TOKEN), { title: 't', body: 'b' })).toBe(true);
+  });
+});
+
+// Q411 (moved from q64): the web push link, through the public send path.
+describe('Q411 web push link (webpush.fcmOptions.link)', () => {
+  const FCM_ENV = { FIREBASE_SERVICE_ACCOUNT: '{"project_id":"p"}' };
+  const sentLink = async (payload: PushPayload): Promise<unknown> => {
+    const { pushService } = await load(FCM_ENV);
+    fcmOk();
+    expect(await pushService.sendToDevice(row(FCM_TOKEN, 'web'), payload)).toBe(true);
+    return m.sendEach.mock.calls[0][0][0].webpush.fcmOptions.link;
+  };
+
+  it.each(['/parent', '/parent/notifications', '/'] as const)('an allowed link (%s) comes out as is (red if fcmMessage ignores payload.link)', async (link) => {
+    expect(await sentLink({ title: 't', body: 'b', link })).toBe(link);
+  });
+
+  it.each(['/admin', 'https://evil.example'])('an unlisted link (%s) falls back to "/" (red if fcmMessage passes an unlisted link through)', async (bad) => {
+    expect(await sentLink({ title: 't', body: 'b', link: bad as PushLink })).toBe('/');
+  });
+
+  it('no link falls back to "/"', async () => {
+    expect(await sentLink({ title: 't', body: 'b' })).toBe('/');
+  });
+
+  it('a boarded message: token, notification, data and android are exactly as before Q64; only webpush.fcmOptions.link changed', async () => {
+    const { pushService } = await load(FCM_ENV);
+    const { boardedPayload } = await import('../server/pushEvents');
+    fcmOk();
+    const NAME = 'Ava';
+    const ID = 'id-0000-q64';
+    expect(await pushService.sendToDevice(row(FCM_TOKEN, 'web'), boardedPayload(NAME, ID))).toBe(true);
+    const msg = m.sendEach.mock.calls[0][0][0];
+    expect(msg).toEqual({
+      token: FCM_TOKEN,
+      notification: { title: 'On the bus', body: `${NAME} is on the bus.` },
+      data: { type: 'boarded' },
+      webpush: {
+        notification: { title: 'On the bus', body: `${NAME} is on the bus.`, icon: '/icon-192.png', badge: '/icon-192.png' },
+        fcmOptions: { link: '/parent' },
+      },
+      android: {
+        priority: 'high',
+        notification: { channelId: 'bus_updates', icon: 'ic_stat_notify', color: '#1e40af', sound: 'default', tag: `board-${ID}` },
+        ttl: 900_000,
+      },
+    });
+    // The link is not a data field, so APNs (which sends payload.data) and
+    // the FCM data block never carry it.
+    expect(Object.keys(msg.data ?? {})).toEqual(['type']);
   });
 });

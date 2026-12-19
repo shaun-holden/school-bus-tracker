@@ -33,7 +33,7 @@ messaging.onBackgroundMessage((payload) => {
 
 // Runs only for notifications shown above (data-only pushes). The SDK handles
 // clicks on the notifications it shows itself and opens the server's
-// webpush fcmOptions.link (PL-5, type-based routing: later, server side).
+// webpush fcmOptions.link (Q64: a fixed path per alert type, set in server/pushEvents.ts PUSH_LINKS).
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(clients.openWindow('/'));

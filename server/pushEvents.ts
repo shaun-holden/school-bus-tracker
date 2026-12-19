@@ -1,5 +1,5 @@
 import { storage } from './storage';
-import { pushService, type PushPayload } from './pushService';
+import { pushService, type PushPayload, type PushLink } from './pushService';
 
 export interface PushTarget { userId: string; payload: PushPayload }
 
@@ -17,7 +17,7 @@ export type PushEventName =
 
 // Q64: where a web push tap opens, per event. FIXED paths only: never built
 // from request data, ids or names. A plain driver or admin has only "/".
-export const PUSH_LINKS: Record<PushEventName, '/parent' | '/parent/notifications' | '/'> = {
+export const PUSH_LINKS: Record<PushEventName, PushLink> = {
   stop_arrival: '/parent',
   school_arrival: '/parent',
   school_departure: '/parent',

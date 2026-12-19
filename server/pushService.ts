@@ -243,6 +243,11 @@ function initFirebase(): boolean {
 
 const firebaseInitialized = initFirebase();
 
+/** Q411: the only web push tap targets (Q64). */
+export type PushLink = '/parent' | '/parent/notifications' | '/';
+// Q411: the same list at run time (a cast or JSON could still carry any string). Not exported.
+const PUSH_LINK_SET: ReadonlySet<string> = new Set<PushLink>(['/parent', '/parent/notifications', '/']);
+
 export interface PushPayload {
   title: string;
   body: string;
@@ -258,8 +263,9 @@ export interface PushPayload {
   /** Android notification channel. Default: bus_updates. */
   channelId?: "bus_updates" | "messages";
   /** Q64: the web push tap target (webpush.fcmOptions.link), a fixed path
-   *  from PUSH_LINKS. Default "/". Never sent to APNs or in FCM data. */
-  link?: string;
+   *  from PUSH_LINKS. Default "/" (also for any link not in PushLink).
+   *  Never sent to APNs or in FCM data. */
+  link?: PushLink;
 }
 /** Old name, kept for callers. */
 export type APNsPayload = PushPayload;
@@ -602,7 +608,7 @@ export class PushService {
           icon: "/icon-192.png",
           badge: "/icon-192.png",
         },
-        fcmOptions: { link: payload.link ?? "/" },
+        fcmOptions: { link: payload.link && PUSH_LINK_SET.has(payload.link) ? payload.link : "/" },
       },
       android,
     };
