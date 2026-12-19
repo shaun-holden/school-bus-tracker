@@ -5496,10 +5496,11 @@ export default function AdminDashboard() {
                                 )}
                               </TableCell>
                               <TableCell data-testid={`text-driver-route-${driver.id}`}>
-                                {routeLabel !== "No route" ? (
+                                {/* Q415: branch on hasRoute, never on the display text */}
+                                {routeLabel.hasRoute ? (
                                   <div className="flex items-center space-x-2">
                                     <RouteIcon className="w-4 h-4 text-green-600" />
-                                    <span>{routeLabel}</span>
+                                    <span>{routeLabel.text}</span>
                                   </div>
                                 ) : (
                                   <span className="text-gray-500">No route</span>

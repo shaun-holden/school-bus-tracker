@@ -45,7 +45,7 @@ import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import type { Trip } from "@/lib/runStops";
 import { childCheckNeeded, currentRunOf, forRun, isChildCheckError } from "@/lib/runStops";
 import { countStillOnBus, onBusTitle } from "@/lib/offDutyCheck";
-import { shiftRouteFirst } from "@/lib/driverRouteLabel";
+import { myRoutes, shiftRouteFirst } from "@/lib/driverRouteLabel";
 import { setKeepAwake } from "@/lib/keepAwake";
 
 // Q301: the driver screen asks for its own route's attendance and tasks
@@ -683,12 +683,12 @@ export default function DriverDashboard() {
     retry: false,
   });
 
-  // Query for assigned route details
-  const { data: assignedRoute } = useQuery<{ id: string; name: string; description?: string; estimatedDuration?: number }>({
-    queryKey: ["/api/routes", (user as any)?.assignedRouteId],
-    enabled: !!user && !!(user as any)?.assignedRouteId,
-    retry: false,
-  });
+  // Q415: the shift route's row, from the routes list already loaded (the
+  // server adds a covering driver's shift route on duty). There is no
+  // GET /api/routes/<id>, so the old per-id query always 404'd.
+  const assignedRoute: { id: string; name: string; description?: string; estimatedDuration?: number } | undefined = Array.isArray(routes)
+    ? routes.find((r: any) => r.id === (user as any)?.assignedRouteId)
+    : undefined;
 
   // Query for today's school visits (arrival/departure tracking) - always enabled when on duty
   const { data: schoolVisits, refetch: refetchSchoolVisits } = useQuery({
@@ -848,10 +848,12 @@ export default function DriverDashboard() {
     ? driverTasks.filter((task: any) => task.status !== 'completed').length 
     : 0;
 
-  // Get routes assigned to current driver
-  const assignedRoutes = Array.isArray(routes) 
-    ? routes.filter((route: any) => route.driverId === (user as any)?.id) 
-    : [];
+  // Q415: my usual routes, plus the shift route while on duty (covering another driver's route).
+  const assignedRoutes = myRoutes(Array.isArray(routes) ? (routes as any[]) : [], (user as any)?.id, isOnDuty, assignedRouteId);
+  // Q415: the My Route Assignments tab lists the usual routes only, never the
+  // covering route: its student count needs the company students list, which a
+  // plain driver can't load.
+  const usualRoutes = assignedRoutes.filter((route: any) => route.driverId === (user as any)?.id);
 
   // Get bus assigned to current driver (only one bus allowed per driver)
   const assignedBus = Array.isArray(buses) 
@@ -1470,9 +1472,11 @@ export default function DriverDashboard() {
               <div className="flex items-center">
                 <Users className="h-8 w-8 text-blue-600" />
                 <div className="ml-4">
-                  {/* Q162: the students on this shift route, the same list as the Students tab */}
-                  <p className="text-2xl font-semibold">{Array.isArray(routeStudents) ? routeStudents.length : 0}</p>
+                  {/* Q162: the students on this shift route, the same list as the Students tab.
+                      D2 (Q415): off duty the list isn't loaded, so a dash and a hint, not 0. */}
+                  <p className="text-2xl font-semibold">{isOnDuty ? (Array.isArray(routeStudents) ? routeStudents.length : 0) : "—"}</p>
                   <p className="text-gray-600">Route Students</p>
+                  {!isOnDuty && <p className="text-xs text-gray-500" data-testid="text-route-students-off-duty">Go on duty to see your students</p>}
                 </div>
               </div>
             </CardContent>
@@ -2603,9 +2607,9 @@ export default function DriverDashboard() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent>
-                  {assignedRoutes.length > 0 ? (
+                  {usualRoutes.length > 0 ? (
                     <div className="space-y-4">
-                      {assignedRoutes.map((route: any) => {
+                      {usualRoutes.map((route: any) => {
                         // Find associated bus and students
                         const routeBus = assignedBus; // Use the driver's assigned bus for all routes
                         const routeStudents = Array.isArray(students) ? students.filter((s: any) => s.routeId === route.id) : [];

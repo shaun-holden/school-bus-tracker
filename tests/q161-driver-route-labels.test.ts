@@ -26,29 +26,29 @@ const B1 = { id: "r3", name: "B1", driverId: "d9" };
 
 describe("Q161 driverRouteLabel", () => {
   it("on duty with a shift route shows that route, even when another usual route comes first", () => {
-    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "r2" }, [A1, A2, B1])).toBe("On A2");
+    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "r2" }, [A1, A2, B1])).toEqual({ text: "On A2", hasRoute: true });
   });
 
   it("on duty on a route that no longer names the driver still shows the shift route", () => {
     const taken = { ...A2, driverId: "d9" };
-    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "r2" }, [A1, taken])).toBe("On A2");
+    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "r2" }, [A1, taken])).toEqual({ text: "On A2", hasRoute: true });
   });
 
   it("off duty lists every usual route in list order", () => {
-    expect(driverRouteLabel({ id: "d2", isOnDuty: false, assignedRouteId: null }, [A1, B1, A2])).toBe("A1, A2");
+    expect(driverRouteLabel({ id: "d2", isOnDuty: false, assignedRouteId: null }, [A1, B1, A2])).toEqual({ text: "A1, A2", hasRoute: true });
   });
 
   it("a shift id while off duty is ignored", () => {
-    expect(driverRouteLabel({ id: "d2", isOnDuty: false, assignedRouteId: "r2" }, [A1, A2])).toBe("A1, A2");
+    expect(driverRouteLabel({ id: "d2", isOnDuty: false, assignedRouteId: "r2" }, [A1, A2])).toEqual({ text: "A1, A2", hasRoute: true });
   });
 
   it("no route at all gives \"No route\" (also for a missing list)", () => {
-    expect(driverRouteLabel({ id: "d2", isOnDuty: false }, [B1])).toBe("No route");
-    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "r2" }, null)).toBe("No route");
+    expect(driverRouteLabel({ id: "d2", isOnDuty: false }, [B1])).toEqual({ text: "No route", hasRoute: false });
+    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "r2" }, null)).toEqual({ text: "No route", hasRoute: false });
   });
 
   it("on duty but the shift route isn't in the list falls back to the usual routes", () => {
-    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "gone" }, [A1, A2])).toBe("A1, A2");
+    expect(driverRouteLabel({ id: "d2", isOnDuty: true, assignedRouteId: "gone" }, [A1, A2])).toEqual({ text: "A1, A2", hasRoute: true });
   });
 });
 
@@ -70,7 +70,7 @@ describe("Q161 admin Drivers row", () => {
     expect(row).toContain("const routeLabel = driverRouteLabel(driver, Array.isArray(routes) ? routes : []);");
     expect(row).not.toContain("routes.find((r: any) => r.driverId === driver.id)");
     const cell = between(row, "data-testid={`text-driver-route-${driver.id}`}", "</TableCell>");
-    expect(cell).toContain("<span>{routeLabel}</span>");
+    expect(cell).toContain("<span>{routeLabel.text}</span>");
     expect(cell).toContain("No route");
   });
 });
