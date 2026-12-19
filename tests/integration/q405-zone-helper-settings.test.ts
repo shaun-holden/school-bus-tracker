@@ -95,10 +95,21 @@ describe('Q405 PATCH /api/my-company refuses a body that is not an object', () =
   it('an array body → 400 "Send the settings as an object" and nothing saved (red if the non-object check is dropped)', async () => {
     const res = await adminA.patch(URL).set('Content-Type', 'application/json').send(JSON.stringify([{ timezone: 'America/Denver' }]));
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'Send the settings as an object' });
+    expect(res.body).toEqual({ message: 'Send the settings as an object', details: { expected: 'object' } });
     const row = await companyRow(h.ids.companyA);
     expect(row.timezone).toBe(startA.timezone);
     expect(row.homebaseAddress).toBe(startA.homebaseAddress);
+  });
+
+  it('Q413: a bad zone or homebase 400 never echoes the submitted value (red if details carries the input)', async () => {
+    const badZone = 'Q413/Made_Up_Zone';
+    const zone = await adminA.patch(URL).send({ timezone: badZone });
+    expect(zone.status).toBe(400);
+    expect(zone.text).not.toContain(badZone);
+    const badHomebase = 'Q413-made-up-' + 'z'.repeat(500);
+    const homebase = await adminA.patch(URL).send({ homebaseAddress: badHomebase });
+    expect(homebase.status).toBe(400);
+    expect(homebase.text).not.toContain('Q413-made-up-');
   });
 
   it('a JSON string body → 400 and nothing saved (the JSON parser refuses it before the route)', async () => {
@@ -113,6 +124,8 @@ describe('Q405 PATCH /api/my-company refuses a body that is not an object', () =
 describe('Q405 the settings reply is a fixed pick', () => {
   it('GET /api/my-company has exactly id, name, homebaseAddress, timezone, even when the row holds payment and suspension values (red if the reply is the whole row)', async () => {
     await h.db.update(companies).set(SECRET_FIELDS).where(eq(companies.id, h.ids.companyA));
+    // Q413 (X-3): the made-up values really landed.
+    expect((await companyRow(h.ids.companyA)).stripeCustomerId).toBe(SECRET_FIELDS.stripeCustomerId);
     const res = await adminA.get(URL);
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(PICK);
@@ -123,6 +136,8 @@ describe('Q405 the settings reply is a fixed pick', () => {
 
   it('PATCH /api/my-company replies with the same pick (red if the PATCH reply is the whole row)', async () => {
     await h.db.update(companies).set(SECRET_FIELDS).where(eq(companies.id, h.ids.companyA));
+    // Q413 (X-3): the made-up values really landed.
+    expect((await companyRow(h.ids.companyA)).stripeCustomerId).toBe(SECRET_FIELDS.stripeCustomerId);
     const res = await adminA.patch(URL).send({ homebaseAddress: '1 Made Up Depot Rd' });
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual(PICK);
@@ -133,6 +148,8 @@ describe('Q405 the settings reply is a fixed pick', () => {
 
   it('X-1: admin A\'s GET returns company A\'s row, never company B\'s (red if the handler stops reading getCompanyById(user.companyId))', async () => {
     await h.db.update(companies).set({ homebaseAddress: 'B made-up depot' }).where(eq(companies.id, h.ids.companyB));
+    // Q413 (X-3): company B's made-up homebase really landed.
+    expect((await companyRow(h.ids.companyB)).homebaseAddress).toBe('B made-up depot');
     const res = await adminA.get(URL);
     expect(res.status).toBe(200);
     expect(res.body.id).toBe(h.ids.companyA);

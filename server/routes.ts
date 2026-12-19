@@ -888,11 +888,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       // Q405: an array, string, number or null body isn't settings at all.
       if (typeof req.body !== 'object' || req.body === null || Array.isArray(req.body)) {
-        return res.status(400).json({ message: "Send the settings as an object" });
+        return res.status(400).json({ message: "Send the settings as an object", details: { expected: "object" } });
       }
       const parsed = myCompanyBodySchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ message: "Check the homebase address (500 characters at most)", field: "homebaseAddress" });
+        return res.status(400).json({ message: "Check the homebase address (500 characters at most)", field: "homebaseAddress", details: { maxLength: 500 } });
       }
       const { homebaseAddress, timezone } = parsed.data;
 
@@ -903,14 +903,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Q403: the zone's proper name is saved ("america/chicago" → the name
       // Intl resolves it to), and Postgres must know it too (the day queries
       // use AT TIME ZONE); a failed probe is a 500 and nothing is saved.
+      // Q413: every bad-zone 400 is this one FIXED body (never the input).
+      const ZONE_ERROR = { message: TIME_ZONE_MESSAGE, field: "timezone", details: { example: "America/Chicago" } };
       let zone: string | undefined;
       if (timezone !== undefined) {
         if (typeof timezone !== 'string' || (timezone !== 'UTC' && companyZone(timezone) !== timezone)) {
-          return res.status(400).json({ message: TIME_ZONE_MESSAGE });
+          return res.status(400).json(ZONE_ERROR);
         }
         const canonical = new Intl.DateTimeFormat('en-US', { timeZone: timezone }).resolvedOptions().timeZone;
         if (canonical !== 'UTC' && companyZone(canonical) !== canonical) {
-          return res.status(400).json({ message: TIME_ZONE_MESSAGE });
+          return res.status(400).json(ZONE_ERROR);
         }
         const known = await storage.isKnownPgZone(canonical);
         if (known === null) {
@@ -918,7 +920,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(500).json({ message: "Failed to update company" });
         }
         if (!known) {
-          return res.status(400).json({ message: TIME_ZONE_MESSAGE });
+          return res.status(400).json(ZONE_ERROR);
         }
         zone = canonical;
       }

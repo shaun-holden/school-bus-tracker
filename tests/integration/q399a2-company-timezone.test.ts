@@ -38,7 +38,7 @@ describe('Q399a2 company time zone: full names only', () => {
   ] as const)('%s → 400 and the zone is unchanged (red if any name Intl accepts is saved)', async (_what, timezone) => {
     const res = await adminA.patch(URL).send({ timezone });
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ message: 'Use a full time zone name such as America/Chicago' });
+    expect(res.body).toEqual({ message: 'Use a full time zone name such as America/Chicago', field: 'timezone', details: { example: 'America/Chicago' } });
     expect((await companyA()).timezone).toBe(START);
   });
 
