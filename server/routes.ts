@@ -127,15 +127,17 @@ const sendMessageBodySchema = z.object({
 // Q134: true only when the caller's shift route exists and is in the caller's
 // tenant (isOutsideCallerTenant, so an impersonating master or a no-company
 // driver with a stale route from another company gets false). One indexed read.
-async function shiftRouteInTenant(user: any): Promise<boolean> {
-  if (!user?.assignedRouteId) return false;
-  const shiftRoute = await storage.getRouteById(user.assignedRouteId);
-  return !!shiftRoute && !isOutsideCallerTenant(user, shiftRoute.companyId);
+// Q139: the caller fields the two helpers read (getCaller's row, impersonation
+// overlay included).
+type ShiftCaller = Pick<User, 'role' | 'companyId' | 'assignedRouteId'> & { _masterAdminImpersonating?: boolean };
+
+async function shiftRouteInTenant(user: ShiftCaller | null | undefined): Promise<boolean> {
+  return !!(await shiftRouteIfInTenant(user));
 }
 
 // Q155: the caller's shift route when it exists and is in the caller's tenant
 // (the same test as shiftRouteInTenant), else null. One indexed read.
-async function shiftRouteIfInTenant(user: any) {
+async function shiftRouteIfInTenant(user: ShiftCaller | null | undefined) {
   if (!user?.assignedRouteId) return null;
   const shiftRoute = await storage.getRouteById(user.assignedRouteId);
   return shiftRoute && !isOutsideCallerTenant(user, shiftRoute.companyId) ? shiftRoute : null;
@@ -4830,6 +4832,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       const { studentId, status } = parsedBody.data;
 
+      // Q134/Q139: the shift route is NOT implicitly in the caller's company (an
+      // impersonating master or a no-company driver can hold a stale foreign
+      // route), so check its tenant FIRST (Q137): a foreign route is "Route not
+      // found" whatever the student id.
+      const route = await shiftRouteIfInTenant(user);
+      if (!route) return res.status(404).json({ message: "Route not found" });
+
       // Verify the student is actually on this driver's route. Without this,
       // a driver could write bogus attendance for any student in the system
       // by POSTing an arbitrary studentId.
@@ -4838,11 +4847,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logParentSkip('E4', 'student_not_on_route', { companyId: user.companyId, driverId: user.id, routeId, studentId });
         return res.status(404).json({ message: "Student not found on your route" });
       }
-      // Q134: the shift route is NOT implicitly in the caller's company (an
-      // impersonating master or a no-company driver can hold a stale foreign
-      // route), so check its tenant here: a foreign route is "Route not found".
-      const route = await storage.getRouteById(routeId);
-      if (!route || isOutsideCallerTenant(user, route.companyId)) return res.status(404).json({ message: "Route not found" });
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
       const tz = companyZone(company?.timezone);
@@ -4851,12 +4855,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { attendance, previousStatus } = await storage.markStudentAttendance(userId, studentId, routeId, status, tz, route.companyId ?? null, run);
 
       // Decision 1A: notify the student's parents only on a transition to
-      // present, and only when the route has a company inside the caller's
-      // tenant (no in-app rows and no push otherwise; the attendance write and
-      // the response stay as they are). A notify failure must not fail the
-      // request.
+      // present, and only when the route has a company (shiftRouteIfInTenant
+      // has already checked it is inside the caller's tenant; no in-app rows
+      // and no push otherwise; the attendance write and the response stay as
+      // they are). A notify failure must not fail the request.
       const routeCompanyId = route.companyId;
-      const routeInCallerTenant = !!routeCompanyId && !isOutsideCallerTenant(user, routeCompanyId);
+      const routeInCallerTenant = !!routeCompanyId;
       if (status === 'present' && previousStatus === 'present') {
         logParentSkip('E4', 'already_sent', { companyId: routeCompanyId, routeId, studentId }, tz);
       }
@@ -4906,22 +4910,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - driver required" });
       }
 
-      const student = await storage.getStudentById(studentId);
       const routeId = user.assignedRouteId;
       // Q114: on duty only; same 404 as a student off the shift route.
-      if (!user.isOnDuty || !student || !routeId || student.routeId !== routeId) {
-        logParentSkip('E5', !user.isOnDuty ? 'not_on_duty' : !routeId ? 'no_route' : 'student_not_on_route', { companyId: user.companyId, driverId: user.id, routeId, studentId });
+      if (!user.isOnDuty || !routeId) {
+        logParentSkip('E5', !user.isOnDuty ? 'not_on_duty' : 'no_route', { companyId: user.companyId, driverId: user.id, routeId, studentId });
         return res.status(404).json({ message: "Student not found" });
       }
 
-      const route = await storage.getRouteById(routeId);
+      // Q139/Q137: the shift route's tenant FIRST, so a foreign route is the
+      // same 404 whatever the student id; the route must also have a company.
+      const route = await shiftRouteIfInTenant(user);
       if (!route || !route.companyId) {
         return res.status(404).json({ message: "Student not found" });
       }
-      if (isOutsideCallerTenant(user, route.companyId)) {
+      const routeCompanyId = route.companyId;
+
+      const student = await storage.getStudentById(studentId);
+      if (!student || student.routeId !== routeId) {
+        logParentSkip('E5', 'student_not_on_route', { companyId: user.companyId, driverId: user.id, routeId, studentId });
         return res.status(404).json({ message: "Student not found" });
       }
-      const routeCompanyId = route.companyId;
 
       const company = await storage.getCompanyById(routeCompanyId);
       const tz = companyZone(company?.timezone);
