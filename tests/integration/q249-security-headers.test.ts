@@ -60,6 +60,8 @@ describe('Q148 Cache-Control no-store on every /api reply', () => {
     const res = await h.anon().get('/api/q148-does-not-exist');
     expect(res.status).toBe(404);
     expect(res.headers['cache-control']).toBe('no-store');
+    // Q410: the HTTP/1.0 form too (red if the Pragma line is removed).
+    expect(res.headers['pragma']).toBe('no-cache');
   });
 
   it('a signed-out 401 is no-store (red if the middleware is mounted after registerRoutes)', async () => {
@@ -92,9 +94,51 @@ describe('Q148 Cache-Control no-store on every /api reply', () => {
     const res = await h.anon().get('/q148-not-api');
     expect(res.status).toBe(404);
     expect(res.headers['cache-control']).toBeUndefined();
+    expect(res.headers['pragma']).toBeUndefined();
 
     const health = await h.anon().get('/healthz');
     expect(health.status).toBe(200);
     expect(health.headers['cache-control']).toBe('no-store');
+  });
+
+  // Q410: the edge replies that answer before the API routes.
+  it('the Stripe webhook 400 (no signature) is no-store (red if the /api no-store middleware moves below the Stripe webhook route)', async () => {
+    const res = await h
+      .anon()
+      .post('/api/stripe/webhook')
+      .set('Content-Type', 'application/json')
+      .send('{}');
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: 'Missing stripe-signature' });
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('the cross-site write 403 is no-store (red if the /api no-store middleware moves below the Origin guard)', async () => {
+    const res = await h
+      .anon()
+      .post('/api/auth/login')
+      .set('Origin', 'https://q410-evil.example')
+      .send({ email: 'x@example.test', password: 'x' });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ message: 'Cross-site request blocked' });
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('the malformed-JSON 400 is no-store (red if the error handler drops headers or the /api no-store middleware moves after the JSON body parser)', async () => {
+    const res = await h
+      .anon()
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{bad');
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ message: 'Malformed JSON' });
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('an upper-case /API/ path is no-store (red if the /api no-store middleware is made case-sensitive, e.g. a req.path.startsWith(\'/api\') check)', async () => {
+    const res = await h.anon().get('/API/q410-does-not-exist');
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ message: 'Not found' });
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 });
