@@ -398,7 +398,7 @@ function DriverTasksSection({ drivers }: { drivers: any }) {
   return (
     <Card>
       <CardHeader>
-        <div className="flex justify-between items-center">
+        <div className="flex flex-wrap justify-between items-center gap-2">
           <div>
             <CardTitle className="flex items-center">
               <FileText className="w-5 h-5 mr-2" />
@@ -826,7 +826,7 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-2">
         <div>
           <h2 className="text-2xl font-bold">Notifications Center</h2>
           <p className="text-gray-600">Manage alerts and view messages</p>
@@ -3456,7 +3456,7 @@ export default function AdminDashboard() {
               {/* Fleet Management Table */}
               <Card>
                 <CardHeader>
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <CardTitle>Fleet Inventory</CardTitle>
                     <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
                       <DialogTrigger asChild>
@@ -4054,14 +4054,14 @@ export default function AdminDashboard() {
           <TabsContent value="live-map">
             <Card>
               <CardHeader>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <CardTitle className="flex items-center">
                     <MapPin className="w-5 h-5 mr-2" />
                     Real-Time Bus Tracking
                   </CardTitle>
-                  <div className="flex items-center gap-4">
+                  <div className="flex flex-wrap items-center gap-4">
                     <BusTrackingLegend />
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-gray-500">
                         {dataUpdatedAt ? `Updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}` : ''}
                       </span>
@@ -4376,7 +4376,7 @@ export default function AdminDashboard() {
               {/* Route Management Table */}
               <Card>
                 <CardHeader>
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <CardTitle>Route Management</CardTitle>
                     <Dialog open={isRouteDialogOpen} onOpenChange={setIsRouteDialogOpen}>
                       <DialogTrigger asChild>
@@ -4829,7 +4829,7 @@ export default function AdminDashboard() {
               {/* School Management */}
               <Card>
                 <CardHeader>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <CardTitle className="flex items-center space-x-2">
                       <GraduationCap className="w-5 h-5" />
                       <span>School Management</span>
@@ -4907,7 +4907,7 @@ export default function AdminDashboard() {
               {/* Student Management */}
               <Card>
                 <CardHeader>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <CardTitle className="flex items-center space-x-2">
                       <Users className="w-5 h-5" />
                       <span>Student Management</span>
@@ -5089,9 +5089,9 @@ export default function AdminDashboard() {
               {/* Driver Management Section */}
               <Card>
                 <CardHeader>
-                  <div className="flex justify-between items-center">
+                  <div className="flex flex-wrap justify-between items-center gap-2">
                     <CardTitle>Driver Management</CardTitle>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Dialog
                         open={isInviteEmployeeDialogOpen}
                         onOpenChange={(open) => {
