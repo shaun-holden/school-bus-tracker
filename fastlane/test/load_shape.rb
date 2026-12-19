@@ -32,7 +32,7 @@ require_relative "../guards"
 
 ENV.delete("Q407B_MADE_UP_SETTING")
 begin
-  require_env!(["Q407B_MADE_UP_SETTING"])
+  SbtGuards.require_env!(["Q407B_MADE_UP_SETTING"])
   puts "NO_ERROR"
 rescue Fastlane::UI::StandIn
   puts "FASTLANE_UI"

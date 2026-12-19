@@ -17,6 +17,7 @@ const stripComments = (text: string): string =>
 
 const FASTFILE_PATH = path.resolve(__dirname, '..', 'fastlane', 'Fastfile');
 const GUARDS_PATH = path.resolve(__dirname, '..', 'fastlane', 'guards.rb');
+const CI_PATH = path.resolve(__dirname, '..', '.github', 'workflows', 'ci.yml');
 const code = stripComments(fs.readFileSync(FASTFILE_PATH, 'utf8'));
 const guards = stripComments(fs.readFileSync(GUARDS_PATH, 'utf8'));
 
@@ -32,11 +33,11 @@ const IOS_GUARD = 'ensure_not_staging!("ios/App/App/public", "ios")';
 const ANDROID_ENV_GUARD = 'ensure_no_staging_env!("android")';
 const ANDROID_BUNDLE_GUARD = 'ensure_not_staging!("android/app/src/main/assets/public", "android")';
 
-// The body of a top-level def in guards.rb, up to its closing top-level `end`.
+// The body of a def in guards.rb (inside module SbtGuards, Q412), up to its own `end`.
 function guardsBody(defStart: string): string {
   const start = guards.indexOf(defStart);
   if (start < 0) return '';
-  const end = guards.indexOf('\nend', start);
+  const end = guards.indexOf('\n  end', start);
   return guards.slice(start, end < 0 ? undefined : end);
 }
 
@@ -52,9 +53,27 @@ describe('Fastfile staging guard: structure', () => {
     expect(req, 'require_relative "guards" must come before the first platform block').toBeLessThan(Math.min(iosStart, androidStart));
   });
 
-  it('guards.rb defines ensure_not_staging! and ensure_no_staging_env! at top level — red if either helper is removed', () => {
-    expect(guards).toMatch(/^def ensure_not_staging!\(bundle_rel, platform/m);
-    expect(guards).toMatch(/^def ensure_no_staging_env!\(platform\)/m);
+  it('guards.rb defines ensure_not_staging! and ensure_no_staging_env! — red if either helper is removed', () => {
+    expect(guards).toMatch(/^\s*def ensure_not_staging!\(bundle_rel, platform/m);
+    expect(guards).toMatch(/^\s*def ensure_no_staging_env!\(platform\)/m);
+  });
+
+  it('Q412: the helpers live in module SbtGuards and the Fastfile calls each guard as SbtGuards.<name> — red if a guard is called bare', () => {
+    expect(guards).toMatch(/^module SbtGuards\n\s*module_function$/m);
+    const bare = /(?<!SbtGuards\.)\b(ensure_not_staging!|ensure_no_staging_env!|ensure_node_22!|require_env!|require_env_files!|ensure_java_home!)/;
+    expect(code).not.toMatch(bare);
+    expect(code.match(/SbtGuards\.\w+!/g) ?? []).toHaveLength(8);
+  });
+
+  it('Q412: guards.rb has no endless def (it must run under Ruby 2.6) — red if one is added', () => {
+    // Word-only name, so a default argument (version = node_version) isn't read as one.
+    expect(guards).not.toMatch(/^\s*def [\w.]+[!?]?(\([^)]*\))?\s*=\s/m);
+  });
+
+  it('Q412: CI runs the Ruby guard tests — red if the step is removed', () => {
+    const ci = fs.readFileSync(CI_PATH, 'utf8');
+    expect(ci).toMatch(/^\s*run: ruby fastlane\/test\/guards_test\.rb\s*$/m);
+    expect(ci).toContain('uses: ruby/setup-ruby@v1');
   });
 
   it('ensure_not_staging! calls ensure_no_staging_env! and both fail via guard_ui.user_error! — red if the env check or the hard failure is dropped', () => {
