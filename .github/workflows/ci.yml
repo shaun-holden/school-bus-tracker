@@ -47,6 +47,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Q412: the store-lane guard tests (plain Ruby + minitest, no gems, no DB).
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Fastlane guard tests
+        run: ruby fastlane/test/guards_test.rb
+
       - name: Type-check
         run: npm run check
 

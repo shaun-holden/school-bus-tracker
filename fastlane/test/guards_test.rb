@@ -22,6 +22,8 @@ end
 require_relative "../guards"
 
 class GuardsTest < Minitest::Test
+  include SbtGuards # Q412: the helpers live in module SbtGuards
+
   TOUCHED = %w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_FILEPATH PLAY_STORE_JSON_KEY
                VITE_API_BASE_URL JAVA_HOME HOME Q407_A Q407_B Q407_FILE].freeze
 
@@ -50,6 +52,20 @@ class GuardsTest < Minitest::Test
   def test_node_22_and_24_pass
     ensure_node_22!("v22.0.0")
     ensure_node_22!("v24.11.1")
+  end
+
+  # Q412: a bare major ("v22", "24") is a version, not "Node not found".
+  def test_node_bare_major_passes
+    ensure_node_22!("v22")
+    ensure_node_22!("24")
+  end
+
+  def test_node_bare_major_20_stops_with_node_22_hint
+    assert_stops(/Node 22/) { ensure_node_22!("v20") }
+  end
+
+  def test_node_garbage_still_not_found
+    assert_stops(/Node not found/) { ensure_node_22!("vx") }
   end
 
   def test_node_not_found_stops
