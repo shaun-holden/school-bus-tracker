@@ -2114,6 +2114,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let routes;
       if (user.role === 'driver') {
         routes = await storage.getRoutesByDriverId(userId);
+        // Q415 (Q161 M1): on duty, the shift route too when it is another
+        // driver's usual route (covering). Tenant-checked like the other shift
+        // reads; the reply stays an array of route rows.
+        if (user.isOnDuty) {
+          const shift = await shiftRouteIfInTenant(user);
+          if (shift && shift.isActive !== false && !routes.some((r) => r.id === shift.id)) routes = [...routes, shift];
+        }
       } else {
         const scope = companyScope(user);
         if (scope === null) return res.json([]);

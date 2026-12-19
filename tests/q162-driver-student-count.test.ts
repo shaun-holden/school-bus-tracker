@@ -22,7 +22,8 @@ const card = () => between(DRIVER, "{/* Quick Stats */}", "</Card>");
 
 describe("Q162 driver top student count", () => {
   it("the Quick Stats student card reads routeStudents (red if it reads the company list)", () => {
-    expect(card()).toContain("{Array.isArray(routeStudents) ? routeStudents.length : 0}");
+    expect(card()).toContain('{isOnDuty ? (Array.isArray(routeStudents) ? routeStudents.length : 0) : "—"}');
+    expect(card()).toContain('{!isOnDuty && <p className="text-xs text-gray-500" data-testid="text-route-students-off-duty">Go on duty to see your students</p>}');
     expect(card()).not.toMatch(/\bstudents\.length/);
   });
 
