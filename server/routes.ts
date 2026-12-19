@@ -4777,9 +4777,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!user.isOnDuty || !routeId) {
           return res.json([]);
         }
+        // Q409 (SR-1): a shift route outside the caller's school reads nothing
+        // (same as driver-route-students|stops|schools, Q134).
+        if (!(await shiftRouteIfInTenant(user))) return res.json([]);
         const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
         const tz = companyZone(company?.timezone);
-        const attendance = await storage.getTodaysStudentAttendance(userId, routeId, tz);
+        // Q409: only this school's rows (the shift summary's filter). A row with
+        // no company, even on the driver's own route, is dropped too.
+        const attendance = (await storage.getTodaysStudentAttendance(userId, routeId, tz))
+          .filter(a => !isOutsideCallerTenant(user, a.companyId));
         res.json(attendance);
       } else {
         // Admin sees attendance data for their own company only (master-admin sees all).
@@ -4855,16 +4861,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { attendance, previousStatus } = await storage.markStudentAttendance(userId, studentId, routeId, status, tz, route.companyId ?? null, run);
 
       // Decision 1A: notify the student's parents only on a transition to
-      // present, and only when the route has a company (shiftRouteIfInTenant
-      // has already checked it is inside the caller's tenant; no in-app rows
-      // and no push otherwise; the attendance write and the response stay as
-      // they are). A notify failure must not fail the request.
+      // present. shiftRouteIfInTenant above is the only tenant check; a route
+      // with no company sends no notice and no push (the attendance write and
+      // the response stay as they are). A notify failure must not fail the
+      // request.
       const routeCompanyId = route.companyId;
-      const routeInCallerTenant = !!routeCompanyId;
       if (status === 'present' && previousStatus === 'present') {
         logParentSkip('E4', 'already_sent', { companyId: routeCompanyId, routeId, studentId }, tz);
       }
-      if (routeCompanyId && routeInCallerTenant && status === 'present' && previousStatus !== 'present') {
+      if (routeCompanyId && status === 'present' && previousStatus !== 'present') {
         try {
           const recipients = await storage.getParentRecipientsForRouteEvent(routeCompanyId, routeId, { studentIds: [studentId] });
           if (recipients.length === 0) logParentSkip('E4', 'no_recipients', { companyId: routeCompanyId, routeId, studentId }, tz);

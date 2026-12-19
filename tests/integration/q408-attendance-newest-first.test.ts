@@ -101,15 +101,18 @@ describe('Q408 driver today-attendance comes newest first', () => {
   it('X-1: another school\'s driver\'s rows never appear (red if getTodaysStudentAttendance drops eq(studentAttendance.driverId, driverId) or eq(studentAttendance.routeId, routeId))', async () => {
     const own = await seedRow('am', 'present', 30);
     // Company B's driver on company A's route (bad data): only the driver filter stops it.
+    // Q409: both bad rows carry company A, so the route's row filter lets them through.
     await h.db.insert(studentAttendance).values({
-      companyId: h.ids.companyB, studentId: h.ids.studentB, driverId: h.ids.driverB, routeId: h.ids.routeA,
+      companyId: h.ids.companyA, studentId: h.ids.studentB, driverId: h.ids.driverB, routeId: h.ids.routeA,
       status: 'present', run: 'pm', attendanceDate: new Date(),
     });
     // driverA's id on company B's route (bad data): only the route filter stops it.
     await h.db.insert(studentAttendance).values({
-      companyId: h.ids.companyB, studentId: h.ids.studentB, driverId: h.ids.driverA, routeId: h.ids.routeB,
+      companyId: h.ids.companyA, studentId: h.ids.studentB, driverId: h.ids.driverA, routeId: h.ids.routeB,
       status: 'present', run: 'pm', attendanceDate: new Date(),
     });
+    // Pre-check: own + 2 bad rows are there (beforeEach emptied the table).
+    expect(await h.db.select().from(studentAttendance)).toHaveLength(3);
     const rows = await list();
     expect(rows.map((r) => r.id)).toEqual([own]);
   });

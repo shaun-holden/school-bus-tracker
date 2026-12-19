@@ -359,6 +359,55 @@ describe('Q134 master impersonating company A, on duty with a stale company-B sh
   });
 });
 
+// Q409: POST /api/driver/student-dropoff for the two callers whose shift route
+// is outside their school. Present rows (both runs) are seeded so, without the
+// guards, the drop-off would go through.
+function presentBothRuns(row: { studentId: string; routeId: string; driverId: string; companyId: string | null }) {
+  return (['am', 'pm'] as const).map(run => ({ ...row, status: 'present' as const, attendanceDate: new Date(), run }));
+}
+
+describe('Q409 drop-off by a caller whose shift route is outside their school', () => {
+  it('no-company driver on duty on its no-company N.route: drop-off for N.student → 404 "Student not found", dropped_off_at stays NULL (both isOutsideCallerTenant(user, shiftRoute.companyId) in shiftRouteIfInTenant and the drop-off !route.companyId check refuse it; red only if both are removed)', async () => {
+    await h.db.insert(studentAttendance).values(presentBothRuns({ studentId: N.student, routeId: N.route, driverId: N.driver, companyId: null }));
+    try {
+      expect((await h.db.select().from(users).where(eq(users.id, N.driver)))[0]).toMatchObject({ isOnDuty: true, assignedRouteId: N.route, companyId: null });
+      expect(await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, N.student))).toHaveLength(2);
+      const res = await driverNull.post('/api/driver/student-dropoff').send({ studentId: N.student });
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'Student not found' });
+      const rows = await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, N.student));
+      expect(rows.map(r => r.droppedOffAt)).toEqual([null, null]);
+    } finally {
+      await h.db.delete(studentAttendance).where(eq(studentAttendance.studentId, N.student));
+    }
+  });
+
+  it('master impersonating company A, on duty with a stale company-B shift route: drop-off for studentB → 404 "Student not found", dropped_off_at stays NULL (red if isOutsideCallerTenant(user, shiftRoute.companyId) is removed from shiftRouteIfInTenant, used by the student-dropoff route check)', async () => {
+    try {
+      const imp = await master.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({});
+      expect(imp.status).toBe(200);
+      await h.db.update(users).set({ isOnDuty: true, dutyStartTime: new Date(), assignedRouteId: h.ids.routeB }).where(eq(users.id, h.ids.master));
+      await h.db.insert(studentAttendance).values(presentBothRuns({ studentId: h.ids.studentB, routeId: h.ids.routeB, driverId: h.ids.master, companyId: h.ids.companyB }));
+
+      // Preconditions: routeB has a company (so !route.companyId passes) and
+      // studentB is on it (so the student-on-route check passes).
+      expect((await h.db.select().from(routes).where(eq(routes.id, h.ids.routeB)))[0].companyId).toBe(h.ids.companyB);
+      expect((await h.db.select().from(students).where(eq(students.id, h.ids.studentB)))[0].routeId).toBe(h.ids.routeB);
+      expect(await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, h.ids.studentB))).toHaveLength(2);
+
+      const res = await master.post('/api/driver/student-dropoff').send({ studentId: h.ids.studentB });
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ message: 'Student not found' });
+      const rows = await h.db.select().from(studentAttendance).where(eq(studentAttendance.studentId, h.ids.studentB));
+      expect(rows.map(r => r.droppedOffAt)).toEqual([null, null]);
+    } finally {
+      await h.db.update(users).set({ isOnDuty: false, dutyStartTime: null, assignedRouteId: null }).where(eq(users.id, h.ids.master));
+      await master.post('/api/master-admin/stop-impersonating').send({});
+      await h.db.delete(studentAttendance).where(eq(studentAttendance.studentId, h.ids.studentB));
+    }
+  });
+});
+
 // Keep the users import used (role check on the seeded no-company driver).
 describe('Q40 seed sanity', () => {
   it('the no-company driver really has no company', async () => {

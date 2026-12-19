@@ -125,7 +125,7 @@ describe('Q301 attendance', () => {
     }
   });
 
-  it('5. X-1: a company-B driver_admin assigned company A\'s R1 (bad data) never gets company A rows: with ?view=driver [] (red if getTodaysStudentAttendance drops eq(studentAttendance.driverId, driverId)); without, company B only (red if companyScope is dropped)', async () => {
+  it('5. X-1: a company-B driver_admin assigned company A\'s R1 (bad data) never gets company A rows: with ?view=driver [] (red only if shiftRouteIfInTenant and the isOutsideCallerTenant row filter in the GET student-attendance driver branch, and eq(studentAttendance.driverId, driverId) in getTodaysStudentAttendance, are all removed); without, company B only (red if companyScope is dropped)', async () => {
     const own = await driverAdminB.get(ATT + VIEW);
     expect(own.status).toBe(200);
     expect(own.body).toEqual([]);

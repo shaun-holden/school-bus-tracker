@@ -1916,7 +1916,8 @@ export class DatabaseStorage implements IStorage {
         onLocalDay(studentAttendance.attendanceDate, timezone, dateString)
       ))
       // Newest first, so an old store app's .find sees the current run's row (Q408).
-      .orderBy(desc(studentAttendance.createdAt));
+      // Q409: ties on createdAt break by id, a random UUID: stable, not by time.
+      .orderBy(desc(studentAttendance.createdAt), desc(studentAttendance.id));
     return attendance;
   }
 
