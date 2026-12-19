@@ -44,7 +44,7 @@ import { RunView } from "@/components/driver/RunView";
 import { ChildCheckCard, TRIP_KEY } from "@/components/driver/ChildCheckCard";
 import type { Trip } from "@/lib/runStops";
 import { childCheckNeeded, currentRunOf, forRun, isChildCheckError } from "@/lib/runStops";
-import { countStillOnBus } from "@/lib/offDutyCheck";
+import { countStillOnBus, onBusTitle } from "@/lib/offDutyCheck";
 import { shiftRouteFirst } from "@/lib/driverRouteLabel";
 import { setKeepAwake } from "@/lib/keepAwake";
 
@@ -800,6 +800,9 @@ export default function DriverDashboard() {
   // An earlier run's rows can't be marked from this screen, so counting them would warn at every End Shift.
   const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(runAttendance);
   const [confirmOffDuty, setConfirmOffDuty] = useState<number | null>(null);
+  // Q414: keeps the last count while the dialog fades out (no "null children").
+  const shownOffDutyCount = useRef(0);
+  if (confirmOffDuty !== null) shownOffDutyCount.current = confirmOffDuty;
   const runVisits = forRun(schoolVisits as DriverVisitRow[] | undefined, currentRun);
   const runCompletedStops = forRun(completedStops, currentRun);
 
@@ -3063,12 +3066,12 @@ export default function DriverDashboard() {
         <AlertDialogContent data-testid="dialog-off-duty-on-bus">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {confirmOffDuty === 1 ? "1 child is still on the bus" : `${confirmOffDuty} children are still on the bus`}
+              {onBusTitle(shownOffDutyCount.current)}
             </AlertDialogTitle>
             <AlertDialogDescription>Their parents haven't been told they're off the bus.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel className="h-12" data-testid="button-off-duty-stay" onClick={() => setConfirmOffDuty(null)}>
+            <AlertDialogCancel className="h-12" data-testid="button-off-duty-stay" onClick={() => { setConfirmOffDuty(null); setActiveTab("students"); }}>
               Mark them dropped off
             </AlertDialogCancel>
             <AlertDialogAction

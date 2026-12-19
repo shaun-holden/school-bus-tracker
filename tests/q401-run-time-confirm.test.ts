@@ -31,11 +31,10 @@ describe("Q401 run-time confirm", () => {
     expect(leave).not.toContain("onClick={() => startTrip.mutate(run)}");
   });
 
-  it("the title has the morning and afternoon wording", () => {
+  it("the title uses runWord and the shown run (red if it reads confirmRun directly, which flips during the fade-out)", () => {
     expect(dialog()).toContain('data-testid="dialog-run-time"');
-    expect(dialog()).toContain(
-      '{`It\'s ${expectedRun === "pm" ? "afternoon" : "morning"}. Start the ${confirmRun === "am" ? "morning" : "afternoon"} run?`}',
-    );
+    expect(dialog()).toContain("{`It's ${runWord(expectedRun)}. Start the ${runWord(shownRun.current)} run?`}");
+    expect(dialog()).not.toContain('confirmRun === "am"');
     expect(RUN).toContain('const runWord = (r: RunKind) => (r === "am" ? "morning" : "afternoon");');
   });
 

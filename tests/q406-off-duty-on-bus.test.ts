@@ -85,8 +85,9 @@ describe("Q406 driver dashboard", () => {
   it("the dialog: count-only title, the parents line, test ids", () => {
     const dialog = between(DRIVER, '<AlertDialog open={confirmOffDuty !== null}', "</AlertDialog>");
     expect(dialog).toContain('data-testid="dialog-off-duty-on-bus"');
-    expect(dialog).toContain('"1 child is still on the bus"');
-    expect(dialog).toContain("`${confirmOffDuty} children are still on the bus`");
+    expect(dialog).toContain("{onBusTitle(shownOffDutyCount.current)}");
+    expect(LIB).toContain('"1 child is still marked on the bus"');
+    expect(LIB).toContain("`${n} children are still marked on the bus`");
     expect(dialog).toContain("Their parents haven't been told they're off the bus.");
     expect(dialog).not.toMatch(/firstName|lastName|routeStudents/);
   });
@@ -98,9 +99,10 @@ describe("Q406 driver dashboard", () => {
     expect(action).toContain("Go off duty anyway");
   });
 
-  it("\"Mark them dropped off\" only closes the dialog (red if it calls a mutation)", () => {
+  it("\"Mark them dropped off\" closes the dialog and opens the Students tab, no mutation (red if it calls a mutation)", () => {
     const cancel = between(DRIVER, "<AlertDialogCancel className=\"h-12\" data-testid=\"button-off-duty-stay\"", "</AlertDialogCancel>");
-    expect(cancel).toContain("onClick={() => setConfirmOffDuty(null)}");
+    expect(cancel).toContain("setConfirmOffDuty(null);");
+    expect(cancel).toContain('setActiveTab("students");');
     expect(cancel).toContain("Mark them dropped off");
     expect(cancel).not.toMatch(/mutate|mutation/i);
   });
