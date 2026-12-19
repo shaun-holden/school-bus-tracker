@@ -47,6 +47,7 @@ import {
   type RunKind,
   type Trip,
 } from "@/lib/runStops";
+import { countStillOnBus } from "@/lib/offDutyCheck";
 
 export { TRIP_KEY };
 
@@ -292,6 +293,9 @@ export function RunView(props: RunViewProps) {
   const expectedRun = currentRunOf(tripData);
   const [confirmRun, setConfirmRun] = useState<RunKind | null>(null);
   const runWord = (r: RunKind) => (r === "am" ? "morning" : "afternoon");
+  // Q414: the run the dialog shows; keeps its value while the dialog fades out.
+  const shownRun = useRef<RunKind>("am");
+  if (confirmRun) shownRun.current = confirmRun;
 
   const onChild = (studentId: string, action: ChildAction) => {
     if (action === "dropoff") props.dropoffMutation.mutate({ studentId });
@@ -520,6 +524,7 @@ export function RunView(props: RunViewProps) {
           trip={trip}
           arriveHomebaseMutation={props.arriveHomebaseMutation}
           focus={props.childCheckFocus}
+          stillOnBus={countStillOnBus(attendance)}
           onArrived={() => {
             setClosedAt(new Date().toISOString());
             // Q404: a poll that landed first may have flagged the office; the driver closed it.
@@ -535,7 +540,7 @@ export function RunView(props: RunViewProps) {
         <AlertDialogContent data-testid="dialog-run-time">
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {`It's ${expectedRun === "pm" ? "afternoon" : "morning"}. Start the ${confirmRun === "am" ? "morning" : "afternoon"} run?`}
+              {`It's ${runWord(expectedRun)}. Start the ${runWord(shownRun.current)} run?`}
             </AlertDialogTitle>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -559,7 +564,7 @@ export function RunView(props: RunViewProps) {
                 setConfirmRun(null);
               }}
             >
-              Start {confirmRun ? runWord(confirmRun) : ""} run
+              Start {runWord(shownRun.current)} run
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
