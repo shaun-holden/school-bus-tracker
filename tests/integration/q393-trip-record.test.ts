@@ -464,7 +464,7 @@ describe('Q393a admin close (5b)', () => {
     expect(fix[0].reason).toBe('Phone died');
     expect(fix[0].recordedById).toBe(h.ids.adminA);
     expect((await adminA.post(`/api/admin/trips/${open.id}/close`).send({ reason: 'Phone died' })).status).toBe(409);
-    expect((await driverA.get('/api/driver/trips/current')).body).toEqual({ trip: null, currentRun: expect.stringMatching(/^(am|pm)$/) });
+    expect((await driverA.get('/api/driver/trips/current')).body).toEqual({ trip: null, currentRun: expect.stringMatching(/^(am|pm)$/), today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   });
 });
 
@@ -494,7 +494,7 @@ describe('Q393f I1: an open trip of an earlier day is not current', () => {
   it('trips/current gives null (red if todaysOpenTrip stops comparing localDate with today)', async () => {
     const res = await driverA.get('/api/driver/trips/current');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ trip: null, currentRun: expect.stringMatching(/^(am|pm)$/) });
+    expect(res.body).toEqual({ trip: null, currentRun: expect.stringMatching(/^(am|pm)$/), today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   });
 
   it('mark-stop-completed adds no event to it (red if appendToOpenTrip uses any open trip)', async () => {
@@ -577,7 +577,7 @@ describe('Q393f another same-company driver\'s trip', () => {
   it('trips/current never returns it (red if the driverId filter of readOpenTripForDriver and the driverId check in todaysOpenTrip are deleted)', async () => {
     const res = await driverA.get('/api/driver/trips/current');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ trip: null, currentRun: expect.stringMatching(/^(am|pm)$/) });
+    expect(res.body).toEqual({ trip: null, currentRun: expect.stringMatching(/^(am|pm)$/), today: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
   });
 });
 

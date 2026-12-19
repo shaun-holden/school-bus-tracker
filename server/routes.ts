@@ -6717,9 +6717,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!read) return res.status(500).json({ message: "Failed to load the trip" });
       // Q397 (D2): the run the server files shift actions under: with no open
       // trip, the clock in the company zone (before 12:00 = am).
+      // Q416: `today` is the school's calendar day (the caller's company zone),
+      // so the Run tab never compares a trip's day with the phone's date.
       if (!read.trip) {
         const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
-        return res.json({ trip: null, currentRun: runForTime(companyZone(company?.timezone)) });
+        const zone = companyZone(company?.timezone);
+        return res.json({ trip: null, currentRun: runForTime(zone), today: tripLocalDate(zone) });
       }
       const trip = await tripDtoById(read.trip.id);
       // Q395a: an open trip whose events can't be read is an error, not "no trip".
@@ -6728,7 +6731,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(500).json({ message: "Failed to load the trip" });
       }
       // Q397: with an open trip, its run.
-      res.json({ trip, currentRun: read.trip.run === 'pm' ? 'pm' : 'am' });
+      const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
+      res.json({ trip, currentRun: read.trip.run === 'pm' ? 'pm' : 'am', today: tripLocalDate(companyZone(company?.timezone)) });
     } catch (error) {
       logTripFailure('current', errorCode(error));
       res.status(500).json({ message: "Failed to load the trip" });

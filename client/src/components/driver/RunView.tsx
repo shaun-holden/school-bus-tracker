@@ -32,7 +32,7 @@ import {
   firstOpenIndex,
   forRun,
   closedNoticeKind,
-  DAY_ENDED_TEXT,
+  dayEndedText,
   localDateString,
   missedTimeToIso,
   readRunChoice,
@@ -91,7 +91,7 @@ export function RunView(props: RunViewProps) {
   const allAttendance = asArray<Attendance>(props.attendance);
   const allVisits = asArray<Visit>(props.schoolVisits);
 
-  const { data: tripData, isError: tripError, refetch: retryTrip } = useQuery<{ trip: Trip | null }>({
+  const { data: tripData, isError: tripError, refetch: retryTrip } = useQuery<{ trip: Trip | null; today?: string }>({
     queryKey: TRIP_KEY,
     retry: false,
     // Q393n2: while there is a trip, check every 60 s (an office close shows up).
@@ -133,6 +133,8 @@ export function RunView(props: RunViewProps) {
   const lastTripDateRef = useRef<string | null>(null);
   const [officeClosed, setOfficeClosed] = useState(false);
   const [dayEnded, setDayEnded] = useState(false);
+  // Q416: the ended trip's school day, for the notice's wording.
+  const [dayEndedFrom, setDayEndedFrom] = useState<string | null>(null);
   useEffect(() => {
     if (trip) {
       // Q404: a new trip (from another device or tab) drops an old "Trip closed" time.
@@ -142,9 +144,12 @@ export function RunView(props: RunViewProps) {
       setOfficeClosed(false);
       setDayEnded(false);
     } else if (lastTripIdRef.current) {
-      const kind = closedNoticeKind(lastTripDateRef.current, localDateString(), closedAt);
+      // Q416: the school's day from trips/current; the phone's date only for an old server.
+      const kind = closedNoticeKind(lastTripDateRef.current, tripData?.today ?? localDateString(), closedAt);
+      const lastDate = lastTripDateRef.current;
       lastTripIdRef.current = null;
       lastTripDateRef.current = null;
+      setDayEndedFrom(lastDate);
       if (kind === "day") setDayEnded(true);
       else if (!closedAt) setOfficeClosed(true);
     }
@@ -425,7 +430,7 @@ export function RunView(props: RunViewProps) {
           )}
           {!trip && dayEnded && (
             <p className="text-center text-sm text-amber-700" data-testid="text-trip-day-ended">
-              {DAY_ENDED_TEXT}
+              {dayEndedText(dayEndedFrom, tripData?.today ?? localDateString())}
             </p>
           )}
           {!trip && !tripError && (

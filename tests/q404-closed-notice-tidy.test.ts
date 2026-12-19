@@ -74,15 +74,15 @@ describe("Q404 day-end wording", () => {
     expect(DAY_ENDED_TEXT).toBe("Yesterday's trip was left open. Start a new run when you're driving.");
   });
 
-  it("RunView remembers the trip's date and picks the notice with the helper (red if the office text shows instead)", () => {
+  it("RunView remembers the trip's date and picks the notice with the helper and the school's day (red if the office text shows instead, or the phone date is used when the server sends today)", () => {
     expect(RUN).toContain("const lastTripDateRef = useRef<string | null>(null);");
     const effect = between(RUN, EFFECT_START, EFFECT_END);
     expect(effect).toContain("lastTripDateRef.current = trip.localDate;");
-    expect(effect).toContain("closedNoticeKind(lastTripDateRef.current, localDateString(), closedAt)");
+    expect(effect).toContain("closedNoticeKind(lastTripDateRef.current, tripData?.today ?? localDateString(), closedAt)");
     expect(effect).toContain('if (kind === "day") setDayEnded(true);');
     expect(effect).toContain("else if (!closedAt) setOfficeClosed(true);");
     const notice = between(RUN, "{!trip && dayEnded && (", ")}");
-    expect(notice).toContain("{DAY_ENDED_TEXT}");
+    expect(notice).toContain("dayEndedText(");
     expect(RUN.indexOf("{!trip && dayEnded && (")).toBeLessThan(RUN.indexOf('data-testid="button-leave-homebase"'));
   });
 
