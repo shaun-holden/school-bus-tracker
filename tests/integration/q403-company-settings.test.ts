@@ -13,7 +13,7 @@ import { useIntegrationHarness, type Agent } from './harness';
 const h = useIntegrationHarness();
 const URL = '/api/my-company';
 const START = 'America/Chicago';
-const ZONE_MESSAGE = { message: 'Use a full time zone name such as America/Chicago' };
+const ZONE_MESSAGE = { message: 'Use a full time zone name such as America/Chicago', field: 'timezone', details: { example: 'America/Chicago' } };
 
 let adminA: Agent;
 let startHomebaseA: string | null;
@@ -91,7 +91,7 @@ describe('Q403 the body schema', () => {
   it('a 501-character homebase → 400 and nothing saved; 500 characters → 200 (red if the 500-character limit is dropped)', async () => {
     const long = await adminA.patch(URL).send({ homebaseAddress: 'x'.repeat(501) });
     expect(long.status).toBe(400);
-    expect(long.body).toEqual({ message: 'Check the homebase address (500 characters at most)', field: 'homebaseAddress' });
+    expect(long.body).toEqual({ message: 'Check the homebase address (500 characters at most)', field: 'homebaseAddress', details: { maxLength: 500 } });
     expect((await companyRow(h.ids.companyA)).homebaseAddress).toBe(startHomebaseA);
     const max = await adminA.patch(URL).send({ homebaseAddress: 'y'.repeat(500) });
     expect(max.status).toBe(200);
