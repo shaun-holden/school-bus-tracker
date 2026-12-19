@@ -337,6 +337,25 @@ export function studentsWithNoStop<T extends RunStudent>(
 
 /** Q404: shown when the open trip went away because its day ended (no one closed it). */
 export const DAY_ENDED_TEXT = "Yesterday's trip was left open. Start a new run when you're driving.";
+/** Q416: the same notice when the trip is 2 or more days old (after a weekend). */
+export const DAY_ENDED_OLDER_TEXT = "An earlier day's trip was left open. Start a new run when you're driving.";
+
+/**
+ * Q416: the day-ended wording. 1 day back → DAY_ENDED_TEXT; 2+ days back →
+ * DAY_ENDED_OLDER_TEXT; the same day, a missing or unparsable date →
+ * DAY_ENDED_TEXT. Plain YYYY-MM-DD school days (no zone math needed).
+ */
+export function dayEndedText(lastDate: string | null | undefined, today: string): string {
+  const utcDay = (d: string | null | undefined): number | null => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d ?? "");
+    return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  };
+  const last = utcDay(lastDate);
+  const now = utcDay(today);
+  if (last === null || now === null) return DAY_ENDED_TEXT;
+  const days = Math.round((now - last) / 86_400_000);
+  return days >= 2 ? DAY_ENDED_OLDER_TEXT : DAY_ENDED_TEXT;
+}
 
 /**
  * Q404: which notice to show when the open trip goes away. null = the driver

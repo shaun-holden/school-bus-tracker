@@ -85,7 +85,7 @@ describe("Q399b2 RunView", () => {
 });
 
 describe("Q399b2 StopScreen", () => {
-  it("shows the office-closed text in place of \"Tap Leave homebase first\" (red if the notice is removed)", () => {
+  it("StopScreen keeps \"Tap Leave homebase first\" and no longer shows the office-closed text (Q404 moved it to RunView; red if the office text comes back here)", () => {
     expect(STOP).toContain(`export const OFFICE_CLOSED_TEXT = "${OFFICE_CLOSED}";`);
     const line = between(STOP, "{blocked && (", "</p>");
     expect(line).toContain("Tap Leave homebase first");
