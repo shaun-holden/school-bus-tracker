@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useLocation, useSearch, Link } from "wouter";
-import { safeRedirectPath } from "@/lib/onboardingRoute";
-import { useAuth } from "@/hooks/use-auth";
+import { redirectForRole, safeRedirectPath } from "@/lib/onboardingRoute";
+import { useAuth, type AuthUser } from "@/hooks/use-auth";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { Loader2, Bus, ArrowLeft } from "lucide-react";
 import { useMutation } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { friendlyErrorText } from "@/lib/errorText";
 
 const loginSchema = z.object({
@@ -49,7 +49,7 @@ export default function AuthPage() {
   // Q246: the query comes from useSearch (useLocation is the path only), and
   // only an exact allow-listed path is followed; anything else goes home.
   const search = useSearch();
-  const redirectTo = safeRedirectPath(new URLSearchParams(search).get("redirect"));
+  const requestedPath = safeRedirectPath(new URLSearchParams(search).get("redirect"));
   const { loginAsync, registerAsync, isLoggingIn, isRegistering } = useAuth();
   const { toast } = useToast();
 
@@ -98,6 +98,9 @@ export default function AuthPage() {
   async function onLogin(values: LoginFormValues) {
     try {
       await loginAsync(values);
+      // Q417: a parent link is followed only for a parent (loginAsync resolves after the user refetch).
+      const signedIn = queryClient.getQueryData<AuthUser | null>(["/api/auth/user"]);
+      const redirectTo = redirectForRole(requestedPath, signedIn?.role);
       toast({
         title: "Welcome back!",
         description: "You have successfully logged in.",
@@ -126,6 +129,8 @@ export default function AuthPage() {
         title: "Account created!",
         description: "Welcome to SchoolBus Tracker.",
       });
+      // Q417: a new account never follows a parent link (role undefined); /onboarding/plans still works.
+      const redirectTo = redirectForRole(requestedPath, undefined);
       setLocation(redirectTo);
     } catch (error: any) {
       toast({
