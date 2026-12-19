@@ -15,6 +15,20 @@ export type PushEventName =
   | 'school_departure'
   | 'stop_arrival';
 
+// Q64: where a web push tap opens, per event. FIXED paths only: never built
+// from request data, ids or names. A plain driver or admin has only "/".
+export const PUSH_LINKS: Record<PushEventName, '/parent' | '/parent/notifications' | '/'> = {
+  stop_arrival: '/parent',
+  school_arrival: '/parent',
+  school_departure: '/parent',
+  boarded: '/parent',
+  dropped_off: '/parent',
+  alert: '/parent/notifications',
+  route_skip: '/parent/notifications',
+  route_skip_cancel: '/parent/notifications',
+  message: '/',
+};
+
 /** Fence all ids once (awaited), then send fire-and-forget, one sendToUsers per distinct payload. */
 export async function pushToRecipients(
   event: PushEventName,
@@ -121,6 +135,7 @@ export function stopArrivalPayload(stopName: string | null | undefined, names: s
     title: 'Bus arrived',
     body: `The bus is at ${stopName?.trim() || 'your stop'} for ${names}.`,
     data: { type: 'stop_arrival' },
+    link: PUSH_LINKS.stop_arrival,
     collapseId: `stop-${routeStopId}`,
   };
 }
@@ -131,6 +146,7 @@ export function schoolArrivalPayload(schoolName: string | null | undefined, name
     title: 'Bus arrived at school',
     body: `${names}'s bus has arrived at ${schoolName || 'school'}.`,
     data: { type: 'school_arrival' },
+    link: PUSH_LINKS.school_arrival,
     collapseId: `school-arr-${schoolId}`,
   };
 }
@@ -141,6 +157,7 @@ export function schoolDeparturePayload(schoolName: string | null | undefined, na
     title: 'Bus on the way',
     body: `${names}'s bus has left ${schoolName || 'school'}.`,
     data: { type: 'school_departure' },
+    link: PUSH_LINKS.school_departure,
     collapseId: `school-dep-${visitId}`,
   };
 }
@@ -151,6 +168,7 @@ export function boardedPayload(names: string, studentId: string): PushPayload {
     title: 'On the bus',
     body: `${names} is on the bus.`,
     data: { type: 'boarded' },
+    link: PUSH_LINKS.boarded,
     collapseId: `board-${studentId}`,
   };
 }
@@ -161,6 +179,7 @@ export function droppedOffPayload(names: string, studentId: string): PushPayload
     title: 'Dropped off',
     body: `${names} has been dropped off.`,
     data: { type: 'dropped_off' },
+    link: PUSH_LINKS.dropped_off,
     collapseId: `drop-${studentId}`,
   };
 }
@@ -173,6 +192,7 @@ export function messagePayload(senderName: string, senderId: string): PushPayloa
     category: 'MESSAGE',
     channelId: 'messages',
     data: { type: 'message', senderId },
+    link: PUSH_LINKS.message,
   };
 }
 
@@ -181,7 +201,7 @@ export function alertPayload(title: string, message: string, adminType: string):
   let category = 'ALERT';
   if (adminType === 'emergency') category = 'EMERGENCY';
   if (adminType === 'delay') category = 'DELAY';
-  return { title, body: message, sound: 'default', category, channelId: 'bus_updates', data: { type: 'alert' } };
+  return { title, body: message, sound: 'default', category, channelId: 'bus_updates', data: { type: 'alert' }, link: PUSH_LINKS.alert };
 }
 
 // Q359: "Mon, Dec 22" for one day, "Mon, Dec 22 to Fri, Jan 2" for a range.
@@ -212,12 +232,12 @@ export function routeSkipCancelNoticeText(routeName: string, start: string, end:
 
 /** Same shape as alertPayload; data is exactly { type: 'alert' }. */
 export function routeSkipPayload(title: string, body: string): PushPayload {
-  return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' } };
+  return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' }, link: PUSH_LINKS.route_skip };
 }
 
 /** The cancel push: same shape, data exactly { type: 'alert' }. */
 export function routeSkipCancelPayload(title: string, body: string): PushPayload {
-  return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' } };
+  return { title, body, sound: 'default', category: 'ALERT', channelId: 'bus_updates', data: { type: 'alert' }, link: PUSH_LINKS.route_skip_cancel };
 }
 
 // Q385s: a parent never sees a silent bus as moving. An on_route bus whose
