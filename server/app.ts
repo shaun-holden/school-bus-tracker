@@ -22,9 +22,10 @@ export function clientErrorMessage(type: unknown): string {
 // without seeding, without the client (dev or static) handlers, and without
 // listening. server/index.ts adds those; the integration harness uses this
 // directly. Registration order here is load-bearing (security headers first,
-// then the raw-body webhook, the CORS layer, the Origin guard, the health
-// check, the JSON body parser, the logger and the API routes) and is guarded by
-// tests/webhook-ordering.test.ts and tests/healthz.test.ts.
+// then /api no-store, the raw-body webhook, the CORS layer, the Origin guard,
+// the health check, the JSON body parser, the logger, the API routes, the /api
+// 404 and the error handler) and is guarded by tests/webhook-ordering.test.ts,
+// tests/healthz.test.ts and tests/integration/q249-security-headers.test.ts.
 export async function createApp(
   opts?: { requestLog?: boolean },
 ): Promise<{ app: Express; server: http.Server }> {
@@ -45,6 +46,8 @@ export async function createApp(
   // Q148: browsers never cache an /api reply (401s, preflights, webhook, 404 too).
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
+    // Q410: the HTTP/1.0 form, for old proxies.
+    res.setHeader('Pragma', 'no-cache');
     next();
   });
 
