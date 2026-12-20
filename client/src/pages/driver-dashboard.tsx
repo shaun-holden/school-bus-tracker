@@ -2641,10 +2641,13 @@ export default function DriverDashboard() {
                                     : "Not calculated"}
                                 </p>
                               </div>
-                              <div>
-                                <p className="text-gray-600">Students</p>
-                                <p className="font-medium">{routeStudents.length} students</p>
-                              </div>
+                              {/* Q426: a plain driver can't load the company students list, so no count (never a false "0") */}
+                              {Array.isArray(students) && (
+                                <div data-testid={`text-route-assignment-students-${route.id}`}>
+                                  <p className="text-gray-600">Students</p>
+                                  <p className="font-medium">{routeStudents.length} students</p>
+                                </div>
+                              )}
                               <div>
                                 <p className="text-gray-600">Route ID</p>
                                 <p className="font-medium text-xs text-gray-500">{route.id.substring(0, 8)}...</p>
