@@ -3186,12 +3186,12 @@ export default function AdminDashboard() {
       {/* Header */}
       <div className="bg-primary text-white py-6 print:hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h1 className="text-2xl font-bold">Administrator Dashboard</h1>
               <p className="text-blue-100">Comprehensive fleet and operations management</p>
             </div>
-            <div className="flex items-center space-x-4">
+            <div className="flex flex-wrap items-center gap-4">
               {/* Q294: a Driver + Admin can switch to the driver screen. */}
               {showViewSwitch(user) && (
                 <Button asChild size="sm" variant="secondary" data-testid="button-driver-view">
@@ -4476,7 +4476,7 @@ export default function AdminDashboard() {
                               <div className="space-y-4">
                                 {routeStops.map((stop, index) => (
                                   <Card key={index} className="p-4">
-                                    <div className="flex items-center justify-between mb-3">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                                       <h5 className="font-medium">Stop #{index + 1}</h5>
                                       {routeStops.length > 1 && (
                                         <Button
@@ -6713,7 +6713,7 @@ export default function AdminDashboard() {
               {/* Current Schools Section */}
               {editingRoute && (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <GraduationCap className="w-5 h-5 text-blue-600" />
                       <h4 className="text-lg font-medium">Schools Active on This Route</h4>
@@ -6937,7 +6937,7 @@ export default function AdminDashboard() {
                     
                     {/* Duration Calculation Section */}
                     <div className="mt-4 p-4 bg-gray-50 rounded-lg border border-gray-200">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <Clock className="w-5 h-5 text-gray-600" />
                           <div>
