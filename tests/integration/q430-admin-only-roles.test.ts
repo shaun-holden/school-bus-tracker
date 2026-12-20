@@ -31,6 +31,9 @@ const h = useIntegrationHarness();
 
 let driverA: Agent;
 let parentA: Agent;
+let adminA: Agent;
+let driverAdminA: Agent;
+let staffLimitA: number | null = null;
 let skipA = '';
 let sysNoticeA = '';
 let ROUTE_A_NAME = '';
@@ -308,6 +311,12 @@ const CASES: Case[] = [
 ];
 
 beforeAll(async () => {
+  // Q433: lift company A's staff cap (the seeded Professional cap is 5 and A is
+  // at it), so the plan cap can't refuse POST /api/drivers or
+  // /api/employees/invite before the admin check does. Put back in afterAll.
+  staffLimitA = (await h.db.select({ v: companies.staffUserLimit }).from(companies).where(eq(companies.id, h.ids.companyA)))[0].v;
+  await h.db.update(companies).set({ staffUserLimit: null }).where(eq(companies.id, h.ids.companyA));
+
   // Company-A rows the seed doesn't have: a route-school link, a route skip and a
   // company-wide system notice, so the deletes/reorder target a real A row.
   await h.db.insert(routeSchools).values({ routeId: h.ids.routeA, schoolId: h.ids.schoolA, order: 0 });
@@ -322,9 +331,11 @@ beforeAll(async () => {
 
   ROUTE_A_NAME = (await h.db.select({ name: routes.name }).from(routes).where(eq(routes.id, h.ids.routeA)))[0].name ?? '';
 
-  // 2 logins (MAX_LOGINS_PER_FILE is 8).
+  // 4 logins (MAX_LOGINS_PER_FILE is 8).
   driverA = await h.loginAs('driverA');
   parentA = await h.loginAs('parentA');
+  adminA = await h.loginAs('adminA');
+  driverAdminA = await h.loginAs('driverAdminA');
 });
 
 afterAll(async () => {
@@ -332,6 +343,8 @@ afterAll(async () => {
   await h.db.delete(systemNotifications).where(inArray(systemNotifications.id, [sysNoticeA].filter(Boolean)));
   await h.db.delete(routeSkips).where(inArray(routeSkips.id, [skipA].filter(Boolean)));
   await h.db.delete(routeSchools).where(eq(routeSchools.routeId, h.ids.routeA));
+  // Q433: company A's staff cap back.
+  await h.db.update(companies).set({ staffUserLimit: staffLimitA }).where(eq(companies.id, h.ids.companyA));
 });
 
 describe('Q430 admin-only actions refuse a driver and a parent of the same school', () => {
@@ -355,5 +368,63 @@ describe('Q430 admin-only actions refuse a driver and a parent of the same schoo
         expect(await c.rows()).toBe(before);
       });
     }
+  }
+});
+
+// Q433 (DeShaun 20 Dec, "Keep it"): a Driver + Admin may start a subscription
+// checkout, like a plain admin; a driver and a parent may not. Company A is set
+// up as already subscribed, so a caller the role check lets through gets the
+// 409 ALREADY_SUBSCRIBED refusal, which the handler sends before any outside
+// payment call.
+describe('Q433 POST /api/business/create-checkout-session roles', () => {
+  const CHECKOUT = '/api/business/create-checkout-session';
+  let billingBefore: { stripeSubscriptionId: string | null; billingStatus: string | null };
+
+  beforeAll(async () => {
+    const [row] = await h.db
+      .select({ stripeSubscriptionId: companies.stripeSubscriptionId, billingStatus: companies.billingStatus })
+      .from(companies)
+      .where(eq(companies.id, A()));
+    billingBefore = row;
+    await h.db.update(companies).set({ stripeSubscriptionId: 'sub_q433_made_up', billingStatus: 'active' }).where(eq(companies.id, A()));
+  });
+
+  afterAll(async () => {
+    await h.db
+      .update(companies)
+      .set({ stripeSubscriptionId: billingBefore.stripeSubscriptionId, billingStatus: billingBefore.billingStatus as 'active' | null })
+      .where(eq(companies.id, A()));
+  });
+
+  it('company A is set up as subscribed, and the callers are its admin and Driver + Admin', async () => {
+    const [company] = await h.db.select().from(companies).where(eq(companies.id, A()));
+    expect(company).toMatchObject({ stripeSubscriptionId: 'sub_q433_made_up', billingStatus: 'active' });
+    const rows = await h.db.select({ id: users.id, role: users.role, companyId: users.companyId })
+      .from(users).where(inArray(users.id, [h.ids.adminA, h.ids.driverAdminA]));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get(h.ids.adminA)).toMatchObject({ role: 'admin', companyId: A() });
+    expect(byId.get(h.ids.driverAdminA)).toMatchObject({ role: 'driver_admin', companyId: A() });
+  });
+
+  for (const role of ['admin', 'driver_admin'] as const) {
+    it(`${role} → 409 ALREADY_SUBSCRIBED, so the isAdminRole check in create-checkout-session let it through (red if that check allows only role admin)`, async () => {
+      const agent = role === 'admin' ? adminA : driverAdminA;
+      const before = await snap(companies, companies.id, A());
+      const res = await agent.post(CHECKOUT).send({ priceId: 'price_q433_made_up' });
+      expect(res.status, JSON.stringify(res.body)).toBe(409);
+      expect(res.body.code).toBe('ALREADY_SUBSCRIBED');
+      expect(await snap(companies, companies.id, A())).toBe(before);
+    });
+  }
+
+  for (const role of ['driver', 'parent'] as const) {
+    it(`${role} → 403, company unchanged (red if the isAdminRole check in create-checkout-session is dropped)`, async () => {
+      const agent = role === 'driver' ? driverA : parentA;
+      const before = await snap(companies, companies.id, A());
+      const res = await agent.post(CHECKOUT).send({ priceId: 'price_q433_made_up' });
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.body).toEqual({ message: 'Only company admins can create checkout sessions' });
+      expect(await snap(companies, companies.id, A())).toBe(before);
+    });
   }
 });
