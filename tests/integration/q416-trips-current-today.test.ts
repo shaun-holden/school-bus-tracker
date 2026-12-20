@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm';
 import { trips, tripEvents, users } from '@shared/schema';
 import { tripLocalDate } from '../../server/tripDay';
 import { useIntegrationHarness, type Agent } from './harness';
+import { storage } from '../../server/storage';
 
 const h = useIntegrationHarness();
 const TZ = 'America/Chicago';
@@ -26,6 +27,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   await h.db.delete(tripEvents);
   await h.db.delete(trips);
   await h.db.update(users).set({ isOnDuty: false, dutyStartTime: null }).where(eq(users.id, h.ids.driverA));
@@ -62,5 +64,25 @@ describe('Q416 trips/current today', () => {
     expect(res.body.trip).not.toBeNull();
     expect(res.body.today).toBe(chicago);
     expect(res.body.today).not.toBe(new Date().toISOString().slice(0, 10));
+  });
+
+  it('Q421: open trip: one request reads the company once (red if the open-trip branch reads the company again)', async () => {
+    const chicago = tripLocalDate(TZ);
+    await h.db.update(users).set({ isOnDuty: true, dutyStartTime: new Date() }).where(eq(users.id, h.ids.driverA));
+    await h.db.insert(trips).values({
+      companyId: h.ids.companyA,
+      driverId: h.ids.driverA,
+      routeId: h.ids.routeA,
+      run: 'am',
+      localDate: chicago,
+      startedAt: new Date(Date.now() - 60_000),
+    });
+    const getCompany = vi.spyOn(storage, 'getCompanyById');
+
+    const res = await driverA.get(CURRENT);
+    expect(res.status).toBe(200);
+    expect(res.body.trip).not.toBeNull();
+    expect(res.body.today).toBe(chicago);
+    expect(getCompany).toHaveBeenCalledTimes(1);
   });
 });
