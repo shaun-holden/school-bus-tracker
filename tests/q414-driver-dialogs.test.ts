@@ -41,7 +41,7 @@ describe("Q414 RunView", () => {
     const dialog = between(RUN, "<AlertDialog open={confirmRun !== null}", "</AlertDialog>");
     expect(dialog).toContain("runWord(shownRun.current)");
     expect(dialog).not.toContain('confirmRun === "am"');
-    expect(RUN).toContain("if (confirmRun) shownRun.current = confirmRun;");
+    expect(RUN).toContain("onClickCapture={() => { if (run !== expectedRun) shownRun.current = run; }}");
   });
 });
 

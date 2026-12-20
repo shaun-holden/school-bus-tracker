@@ -801,8 +801,8 @@ export default function DriverDashboard() {
   const stillOnBus = skipOffDutyWarning ? 0 : countStillOnBus(runAttendance);
   const [confirmOffDuty, setConfirmOffDuty] = useState<number | null>(null);
   // Q414: keeps the last count while the dialog fades out (no "null children").
+  // Q422: written in toggleDutyStatus when the dialog opens, never during render.
   const shownOffDutyCount = useRef(0);
-  if (confirmOffDuty !== null) shownOffDutyCount.current = confirmOffDuty;
   const runVisits = forRun(schoolVisits as DriverVisitRow[] | undefined, currentRun);
   const runCompletedStops = forRun(completedStops, currentRun);
 
@@ -1167,6 +1167,7 @@ export default function DriverDashboard() {
       setShowSafetyDialog(true);
     } else {
       // Q406: children still on the bus → warn first (never block); "Go off duty anyway" goes on.
+      if (stillOnBus > 0) shownOffDutyCount.current = stillOnBus;
       if (stillOnBus > 0) { setConfirmOffDuty(stillOnBus); return; }
       toggleDutyMutation.mutate(false);
     }
