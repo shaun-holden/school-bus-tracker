@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useMutation, useQuery, type UseMutationResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -77,6 +77,9 @@ export interface RunViewProps {
 
 /** Q395b: the server's TRIP_OTHER_ROUTE message (stop-skip while today's trip is on another route). */
 export const TRIP_OTHER_ROUTE_TEXT = "Your open trip is on another route. Do the bus check and Arrived at Homebase first.";
+
+/** Q422: a little over the dialog close animation (shadcn AlertDialog fades out in 200 ms). */
+const DIALOG_CLOSE_MS = 250;
 
 const asArray = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 
@@ -299,8 +302,19 @@ export function RunView(props: RunViewProps) {
   const [confirmRun, setConfirmRun] = useState<RunKind | null>(null);
   const runWord = (r: RunKind) => (r === "am" ? "morning" : "afternoon");
   // Q414: the run the dialog shows; keeps its value while the dialog fades out.
+  // Q422: written in Leave homebase's click (capture), never during render.
   const shownRun = useRef<RunKind>("am");
-  if (confirmRun) shownRun.current = confirmRun;
+  // Q422: Arrived at Homebase's "Mark them dropped off" brings the stops and their children into view.
+  const childListRef = useRef<HTMLDivElement>(null);
+  const showChildList = () => {
+    // After the dialog's close animation, so the scroll isn't lost under its overlay.
+    window.setTimeout(() => childListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), DIALOG_CLOSE_MS);
+  };
+  // The Arrived dialog lives in ChildCheckCard; its clicks bubble through the React tree (portal
+  // included) up to this view's root, which only reacts to that one button.
+  const onChildCheckClick = (e: MouseEvent) => {
+    if (e.target instanceof Element && e.target.closest('[data-testid="button-arrive-stay"]')) showChildList();
+  };
 
   const onChild = (studentId: string, action: ChildAction) => {
     if (action === "dropoff") props.dropoffMutation.mutate({ studentId });
@@ -357,7 +371,7 @@ export function RunView(props: RunViewProps) {
   const stopCount = items.length;
 
   return (
-    <div className="space-y-4" data-testid="run-view">
+    <div className="space-y-4" data-testid="run-view" onClick={onChildCheckClick}>
       {/* Top: route, Stop N of M, the list picker, the AM / PM switch */}
       <Card>
         <CardContent className="p-4 space-y-3">
@@ -436,6 +450,7 @@ export function RunView(props: RunViewProps) {
           {!trip && !tripError && (
             <Button
               className="w-full h-16 text-lg bg-blue-600 hover:bg-blue-700 text-white"
+              onClickCapture={() => { if (run !== expectedRun) shownRun.current = run; }}
               onClick={() => (run !== expectedRun ? setConfirmRun(run) : startTrip.mutate(run))}
               disabled={startTrip.isPending}
               data-testid="button-leave-homebase"
@@ -452,6 +467,8 @@ export function RunView(props: RunViewProps) {
         </CardContent>
       </Card>
 
+      {/* Q422: the stops and their children; Arrived's "Mark them dropped off" scrolls here */}
+      <div ref={childListRef} className="space-y-4" data-testid="run-child-list">
       {item && status ? (
         <>
           <StopScreen
@@ -488,6 +505,7 @@ export function RunView(props: RunViewProps) {
           <CardContent className="p-4 text-center text-gray-600">This route has no stops or schools yet.</CardContent>
         </Card>
       )}
+      </div>
 
       {/* E: children with no stop */}
       {noStop.length > 0 && (
