@@ -2893,6 +2893,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) {
         return res.status(404).json({ message: "User not found" });
       }
+      // Q432: the school's attendance list (parent absence notes included) is
+      // for admins only (admin, driver_admin, master); parents and drivers 403.
+      if (!isAdminRole(user.role)) {
+        return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
 
       // Tenant scope: non-master-admins only see their own company's rows.
       // (Previously this endpoint was completely unscoped — any logged-in
