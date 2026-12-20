@@ -4376,11 +4376,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!parentRoute) {
         return res.status(404).json({ message: "Route not found" });
       }
-      if (!parentSchool) {
-        return res.status(404).json({ message: "School not found" });
-      }
+      // Q435: the route's tenant check comes before the school lookup's 404,
+      // so another school's route id reads exactly like a missing one.
       if (isOutsideCallerTenant(user, parentRoute.companyId)) {
         return res.status(404).json({ message: "Route not found" });
+      }
+      if (!parentSchool) {
+        return res.status(404).json({ message: "School not found" });
       }
       if (isOutsideCallerTenant(user, parentSchool.companyId)) {
         return res.status(404).json({ message: "School not found" });
