@@ -79,4 +79,20 @@ describe('Q415 GET /api/routes for a covering driver (X-1)', () => {
     expect(list).not.toContain(coverRoute);
     expect(list).toContain(h.ids.routeA);
   });
+
+  it('Q421: on duty covering a company-A route that is archived → not in the list (red if the isActive check is dropped from the GET /api/routes driver branch)', async () => {
+    await h.db.update(routes).set({ isActive: false }).where(eq(routes.id, coverRoute));
+    try {
+      const [cover] = await h.db.select().from(routes).where(eq(routes.id, coverRoute));
+      expect(cover.isActive).toBe(false);
+      expect(cover.companyId).toBe(h.ids.companyA);
+      await setDuty(true, coverRoute);
+
+      const list = await routeIds();
+      expect(list).not.toContain(coverRoute);
+      expect(list).toContain(h.ids.routeA);
+    } finally {
+      await h.db.update(routes).set({ isActive: true }).where(eq(routes.id, coverRoute));
+    }
+  });
 });

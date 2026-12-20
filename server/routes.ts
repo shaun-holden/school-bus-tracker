@@ -336,14 +336,16 @@ function reportDate(v: unknown): string | null {
 // caller's company, of TODAY (the company's day). An open trip of an earlier
 // day is not current: { trip: null }. null = the read failed (callers that
 // guard something fail closed on it).
-async function todaysOpenTrip(user: { id: string; companyId: string | null }): Promise<{ trip: Trip | null } | null> {
+// Q421: `company` is the caller's company when it was read here (the trip's
+// company, equal to user.companyId), so trips/current needn't read it again.
+async function todaysOpenTrip(user: { id: string; companyId: string | null }): Promise<{ trip: Trip | null; company?: Company } | null> {
   const read = await storage.readOpenTripForDriver(user.id);
   if (!read) return null;
   const trip = read.trip;
   if (!trip || trip.driverId !== user.id || !user.companyId || trip.companyId !== user.companyId) return { trip: null };
   const company = await storage.getCompanyById(trip.companyId);
   if (!company) return null;
-  return { trip: trip.localDate === tripLocalDate(company.timezone) ? trip : null };
+  return { trip: trip.localDate === tripLocalDate(company.timezone) ? trip : null, company };
 }
 
 // I3: today's open trip with no child check yet blocks Arrived at Homebase and
@@ -6726,8 +6728,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // trip, the clock in the company zone (before 12:00 = am).
       // Q416: `today` is the school's calendar day (the caller's company zone),
       // so the Run tab never compares a trip's day with the phone's date.
+      // Q421: the company todaysOpenTrip already read is reused (one read per
+      // request); it is read here only when the helper didn't.
       if (!read.trip) {
-        const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
+        const company = read.company ?? (user.companyId ? await storage.getCompanyById(user.companyId) : null);
         const zone = companyZone(company?.timezone);
         return res.json({ trip: null, currentRun: runForTime(zone), today: tripLocalDate(zone) });
       }
@@ -6737,8 +6741,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure('current', 'no_result');
         return res.status(500).json({ message: "Failed to load the trip" });
       }
-      // Q397: with an open trip, its run.
-      const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
+      // Q397: with an open trip, its run. Q421: an open trip always comes with
+      // the company todaysOpenTrip read.
+      const company = read.company;
       res.json({ trip, currentRun: read.trip.run === 'pm' ? 'pm' : 'am', today: tripLocalDate(companyZone(company?.timezone)) });
     } catch (error) {
       logTripFailure('current', errorCode(error));
