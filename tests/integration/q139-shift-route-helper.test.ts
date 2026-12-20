@@ -26,7 +26,6 @@ function bothRuns(row: { studentId: string; routeId: string; driverId: string })
   return (['am', 'pm'] as const).map(run => ({ ...row, status: 'present' as const, attendanceDate: new Date(), run }));
 }
 
-
 beforeAll(async () => {
   // A route with no company, and a no-company student on it (for the drop-off
   // "route has a company" check, reachable only by an unscoped master).

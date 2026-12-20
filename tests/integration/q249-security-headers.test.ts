@@ -111,6 +111,7 @@ describe('Q148 Cache-Control no-store on every /api reply', () => {
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ error: 'Missing stripe-signature' });
     expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['pragma']).toBe('no-cache');
   });
 
   it('the cross-site write 403 is no-store (red if the /api no-store middleware moves below the Origin guard)', async () => {
@@ -122,6 +123,7 @@ describe('Q148 Cache-Control no-store on every /api reply', () => {
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ message: 'Cross-site request blocked' });
     expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['pragma']).toBe('no-cache');
   });
 
   it('the malformed-JSON 400 is no-store (red if the error handler drops headers or the /api no-store middleware moves after the JSON body parser)', async () => {
@@ -133,6 +135,7 @@ describe('Q148 Cache-Control no-store on every /api reply', () => {
     expect(res.status).toBe(400);
     expect(res.body).toEqual({ message: 'Malformed JSON' });
     expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['pragma']).toBe('no-cache');
   });
 
   it('an upper-case /API/ path is no-store (red if the /api no-store middleware is made case-sensitive, e.g. a req.path.startsWith(\'/api\') check)', async () => {
@@ -140,5 +143,6 @@ describe('Q148 Cache-Control no-store on every /api reply', () => {
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ message: 'Not found' });
     expect(res.headers['cache-control']).toBe('no-store');
+    expect(res.headers['pragma']).toBe('no-cache');
   });
 });

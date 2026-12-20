@@ -110,6 +110,10 @@ describe('Q405 PATCH /api/my-company refuses a body that is not an object', () =
     const homebase = await adminA.patch(URL).send({ homebaseAddress: badHomebase });
     expect(homebase.status).toBe(400);
     expect(homebase.text).not.toContain('Q413-made-up-');
+    // Q423: nothing was saved.
+    const row = await companyRow(h.ids.companyA);
+    expect(row.timezone).toBe(startA.timezone);
+    expect(row.homebaseAddress).toBe(startA.homebaseAddress);
   });
 
   it('a JSON string body → 400 and nothing saved (the JSON parser refuses it before the route)', async () => {
