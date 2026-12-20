@@ -30,16 +30,16 @@ describe("Q422 Arrived: Mark them dropped off shows the child list", () => {
     const show = between(RUN, "const showChildList = () => {", "\n  };");
     expect(show).toContain('childListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })');
     expect(show).toContain("DIALOG_CLOSE_MS");
-    const click = between(RUN, "const onChildCheckClick = (e: MouseEvent) => {", "\n  };");
-    expect(click).toContain('[data-testid="button-arrive-stay"]');
-    expect(click).toContain("showChildList()");
+    // Q436: ChildCheckCard calls it through the onStay prop (no root click catch).
+    expect(between(RUN, "<ChildCheckCard", "/>")).toContain("onStay={showChildList}");
+    expect(RUN).not.toContain("closest(");
   });
 
-  it("the list ref sits on the stops section, and the view's root (around the child-check card) hands clicks to the handler", () => {
+  it("the list ref sits on the stops section, above the child-check card", () => {
     const list = RUN.indexOf('<div ref={childListRef} className="space-y-4" data-testid="run-child-list">');
     expect(list).toBeGreaterThan(0);
     expect(RUN.indexOf("<StopScreen", list)).toBeGreaterThan(list);
-    const root = RUN.indexOf('<div className="space-y-4" data-testid="run-view" onClick={onChildCheckClick}>');
+    const root = RUN.indexOf('<div className="space-y-4" data-testid="run-view">');
     expect(root).toBeGreaterThan(0);
     expect(root).toBeLessThan(list);
     expect(RUN.indexOf("<ChildCheckCard", list)).toBeGreaterThan(list);
@@ -47,8 +47,7 @@ describe("Q422 Arrived: Mark them dropped off shows the child list", () => {
 
   it("only scrolls; no mutation or state write in the stay path", () => {
     const show = between(RUN, "const showChildList = () => {", "\n  };");
-    const click = between(RUN, "const onChildCheckClick = (e: MouseEvent) => {", "\n  };");
-    expect(show + click).not.toMatch(/mutate|mutation|\bset(?!Timeout\b)[A-Z]\w*\(/);
+    expect(show).not.toMatch(/mutate|mutation|\bset(?!Timeout\b)[A-Z]\w*\(/);
   });
 });
 
