@@ -65,9 +65,29 @@ describe('Fastfile staging guard: structure', () => {
     expect(code.match(/SbtGuards\.\w+!/g) ?? []).toHaveLength(8);
   });
 
+  // Q429: an endless def is `def name = …` (space before `=`) or `def name(args) = …`,
+  // with args that may nest one level of brackets. A setter `def x=(v)` has no space
+  // before `=`, and a default argument sits inside the brackets, so neither matches.
+  const ENDLESS_DEF = /^[ \t]*def[ \t]+[\w.]+[!?]?(?:[ \t]+|\((?:[^()]|\([^()]*\))*\)[ \t]*)=(?![=~])/m;
+
   it('Q412: guards.rb has no endless def (it must run under Ruby 2.6) — red if one is added', () => {
     // Word-only name, so a default argument (version = node_version) isn't read as one.
-    expect(guards).not.toMatch(/^\s*def [\w.]+[!?]?(\([^)]*\))?\s*=\s/m);
+    expect(guards).not.toMatch(ENDLESS_DEF);
+  });
+
+  it.each([
+    ['def x = 1', true],
+    ['def x =1', true],
+    ['def x(a) =1', true],
+    ['def x(a, (b, c)) = 1', true],
+    ['  def self.x! = 1', true],
+    ['def x=(v)', false],
+    ['def x(a = 1)', false],
+    ['def ensure_node_22!(version = node_version)', false],
+    ['def ==(other)', false],
+    ['def x(a)', false],
+  ])('Q429: the endless-def pattern on %j flags it: %s', (line, flagged) => {
+    expect(ENDLESS_DEF.test(line)).toBe(flagged);
   });
 
   it('Q412: CI runs the Ruby guard tests — red if the step is removed', () => {
