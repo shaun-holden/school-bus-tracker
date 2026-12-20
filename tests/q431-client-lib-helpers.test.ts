@@ -207,7 +207,44 @@ describe("Q431 distanceUtils.calculateRouteFromStops", () => {
     expect(await done).toBe(222);
   });
 
-  it.todo("calculateRouteFromStops: a stored latitude or longitude of exactly 0 is treated as missing (truthiness check) and the stop is geocoded instead (Q431 report)");
+  // Q438 (was the Q431 todo): 0 is a real coordinate.
+  it("calculateRouteFromStops: a stop stored at latitude 0 / longitude 0 uses those coordinates, no geocode (red if the truthiness check comes back)", async () => {
+    const d = await calculateRouteFromStops([
+      { address: "origin", order: 0, latitude: 0, longitude: 0 },
+      { address: "east", order: 1, latitude: 0, longitude: 1 },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(d).toBe(222);
+  });
+
+  it('Q438: a coordinate of "0" (a decimal column as a string) is used, no geocode', async () => {
+    const d = await calculateRouteFromStops([
+      { address: "origin", order: 0, latitude: "0", longitude: "0" },
+      { address: "east", order: 1, latitude: "0", longitude: "1" },
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(d).toBe(222);
+  });
+
+  it("Q438: a null coordinate is missing: the stop is geocoded", async () => {
+    fetchMock.mockResolvedValue({ json: async () => [{ lat: "0", lon: "0" }] });
+    const d = await calculateRouteFromStops([
+      { address: "first stop", order: 0, latitude: null, longitude: 5 },
+      { address: "has coords", order: 1, latitude: 0, longitude: 1 },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(d).toBe(222);
+  });
+
+  it('Q438: an empty-string coordinate is missing: the stop is geocoded (red if "" counts as 0)', async () => {
+    fetchMock.mockResolvedValue({ json: async () => [{ lat: "0", lon: "0" }] });
+    const d = await calculateRouteFromStops([
+      { address: "first stop", order: 0, latitude: "", longitude: "" },
+      { address: "has coords", order: 1, latitude: 0, longitude: 1 },
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(d).toBe(222);
+  });
 });
 
 describe("Q431 utils.cn", () => {

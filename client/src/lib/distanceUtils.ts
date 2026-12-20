@@ -101,12 +101,23 @@ export async function geocodeAddress(address: string): Promise<Coordinates | nul
 }
 
 /**
+ * Q438: a stored coordinate counts when it is a finite number, 0 included (the
+ * columns are decimals and may arrive as strings). null, undefined or a blank
+ * string means missing.
+ */
+function storedCoord(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
  * Calculate route duration from an array of stops with addresses.
  * Uses stored lat/lng when available, geocodes otherwise.
  * Adds delay between geocoding calls to respect Nominatim rate limits.
  */
 export async function calculateRouteFromStops(
-  stops: Array<{ name?: string; address: string; order?: number; latitude?: number | null; longitude?: number | null }>
+  stops: Array<{ name?: string; address: string; order?: number; latitude?: number | string | null; longitude?: number | string | null }>
 ): Promise<number> {
   const sorted = [...stops].sort((a, b) => (a.order || 0) - (b.order || 0));
   const coordinates: Coordinates[] = [];
@@ -116,10 +127,12 @@ export async function calculateRouteFromStops(
   for (let i = 0; i < sorted.length; i++) {
     const stop = sorted[i];
 
-    // Use stored coordinates if available
-    if (stop.latitude && stop.longitude) {
+    // Use stored coordinates if available (Q438: 0 is a real coordinate)
+    const lat = storedCoord(stop.latitude);
+    const lng = storedCoord(stop.longitude);
+    if (lat !== null && lng !== null) {
       console.log(`[RouteCalc] Using stored coords for "${stop.name}"`);
-      coordinates.push({ lat: stop.latitude, lng: stop.longitude });
+      coordinates.push({ lat, lng });
       continue;
     }
 
