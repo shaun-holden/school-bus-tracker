@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, type UseMutationResult } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -304,16 +304,12 @@ export function RunView(props: RunViewProps) {
   // Q414: the run the dialog shows; keeps its value while the dialog fades out.
   // Q422: written in Leave homebase's click (capture), never during render.
   const shownRun = useRef<RunKind>("am");
-  // Q422: Arrived at Homebase's "Mark them dropped off" brings the stops and their children into view.
+  // Q422: Arrived at Homebase's "Mark them dropped off" brings the stops and their children into view
+  // (Q436: through ChildCheckCard's onStay prop).
   const childListRef = useRef<HTMLDivElement>(null);
   const showChildList = () => {
     // After the dialog's close animation, so the scroll isn't lost under its overlay.
     window.setTimeout(() => childListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), DIALOG_CLOSE_MS);
-  };
-  // The Arrived dialog lives in ChildCheckCard; its clicks bubble through the React tree (portal
-  // included) up to this view's root, which only reacts to that one button.
-  const onChildCheckClick = (e: MouseEvent) => {
-    if (e.target instanceof Element && e.target.closest('[data-testid="button-arrive-stay"]')) showChildList();
   };
 
   const onChild = (studentId: string, action: ChildAction) => {
@@ -371,7 +367,7 @@ export function RunView(props: RunViewProps) {
   const stopCount = items.length;
 
   return (
-    <div className="space-y-4" data-testid="run-view" onClick={onChildCheckClick}>
+    <div className="space-y-4" data-testid="run-view">
       {/* Top: route, Stop N of M, the list picker, the AM / PM switch */}
       <Card>
         <CardContent className="p-4 space-y-3">
@@ -548,6 +544,7 @@ export function RunView(props: RunViewProps) {
           arriveHomebaseMutation={props.arriveHomebaseMutation}
           focus={props.childCheckFocus}
           stillOnBus={countStillOnBus(attendance)}
+          onStay={showChildList}
           onArrived={() => {
             setClosedAt(new Date().toISOString());
             // Q404: a poll that landed first may have flagged the office; the driver closed it.

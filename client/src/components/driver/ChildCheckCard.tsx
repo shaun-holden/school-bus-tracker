@@ -31,6 +31,8 @@ export interface ChildCheckCardProps {
   stillOnBus?: number;
   /** Called after Arrived at Homebase succeeds. */
   onArrived?: () => void;
+  /** Q436: called after the on-bus warning's "Mark them dropped off" closes it (RunView scrolls to its stops). */
+  onStay?: () => void;
 }
 
 /**
@@ -38,7 +40,7 @@ export interface ChildCheckCardProps {
  * Arrived at Homebase. Rendered by RunView and by the Run tab when there is no route
  * but today's trip is still open, so End shift's child-check switch always finds it.
  */
-export function ChildCheckCard({ trip, arriveHomebaseMutation, focus, stillOnBus = 0, onArrived }: ChildCheckCardProps) {
+export function ChildCheckCard({ trip, arriveHomebaseMutation, focus, stillOnBus = 0, onArrived, onStay }: ChildCheckCardProps) {
   const { toast } = useToast();
   const refetchTrip = () => queryClient.invalidateQueries({ queryKey: TRIP_KEY });
 
@@ -72,10 +74,14 @@ export function ChildCheckCard({ trip, arriveHomebaseMutation, focus, stillOnBus
       },
     });
   // Q414: children still marked on the bus at the end of a run: warn, never block.
-  const [confirmArrive, setConfirmArrive] = useState<number | null>(null);
+  const [confirmArrive, setConfirmArriveState] = useState<number | null>(null);
   // Keeps the last count while the dialog fades out (no "null children").
+  // Q436: written when the dialog opens (in this setter, called from handlers), never during render.
   const shownArriveCount = useRef(0);
-  if (confirmArrive !== null) shownArriveCount.current = confirmArrive;
+  const setConfirmArrive = (n: number | null) => {
+    if (n !== null) shownArriveCount.current = n;
+    setConfirmArriveState(n);
+  };
   const arriveHomebase = () => (stillOnBus > 0 ? setConfirmArrive(stillOnBus) : doArrive());
 
   return (
@@ -114,7 +120,7 @@ export function ChildCheckCard({ trip, arriveHomebaseMutation, focus, stillOnBus
               <AlertDialogDescription>Their parents haven't been told they're off the bus.</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="h-12" data-testid="button-arrive-stay" onClick={() => setConfirmArrive(null)}>
+              <AlertDialogCancel className="h-12" data-testid="button-arrive-stay" onClick={() => { setConfirmArrive(null); onStay?.(); }}>
                 Mark them dropped off
               </AlertDialogCancel>
               <AlertDialogAction
