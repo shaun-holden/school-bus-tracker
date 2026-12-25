@@ -340,7 +340,7 @@ describe("dashboard wiring", () => {
   });
 
   it("the Run tab is the first trigger and the default when on duty with a route (set once the user has loaded)", () => {
-    const list = between(DRIVER, '<TabsList className="flex w-full overflow-x-auto no-scrollbar h-auto p-1">', "</TabsList>");
+    const list = between(DRIVER, '<TabsList className="flex w-full justify-start overflow-x-auto no-scrollbar h-auto p-1">', "</TabsList>");
     expect(list.indexOf('<TabsTrigger value="run"')).toBeGreaterThanOrEqual(0);
     expect(list.indexOf('<TabsTrigger value="run"')).toBe(list.indexOf("<TabsTrigger value="));
     const effect = between(DRIVER, "const runDefaultSet = useRef(false);", "}, [user, search]);");

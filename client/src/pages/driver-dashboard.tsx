@@ -1522,7 +1522,7 @@ export default function DriverDashboard() {
 
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="flex w-full overflow-x-auto no-scrollbar h-auto p-1">
+          <TabsList className="flex w-full justify-start overflow-x-auto no-scrollbar h-auto p-1">
             <TabsTrigger value="run" className="shrink-0" data-testid="tab-run">Run</TabsTrigger>
             <TabsTrigger value="overview" className="shrink-0">Overview</TabsTrigger>
             <TabsTrigger value="admin-requests" className="shrink-0">
