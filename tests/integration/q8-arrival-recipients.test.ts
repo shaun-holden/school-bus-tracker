@@ -87,6 +87,7 @@ describe('Q8 A2 refusals (nothing written)', () => {
   it('a company-A driver whose assignedRouteId is company B\'s route gives 404 at B\'s own school, no visit and no B notices (red if the isOutsideCallerTenant(user, route.companyId) check is deleted)', async () => {
     const res = await driverX.post('/api/driver-school-arrival').send({ schoolId: h.ids.schoolB });
     expect(res.status).toBe(404);
+    expect(res.body.message).toBe('School not found');
     expect(await visitsFor(q8.driverX, h.ids.schoolB)).toHaveLength(0);
     expect(await arrivalRows()).toHaveLength(0);
   });

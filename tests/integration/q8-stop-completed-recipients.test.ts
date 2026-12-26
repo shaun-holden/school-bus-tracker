@@ -66,6 +66,7 @@ describe('Q8 A4 refusals (no completion row, no notices)', () => {
   it('a company-A driver assigned (bad data) to company B\'s routeB, with B\'s own stop, gives 404 (red if the isOutsideCallerTenant(user, route.companyId) check is deleted)', async () => {
     const res = await driverX.post(URL).send({ routeId: h.ids.routeB, routeStopId: h.ids.stopB1, stopSequence: 1 });
     expect(res.status).toBe(404);
+    expect(res.body.message).toBe('Route not found');
     expect(await completions()).toHaveLength(0);
     expect(await stopRows()).toHaveLength(0);
   });
