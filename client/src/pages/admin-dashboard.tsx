@@ -1434,6 +1434,12 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!isEditRouteDialogOpen) setEditDuration(null);
   }, [isEditRouteDialogOpen]);
+  // Q440b: the route the edit dialog is open for; a late Calculate or save
+  // result for another route must not land on it.
+  const editingRouteIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isEditRouteDialogOpen) editingRouteIdRef.current = null;
+  }, [isEditRouteDialogOpen]);
   const [selectedSchoolForRoute, setSelectedSchoolForRoute] = useState<string>("");
   const [addSchoolToCurrentRoute, setAddSchoolToCurrentRoute] = useState(false);
   const [isRouteAssignmentDialogOpen, setIsRouteAssignmentDialogOpen] = useState(false);
@@ -1545,6 +1551,8 @@ export default function AdminDashboard() {
       // Calculate duration from addresses. Q440: only fills the dialog's
       // duration; Save stores it (closing without saving keeps the old value).
       const duration = await calculateRouteFromStops(routeData);
+      // Q440b: the admin closed this route's dialog (or opened another) meanwhile: drop it.
+      if (editingRouteIdRef.current !== routeId) return;
       if (!Number.isFinite(duration) || duration <= 0) {
         toast({
           title: "Couldn't calculate",
@@ -1832,21 +1840,25 @@ export default function AdminDashboard() {
     },
     onSuccess: (_saved, variables) => {
       queryClient.invalidateQueries({ queryKey: ["/api/routes"] });
+      // Q440b: the dialog updates below only if it is still open for the saved route.
+      const sameRoute = editingRouteIdRef.current === variables.id;
       // Q440: a saved duration shows as the route's own; clear it unless it was recalculated since.
       const sent = _saved.sentDuration;
-      if (sent !== null) {
-        setEditingRoute((r: any) => (r ? { ...r, estimatedDuration: sent } : r));
+      if (sameRoute && sent !== null) {
+        setEditingRoute((r: any) => (r && r.id === variables.id ? { ...r, estimatedDuration: sent } : r));
         setEditDuration((d) => (d === sent ? null : d));
       }
       // Q388: the dialog stays open after a save (stops, schools and Calculate
       // still need editingRoute); the form shows what was just saved. It closes
       // only by its own Close / Cancel.
-      editRouteForm.reset({
-        name: variables.name,
-        description: variables.description || "",
-        busNumber: variables.busNumber || "",
-        schoolId: variables.schoolId || "",
-      });
+      if (sameRoute) {
+        editRouteForm.reset({
+          name: variables.name,
+          description: variables.description || "",
+          busNumber: variables.busNumber || "",
+          schoolId: variables.schoolId || "",
+        });
+      }
       toast({
         title: "Route saved",
       });
@@ -1929,6 +1941,7 @@ export default function AdminDashboard() {
   const handleEditRoute = (route: any) => {
     setEditingRoute(route);
     setEditDuration(null);
+    editingRouteIdRef.current = route.id;
     editRouteForm.reset({
       name: route.name,
       description: route.description || "",
