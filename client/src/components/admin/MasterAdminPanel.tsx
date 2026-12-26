@@ -10,10 +10,23 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { needsNoPlanWarning } from "@/lib/approvalWarning";
+import {
   CheckCircle, XCircle, Ban, Clock, CreditCard, TrendingUp,
   Eye, Power, PowerOff, Search, Loader2, AlertTriangle, ClipboardList,
   CheckCircle2, UserCog
 } from "lucide-react";
+
+type ApprovalKind = "approve" | "reactivate";
 
 interface Company {
   id: string;
@@ -177,6 +190,10 @@ export function MasterAdminPanel() {
   const [suspendReason, setSuspendReason] = useState("");
   const [suspendDialogOpen, setSuspendDialogOpen] = useState(false);
   const [suspendTarget, setSuspendTarget] = useState<Company | null>(null);
+  // Q442: the school a no-plan approve / reactivate is waiting on. The target
+  // stays set while the box fades out, so its name and label don't flicker.
+  const [noPlanOpen, setNoPlanOpen] = useState(false);
+  const [noPlanTarget, setNoPlanTarget] = useState<{ company: Company; kind: ApprovalKind } | null>(null);
 
   const { data: stats } = useQuery<Stats>({
     queryKey: ["/api/master-admin/stats"],
@@ -315,6 +332,26 @@ export function MasterAdminPanel() {
   const anyPending =
     approveMutation.isPending || rejectMutation.isPending || reactivateMutation.isPending;
 
+  // Q442: every Approve / Reactivate button goes through here. A school with
+  // no plan gets the warning box first and nothing is sent until it is confirmed.
+  const requestApproval = (company: Company, kind: ApprovalKind) => {
+    if (needsNoPlanWarning(company.billingStatus)) {
+      setNoPlanTarget({ company, kind });
+      setNoPlanOpen(true);
+      return;
+    }
+    if (kind === "approve") approveMutation.mutate(company.id);
+    else reactivateMutation.mutate(company.id);
+  };
+
+  const confirmNoPlan = () => {
+    if (!noPlanTarget) return;
+    const { company, kind } = noPlanTarget;
+    if (kind === "approve") approveMutation.mutate(company.id);
+    else reactivateMutation.mutate(company.id);
+    setNoPlanOpen(false);
+  };
+
   const tabSectionTitle: Record<string, { title: string; desc: string }> = {
     pending: { title: "Pending Approvals", desc: "New business signups waiting for your review" },
     paying: { title: "Active Paying Customers", desc: "Companies with active subscriptions" },
@@ -442,13 +479,13 @@ export function MasterAdminPanel() {
                       <CompanyCard
                         key={company.id}
                         company={company}
-                        onApprove={() => approveMutation.mutate(company.id)}
+                        onApprove={() => requestApproval(company, "approve")}
                         onReject={() => rejectMutation.mutate(company.id)}
                         onSuspend={() => {
                           setSuspendTarget(company);
                           setSuspendDialogOpen(true);
                         }}
-                        onReactivate={() => reactivateMutation.mutate(company.id)}
+                        onReactivate={() => requestApproval(company, "reactivate")}
                         onView={() => {
                           setSelectedCompany(company);
                           setDetailsOpen(true);
@@ -529,7 +566,7 @@ export function MasterAdminPanel() {
                   <>
                     <Button
                       className="bg-green-600 hover:bg-green-700"
-                      onClick={() => { approveMutation.mutate(selectedCompany.id); setDetailsOpen(false); }}
+                      onClick={() => { setDetailsOpen(false); requestApproval(selectedCompany, "approve"); }}
                     >
                       <CheckCircle className="w-4 h-4 mr-1" /> Approve
                     </Button>
@@ -556,7 +593,7 @@ export function MasterAdminPanel() {
                 {(selectedCompany.status === "suspended" || selectedCompany.status === "rejected") && (
                   <Button
                     className="bg-green-600 hover:bg-green-700"
-                    onClick={() => { reactivateMutation.mutate(selectedCompany.id); setDetailsOpen(false); }}
+                    onClick={() => { setDetailsOpen(false); requestApproval(selectedCompany, "reactivate"); }}
                   >
                     <Power className="w-4 h-4 mr-1" /> Reactivate
                   </Button>
@@ -566,6 +603,31 @@ export function MasterAdminPanel() {
           )}
         </DialogContent>
       </Dialog>
+
+      {/* Q442: No-plan warning before Approve / Reactivate */}
+      <AlertDialog open={noPlanOpen} onOpenChange={setNoPlanOpen}>
+        <AlertDialogContent data-testid="dialog-no-plan-warning">
+          <AlertDialogHeader>
+            <AlertDialogTitle>This school has no plan</AlertDialogTitle>
+            <AlertDialogDescription>
+              {noPlanTarget?.company.name} hasn't picked a plan or set up payment. If you continue, it can use the app without paying, and the app won't send it to the plans page.
+            </AlertDialogDescription>
+            <p className="text-sm text-muted-foreground">
+              If it paid in the last few minutes, cancel, refresh this page and check Billing again.
+            </p>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="button-no-plan-cancel">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="button-no-plan-confirm"
+              disabled={approveMutation.isPending || reactivateMutation.isPending}
+              onClick={confirmNoPlan}
+            >
+              {noPlanTarget?.kind === "reactivate" ? "Reactivate without a plan" : "Approve without a plan"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Suspend Confirmation Dialog */}
       <Dialog open={suspendDialogOpen} onOpenChange={setSuspendDialogOpen}>
