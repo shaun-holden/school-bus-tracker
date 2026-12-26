@@ -59,7 +59,7 @@ describe("Q440 Save stores a calculated duration", () => {
   it("after a save, the sent duration shows as the route's and editDuration clears (unless recalculated since)", () => {
     const success = editMutation().split("onSuccess:")[1];
     expect(success).toContain("const sent = _saved.sentDuration;");
-    expect(success).toContain("setEditingRoute((r: any) => (r ? { ...r, estimatedDuration: sent } : r));");
+    expect(success).toContain("setEditingRoute((r: any) => (r && r.id === variables.id ? { ...r, estimatedDuration: sent } : r));");
     expect(success).toContain("setEditDuration((d) => (d === sent ? null : d));");
   });
 });
