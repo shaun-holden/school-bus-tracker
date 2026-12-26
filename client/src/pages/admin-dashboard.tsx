@@ -1564,7 +1564,7 @@ export default function AdminDashboard() {
 
       toast({
         title: "Duration calculated",
-        description: `${formatDuration(duration)}. Save to keep it.`,
+        description: `${formatDuration(duration)}. Tap Update Route to keep it.`,
       });
 
     } catch (error) {
@@ -6976,7 +6976,7 @@ export default function AdminDashboard() {
                                 "Not calculated yet"}
                             </p>
                             {editDuration !== null && (
-                              <p className="text-xs text-amber-700" data-testid="text-duration-not-saved">Not saved yet: tap Save to keep it</p>
+                              <p className="text-xs text-amber-700" data-testid="text-duration-not-saved">Not saved yet: tap Update Route to keep it</p>
                             )}
                           </div>
                         </div>
