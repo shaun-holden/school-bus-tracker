@@ -43,7 +43,7 @@ describe("Q440 Calculate from Stops only fills the dialog", () => {
     const refuse = between(fn, "if (!Number.isFinite(duration) || duration <= 0) {", "}\n");
     expect(refuse).toContain("saved locations");
     expect(refuse).toContain("return;");
-    expect(fn).toContain("Save to keep it.");
+    expect(fn).toContain("Tap Update Route to keep it.");
   });
 });
 
