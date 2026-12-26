@@ -1428,6 +1428,12 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState("fleet");
   const [calculatedDuration, setCalculatedDuration] = useState<number>(0);
   const [isCalculatingDuration, setIsCalculatingDuration] = useState(false);
+  // Q440: the edit-route dialog's calculated duration, not saved until Save
+  // (calculatedDuration belongs to the create-route dialog).
+  const [editDuration, setEditDuration] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isEditRouteDialogOpen) setEditDuration(null);
+  }, [isEditRouteDialogOpen]);
   const [selectedSchoolForRoute, setSelectedSchoolForRoute] = useState<string>("");
   const [addSchoolToCurrentRoute, setAddSchoolToCurrentRoute] = useState(false);
   const [isRouteAssignmentDialogOpen, setIsRouteAssignmentDialogOpen] = useState(false);
@@ -1536,22 +1542,21 @@ export default function AdminDashboard() {
         return;
       }
 
-      // Calculate duration from addresses
+      // Calculate duration from addresses. Q440: only fills the dialog's
+      // duration; Save stores it (closing without saving keeps the old value).
       const duration = await calculateRouteFromStops(routeData);
-      setCalculatedDuration(duration);
-
-      // Update the route with calculated duration
-      await apiRequest(`/api/routes/${routeId}`, 'PATCH', {
-        estimatedDuration: duration
-      });
-
-      // Invalidate route queries to refresh data
-      queryClient.invalidateQueries({ queryKey: ["/api/routes"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/routes", routeId] });
+      if (!Number.isFinite(duration) || duration <= 0) {
+        toast({
+          title: "Couldn't calculate",
+          description: "The stops need saved locations to calculate a duration.",
+        });
+        return;
+      }
+      setEditDuration(duration);
 
       toast({
-        title: "Duration Calculated",
-        description: `Route duration updated to ${formatDuration(duration)} based on stop addresses`,
+        title: "Duration calculated",
+        description: `${formatDuration(duration)}. Save to keep it.`,
       });
 
     } catch (error) {
@@ -1813,17 +1818,26 @@ export default function AdminDashboard() {
     mutationFn: async (data: z.infer<typeof routeSchema> & { id: string }) => {
       const { id, ...updateData } = data;
       // Send only what the edit dialog edits (Q89). No driverId / isActive /
-      // estimatedDuration / schoolId: those would clear the driver, reactivate
-      // an inactive route, overwrite a fresher duration or touch the school.
+      // schoolId: those would clear the driver, reactivate an inactive route or
+      // touch the school. Q440: the duration only when Calculate filled it.
+      const sentDuration = editDuration;
       const routeData = {
         name: updateData.name,
         description: updateData.description || null,
         busNumber: !updateData.busNumber || updateData.busNumber === "unassigned" ? null : updateData.busNumber,
+        ...(sentDuration !== null ? { estimatedDuration: sentDuration } : {}),
       };
-      return await apiRequest(`/api/routes/${id}`, "PATCH", routeData);
+      await apiRequest(`/api/routes/${id}`, "PATCH", routeData);
+      return { sentDuration };
     },
     onSuccess: (_saved, variables) => {
       queryClient.invalidateQueries({ queryKey: ["/api/routes"] });
+      // Q440: a saved duration shows as the route's own; clear it unless it was recalculated since.
+      const sent = _saved.sentDuration;
+      if (sent !== null) {
+        setEditingRoute((r: any) => (r ? { ...r, estimatedDuration: sent } : r));
+        setEditDuration((d) => (d === sent ? null : d));
+      }
       // Q388: the dialog stays open after a save (stops, schools and Calculate
       // still need editingRoute); the form shows what was just saved. It closes
       // only by its own Close / Cancel.
@@ -1914,6 +1928,7 @@ export default function AdminDashboard() {
   // Handle route edit
   const handleEditRoute = (route: any) => {
     setEditingRoute(route);
+    setEditDuration(null);
     editRouteForm.reset({
       name: route.name,
       description: route.description || "",
@@ -6943,10 +6958,13 @@ export default function AdminDashboard() {
                           <div>
                             <h4 className="text-sm font-medium text-gray-700">Route Duration</h4>
                             <p className="text-xs text-gray-500">
-                              {editingRoute.estimatedDuration ? 
-                                `Current: ${formatDuration(editingRoute.estimatedDuration)}` : 
+                              {(editDuration ?? editingRoute.estimatedDuration) ?
+                                `${editDuration !== null ? "Calculated" : "Current"}: ${formatDuration(editDuration ?? editingRoute.estimatedDuration)}` :
                                 "Not calculated yet"}
                             </p>
+                            {editDuration !== null && (
+                              <p className="text-xs text-amber-700" data-testid="text-duration-not-saved">Not saved yet: tap Save to keep it</p>
+                            )}
                           </div>
                         </div>
                         <Button

@@ -38,9 +38,12 @@ describe('Q89 editRouteMutation sends only what the dialog edits', () => {
     expect(editMutationFn()).not.toMatch(/\bisActive\s*:/);
   });
 
-  it('sends no estimatedDuration or schoolId (red if either key is put back in the PATCH body)', () => {
+  it('sends no schoolId, and estimatedDuration only under the Q440 editDuration guard (red if either key is put back unguarded)', () => {
     const fn = editMutationFn();
-    expect(fn).not.toMatch(/\bestimatedDuration\s*:/);
+    const GUARDED = '...(sentDuration !== null ? { estimatedDuration: sentDuration } : {}),';
+    expect(fn).toContain('const sentDuration = editDuration;');
+    expect(fn).toContain(GUARDED);
+    expect(fn.split(GUARDED).join('')).not.toMatch(/\bestimatedDuration\s*:/);
     expect(fn).not.toMatch(/\bschoolId\s*:/);
   });
 
