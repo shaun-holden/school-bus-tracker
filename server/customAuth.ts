@@ -98,6 +98,21 @@ declare global {
 }
 
 const DEACTIVATED_MESSAGE = "This account has been deactivated. Contact your administrator.";
+// Q497: a suspended or rejected school's people are told why sign-in stops.
+// The school's admins (admin, Driver + Admin) are sent to support; everyone
+// else to their school.
+const SCHOOL_CLOSED_ADMIN_MESSAGE = "Your school's account isn't active. Please contact support@schoolbustracker.org.";
+const SCHOOL_CLOSED_MESSAGE = "Your school's account isn't active. Please contact your school.";
+
+/** The sign-in answer after sessionDecision said 'reject' (correct password only). */
+function rejectMessage(user: { role?: string | null; isActive?: boolean | null }, company: { status?: string | null } | null | undefined): string {
+  // The user's own archived account wins over the school's status.
+  if (user.isActive === false) return DEACTIVATED_MESSAGE;
+  if (company && (company.status === 'suspended' || company.status === 'rejected')) {
+    return user.role === 'admin' || user.role === 'driver_admin' ? SCHOOL_CLOSED_ADMIN_MESSAGE : SCHOOL_CLOSED_MESSAGE;
+  }
+  return DEACTIVATED_MESSAGE;
+}
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = await bcrypt.genSalt(12);
@@ -188,7 +203,7 @@ export async function setupCustomAuth(app: Express) {
           // password never reveals that an account is deactivated.
           const company = user.companyId ? await storage.getCompanyById(user.companyId) : undefined;
           if (sessionDecision(user, company) === 'reject') {
-            return done(null, false, { message: DEACTIVATED_MESSAGE });
+            return done(null, false, { message: rejectMessage(user, company) });
           }
 
           return done(null, {
