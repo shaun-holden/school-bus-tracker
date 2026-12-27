@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage, isPerParentCopy, emailBeforeArchive, type CheckInProfile } from "./storage";
-import { setupCustomAuth, isAuthenticated, authLimiter, registerLimiter } from "./customAuth";
+import { setupCustomAuth, isAuthenticated, authLimiter, registerLimiter, hashPassword } from "./customAuth";
 import { 
   insertStudentSchema,
   insertRouteSchema,
@@ -1667,8 +1667,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Hash password and create credentials
-      const bcrypt = await import('bcryptjs');
-      const passwordHash = await bcrypt.hash(password, 10);
+      // Q472: the one hash helper (cost 12), like every other new password.
+      const passwordHash = await hashPassword(password);
       await storage.createPasswordCredentials(invitation.driverId, passwordHash);
 
       // Mark invitation as accepted
@@ -7953,8 +7953,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const bcrypt = await import('bcryptjs');
-      // A fixed bcrypt hash (cost 10) of a value nobody uses as a password.
-      const BUSINESS_REGISTER_DUMMY_HASH = '$2b$10$BfyyDzn0VKQiFnNpaagITuws57sfNw9GMfja1Nkjzgs4DGPlr9u0u';
+      // A fixed bcrypt hash (cost 12, the same cost as hashPassword, Q472) of a
+      // random value nobody uses as a password, so the compare takes as long
+      // as one against a real stored hash.
+      const BUSINESS_REGISTER_DUMMY_HASH = '$2b$12$dSdzAJDP4D58JBV0rqn79eY01D.ZK4FyriTfbm2LvX1KWDb.GfyKm';
 
       // Q208: the email is checked before the slug, so a retry of a signup
       // that went through reaches the email branch, not "slug in use".
@@ -7982,7 +7984,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Hash before the transaction, so the transaction stays short.
-      const passwordHash = await bcrypt.hash(password, 10);
+      // Q472: the one hash helper (cost 12).
+      const passwordHash = await hashPassword(password);
 
       // Company (pending; the plan is selected later), admin user and
       // credentials in one transaction (Q208): no half-made school.
