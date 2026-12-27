@@ -3192,8 +3192,10 @@ export default function AdminDashboard() {
 
   return (
     <div className="min-h-screen bg-background safe-area-page-below-nav">
-      {/* Q393r2: the dashboard chrome never prints (print:hidden) */}
-      <div className="print:hidden">
+      {/* Q393r2: the dashboard chrome never prints (print:hidden). Q490: this
+          wrapper is what sticks (sticky top-0 z-50): the bar inside can only
+          stick within its parent, which is just as tall as the bar. */}
+      <div className="sticky top-0 z-50 print:hidden">
         <Navigation />
       </div>
       {isImpersonating && (
@@ -3309,7 +3311,7 @@ export default function AdminDashboard() {
 
         {/* Main Content Tabs */}
         <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
-          <TabsList className="flex flex-wrap gap-1 h-auto p-1 md:sticky md:top-16 z-40 bg-background shadow-sm print:hidden">
+          <TabsList className="flex flex-wrap gap-1 h-auto p-1 [@media(min-width:768px)_and_(min-height:500px)]:sticky [@media(min-width:768px)_and_(min-height:500px)]:top-[calc(4rem+env(safe-area-inset-top))] z-40 bg-background shadow-sm print:hidden">
             {showGettingStarted && <TabsTrigger value="getting-started">Getting Started</TabsTrigger>}
             <TabsTrigger value="help">Help</TabsTrigger>
             <TabsTrigger value="fleet">Fleet Management</TabsTrigger>

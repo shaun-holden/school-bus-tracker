@@ -52,7 +52,11 @@ describe('every page is covered (Q31)', () => {
     const all = classNames(src);
     expect(all.some((c) => c.includes('safe-area-page-below-nav'))).toBe(true);
     expect(all.some((c) => c.includes('safe-area-page'))).toBe(false);
-    expect(src).not.toContain('safe-area-inset-top');
+    // Q490: on the office screen only, the sticky tab rows sit under the bar
+    // (4rem plus the top inset); that one class, exactly once, is left out.
+    const TAB_ROW_TOP = 'top-[calc(4rem+env(safe-area-inset-top))]';
+    if (name === 'admin-dashboard') expect(src.split(TAB_ROW_TOP).length - 1, TAB_ROW_TOP).toBe(1);
+    expect(name === 'admin-dashboard' ? src.replace(TAB_ROW_TOP, '') : src).not.toContain('safe-area-inset-top');
   });
 
   it('Navigation bleeds over the side insets so the bar is full width and not double-padded', () => {

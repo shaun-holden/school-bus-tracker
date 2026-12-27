@@ -32,7 +32,7 @@ describe("where it lives", () => {
   });
 
   it("the dashboard chrome carries print:hidden (navigation, banner, header, notice, stats, tabs)", () => {
-    expect(ADMIN).toMatch(/<div className="print:hidden">\s*<Navigation \/>\s*<\/div>/);
+    expect(ADMIN).toMatch(/<div className="sticky top-0 z-50 print:hidden">\s*<Navigation \/>\s*<\/div>/); // Q490: the wrapper sticks too
     expect(ADMIN).toContain('<div className="bg-orange-500 text-white px-4 py-2 flex items-center justify-between print:hidden">');
     expect(ADMIN).toContain('<div className="bg-primary text-white py-6 print:hidden">');
     expect(ADMIN).toMatch(/text-amber-900 print:hidden" role="status" data-testid="notice-subscription-ended"/);

@@ -67,16 +67,16 @@ describe('Q195 Students table on a phone', () => {
     expect(table).toMatch(/colSpan=\{6\}/);
   });
 
-  it('the TabsList is md:sticky md:top-16, not a bare sticky (red if the tab bar pins over the cards on phones)', () => {
+  it('the TabsList sticks only from 768 px wide (and 500 px high, Q490), not a bare sticky (red if the tab bar pins over the cards on phones)', () => {
     const tags = SRC.match(/<TabsList\b[^>]*>/g) ?? [];
     expect(tags.length).toBeGreaterThan(0);
-    const main = tags.find((t) => /top-16/.test(t));
-    expect(main, 'no TabsList with top-16').toBeDefined();
+    const main = tags.find((t) => /:top-\[calc\(4rem/.test(t));
+    expect(main, 'no TabsList with the sticky top').toBeDefined();
     const cls = main!.match(/className="([^"]*)"/)![1].split(/\s+/);
-    expect(cls).toContain('md:sticky');
-    expect(cls).toContain('md:top-16');
+    expect(cls).toContain('[@media(min-width:768px)_and_(min-height:500px)]:sticky');
+    expect(cls.some((c) => c.startsWith('[@media(min-width:768px)_and_(min-height:500px)]:top-'))).toBe(true);
     expect(cls).not.toContain('sticky');
-    expect(cls).not.toContain('top-16');
+    expect(cls.some((c) => /^top-/.test(c))).toBe(false);
   });
 });
 
