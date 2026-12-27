@@ -757,6 +757,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = await storage.getCompanyById(companyId);
       if (!company) return res.status(404).json({ message: "Company not found" });
       req.session.impersonatedCompanyId = companyId;
+      // Q471: who switched to which school (ids only, no name or email).
+      console.log("Impersonation started", { masterId: realUser.id, companyId });
       res.json({ success: true, companyId, companyName: company.name });
     } catch (error) {
       console.error("Impersonation error:", errorCode(error));
@@ -772,7 +774,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!realUser || realUser.role !== 'master_admin') {
         return res.status(403).json({ message: "Forbidden" });
       }
+      const stoppedCompanyId = req.session.impersonatedCompanyId;
       delete req.session.impersonatedCompanyId;
+      // Q471: ids only; no line when nobody was being impersonated.
+      if (stoppedCompanyId) {
+        console.log("Impersonation stopped", { masterId: realUser.id, companyId: stoppedCompanyId });
+      }
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ message: "Failed to stop impersonation" });
@@ -2182,8 +2189,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const scope = companyScope(user);
       if (scope === null) return res.json([]);
       const buses = await storage.getAllBuses(scope);
-      console.log("Total buses in fleet:", buses.length);
-      console.log("Bus statuses:", buses.map(b => ({id: b.id, number: b.busNumber, status: b.status, driverId: b.driverId})));
       
       // Get all on-duty drivers to check if assigned buses are actively being used
       const onDutyDrivers = await storage.getOnDutyDrivers();
@@ -2197,8 +2202,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         bus.status !== 'inactive' &&
         (!bus.driverId || bus.driverId === userId || !onDutyDriverIds.includes(bus.driverId))
       );
-      console.log("On-duty drivers:", onDutyDriverIds.length);
-      console.log("Available buses for driver check-in:", availableBuses.length, "buses");
       res.json(availableBuses);
     } catch (error) {
       console.error("Error fetching available buses:", errorCode(error));
