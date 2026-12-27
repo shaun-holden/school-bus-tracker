@@ -2,7 +2,7 @@ import { getUncachableStripeClient } from './stripeClient';
 import { storage } from './storage';
 import { db } from './db';
 import { companies, PlanType } from '@shared/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { isLiveSubscription, invoiceSubscriptionId, mapSubscriptionStatus, subscriptionPeriodEnd, safeErrorFields, canMarkPastDue, planFieldsFor } from './billingRules';
 
 // Map Stripe product metadata to plan types
@@ -264,10 +264,46 @@ export class WebhookHandlers {
       return;
     }
 
+    // Q487: the notice may arrive after the school has paid. Ask Stripe for
+    // the subscription's status now and store that. If the retrieve fails,
+    // write nothing and rethrow, so Stripe sends the notice again (Q212).
+    const subscriptionId = company.stripeSubscriptionId as string;
+    let liveStatus: string | null;
+    try {
+      const stripe = await getUncachableStripeClient();
+      const live: any = await stripe.subscriptions.retrieve(subscriptionId);
+      liveStatus = typeof live?.status === 'string' ? live.status : null;
+    } catch (err) {
+      const { type, code } = safeErrorFields(err);
+      console.error('[billing] subscription retrieve failed', { type, code, subscriptionId });
+      throw err;
+    }
+
+    // past_due or incomplete → past_due; unpaid → unpaid. Anything else
+    // (active, trialing, canceled, unknown) writes nothing: a cancelled one is
+    // left to its own notice, which also resets the plan.
+    const next = liveStatus === 'past_due' || liveStatus === 'incomplete' ? 'past_due'
+      : liveStatus === 'unpaid' ? 'unpaid'
+      : null;
+    if (next === null) {
+      console.log('[billing] payment failed, live status kept', {
+        companyId: company.id,
+        invoiceId: invoice?.id ?? null,
+        liveStatus,
+      });
+      return;
+    }
+
+    // Guarded: only while the row still has this subscription and is still
+    // active or trialing, so a newer notice that landed meanwhile wins.
     await db.update(companies).set({
-      billingStatus: 'past_due',
+      billingStatus: next,
       updatedAt: new Date(),
-    }).where(eq(companies.id, company.id));
+    }).where(and(
+      eq(companies.id, company.id),
+      eq(companies.stripeSubscriptionId, subscriptionId),
+      inArray(companies.billingStatus, ['active', 'trialing']),
+    ));
   }
 
   private static async handleInvoicePaid(invoice: any) {

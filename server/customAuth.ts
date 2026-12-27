@@ -12,6 +12,7 @@ import { storage } from "./storage";
 import { db } from "./db";
 import { User, users, companies } from "@shared/schema";
 import { sessionDecision, isCompanyGateAllowed } from "./authGate";
+import { hashToken } from "./tokenHash";
 import { sendPasswordResetEmail } from "./emailService";
 import { errorCode, pgError } from "./dbErrors";
 import { appBaseUrl } from "./appUrl";
@@ -68,9 +69,7 @@ export const registerLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-function hashToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
-}
+// Q493: hashToken lives in ./tokenHash (one copy for every token hash).
 
 declare global {
   namespace Express {
