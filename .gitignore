@@ -40,3 +40,23 @@ appsettings*.json
 !.env.example
 # Local migration rollback files
 .migration-*-rollback.json
+# Local leftovers in subfolders: tool caches, editor files, test screenshots
+/__pycache__/
+/android/.idea/
+/ios/App/App.xcodeproj/xcshareddata/xcodecloud/
+/q2a-android16-shots/
+/q2b2-android-shots/
+/.claude/*.bak-*
+# Local-only plans, one by one so a new plan still shows up
+/plans/account-deletion.md
+/plans/native-push.md
+/plans/pilot-d1-fix-plan-v2.md
+/plans/pilot-d1-fix-plan.md
+/plans/q113-regular-vs-substitute-driver.md
+/plans/q2-dependency-upgrades.md
+/plans/q359-route-skip-days-approved.md
+/plans/q359-route-skip-days.md
+/plans/q393-driver-stop-screen.md
+/plans/q393b-stop-screen-and-trip-record.md
+/plans/q94-auto-manage-android-versioncode.md
+/plans/td1-day-boundary-fix.md
