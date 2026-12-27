@@ -277,6 +277,7 @@ describe('Q208 Stripe webhook keeps the stored subscription (log only)', () => {
 
   it('positive control: invoice.payment_failed for the stored sub_X → past_due', async () => {
     await setA({ stripeCustomerId: 'cus_A', stripeSubscriptionId: 'sub_X', billingStatus: 'active' });
+    fake.subscriptionsRetrieve.mockResolvedValueOnce({ status: 'past_due', items: { data: [] } }); // Q487: Stripe's live status
     await WebhookHandlers.handleCustomLogic({ type: 'invoice.payment_failed', data: { object: { id: 'in_2', customer: 'cus_A', subscription: 'sub_X' } } });
     expect((await getA()).billingStatus).toBe('past_due');
   });

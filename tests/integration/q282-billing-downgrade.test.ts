@@ -134,6 +134,7 @@ describe('Q217 invoice.payment_failed only marks a paying school past_due (canMa
 
   it.each(['active', 'trialing'] as const)('3. positive control: stored %s, payment_failed → past_due', async (stored) => {
     await setA({ stripeCustomerId: 'cus_A', stripeSubscriptionId: 'sub_X', billingStatus: stored });
+    fake.subscriptionsRetrieve.mockResolvedValueOnce(sub('past_due')); // Q487: Stripe's live status
     await WebhookHandlers.handleCustomLogic(paymentFailed('sub_X'));
     expect((await getA()).billingStatus).toBe('past_due');
   });
