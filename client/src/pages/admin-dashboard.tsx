@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import Navigation from "@/components/shared/Navigation";
 import { BusTrackingMap, BusTrackingLegend } from "@/components/shared/BusTrackingMap";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient, API_TIMEOUT_MESSAGE } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/apiBase";
 import { friendlyErrorText } from "@/lib/errorText";
@@ -268,60 +268,28 @@ function RouteStopCount({ routeId, students }: { routeId: string; students?: unk
   );
 }
 
-// Component to display total stops count with accurate school-based counting
+// Q483-sum-start
+// Q483 (LEAK-15): the Total Stops number from each route's schools reply. A
+// route whose reply failed (or isn't an array) counts 0, as before.
+function sumRouteSchoolCounts(replies: { data?: unknown }[]): number {
+  return replies.reduce((sum, r) => sum + (Array.isArray(r?.data) ? r.data.length : 0), 0);
+}
+// Q483-sum-end
+
+// Component to display total stops count with accurate school-based counting.
+// Q483: one React Query per route with RouteStopCount's key, so the table row
+// and this card share one answer per route (no second request), and the total
+// follows when a route's schools change (the same key is invalidated).
 function TotalStopsDisplay({ routes }: { routes: any }) {
-  const [totalStops, setTotalStops] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    const calculateTotalStops = async () => {
-      if (!Array.isArray(routes) || routes.length === 0) {
-        setTotalStops(0);
-        setIsLoading(false);
-        return;
-      }
-
-      setIsLoading(true);
-      let total = 0;
-
-      // Fetch schools for each route and count them
-      const promises = routes.map(async (route: any) => {
-        try {
-          const response = await fetch(apiUrl(`/api/routes/${route.id}/schools`), {
-            credentials: 'include',
-            signal,
-          });
-          if (response.ok) {
-            const schools = await response.json();
-            return Array.isArray(schools) ? schools.length : 0;
-          }
-          return 0;
-        } catch (error) {
-          if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
-            return 0;
-          }
-          console.error("Error fetching schools for route");
-          return 0;
-        }
-      });
-
-      const stopCounts = await Promise.all(promises);
-      if (signal.aborted) return;
-      total = stopCounts.reduce((sum, count) => sum + count, 0);
-      
-      setTotalStops(total);
-      setIsLoading(false);
-    };
-
-    calculateTotalStops();
-
-    return () => {
-      controller.abort();
-    };
-  }, [routes]);
+  const routeList: any[] = Array.isArray(routes) ? routes : [];
+  const replies = useQueries({
+    queries: routeList.map((route: any) => ({
+      queryKey: ["/api/routes", route.id, "schools"],
+      retry: false,
+    })),
+  });
+  const isLoading = replies.some((r) => r.isPending);
+  const totalStops = sumRouteSchoolCounts(replies);
 
   return (
     <div className="text-3xl font-bold">
