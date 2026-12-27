@@ -29,6 +29,8 @@ import { tripLocalDate, companyZone, runForTime } from "./tripDay";
 import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
+import { hashToken } from "./tokenHash";
+import { appBaseUrl } from "./appUrl";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { pushToRecipients, logParentSkip, staleBusView, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
@@ -650,8 +652,36 @@ const parentStudentUpdateSchema = insertStudentSchema
 // Password-setup link for invite emails. Uses a trusted base URL, never a
 // request header such as x-forwarded-host.
 function buildPasswordSetupUrl(token: string): string {
-  const base = process.env.APP_URL || (process.env.NODE_ENV === 'production' ? 'https://www.schoolbustracker.org' : `http://localhost:${process.env.PORT || 5000}`);
-  return `${base}/driver/password-setup?token=${token}`;
+  // Q493: the one app base URL (server/appUrl.ts).
+  return `${appBaseUrl()}/driver/password-setup?token=${token}`;
+}
+
+// Q493: the one copy of a parent's child lookup (GET /api/students for a
+// parent and GET /api/parent/children-buses). One query each for the
+// children's routes, stops and buses (never one per child), and the child's
+// bus under both Q155 rules: the bus must be the route's own company's AND
+// the child's own company's.
+type ChildRef = { routeId?: string | null; stopId?: string | null; companyId?: string | null };
+async function loadChildRoutesStopsBuses<T extends ChildRef>(children: T[]) {
+  const routeIds = Array.from(new Set(children.map(c => c.routeId).filter((x): x is string => !!x)));
+  const stopIds = Array.from(new Set(children.map(c => c.stopId).filter((x): x is string => !!x)));
+  const [routeList, stopList, busList] = await Promise.all([
+    storage.getRoutesByIds(routeIds),
+    storage.getRouteStopsByIds(stopIds),
+    storage.getBusesByRouteIds(routeIds),
+  ]);
+  const routesById = new Map(routeList.map(r => [r.id, r]));
+  const stopsById = new Map(stopList.map(s => [s.id, s]));
+  // Q155: only a bus of the route's own company counts for that route.
+  const busesByRouteId = new Map(busList
+    .filter(b => b.currentRouteId && b.companyId && routesById.get(b.currentRouteId)?.companyId === b.companyId)
+    .map(b => [b.currentRouteId as string, b]));
+  const busForChild = (child: T) => {
+    const routeBus = child.routeId ? busesByRouteId.get(child.routeId) : undefined;
+    // Q155: and only when the bus is the child's own company's.
+    return routeBus && routeBus.companyId === child.companyId ? routeBus : undefined;
+  };
+  return { routesById, stopsById, busForChild };
 }
 
 // Batch-load school + route for a list of students. Replaces the N+1 pattern
@@ -1372,7 +1402,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           // Generate secure token
           const token = crypto.randomBytes(32).toString('hex');
-          const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+          const tokenHash = hashToken(token);
           const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
           // Create invitation record
@@ -1447,7 +1477,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const company = requestingUser.companyId ? await storage.getCompanyById(requestingUser.companyId) : null;
         const companyName = company?.name || "School Bus Service";
         const token = crypto.randomBytes(32).toString('hex');
-        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const tokenHash = hashToken(token);
         const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
         await storage.createDriverInvitation(newEmployee.id, email, requestingUser.companyId!, tokenHash, expiresAt);
@@ -1577,7 +1607,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Generate secure token
       const token = crypto.randomBytes(32).toString('hex');
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      const tokenHash = hashToken(token);
       const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
       // Create invitation record
@@ -1608,7 +1638,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Token is required" });
       }
 
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      const tokenHash = hashToken(token);
       const invitation = await storage.getDriverInvitationByTokenHash(tokenHash);
 
       if (!invitation) {
@@ -1649,7 +1679,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Password must be at least 8 characters" });
       }
 
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      const tokenHash = hashToken(token);
       const invitation = await storage.getDriverInvitationByTokenHash(tokenHash);
 
       if (!invitation) {
@@ -2062,30 +2092,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Batch-load related records: avoids N+1 by issuing one query per
         // related table instead of 4 per student.
         const schoolIds = Array.from(new Set(linkedStudents.map((s: any) => s.schoolId).filter((x: string | null): x is string => !!x)));
-        const routeIds = Array.from(new Set(linkedStudents.map((s: any) => s.routeId).filter((x: string | null): x is string => !!x)));
-        const stopIds = Array.from(new Set(linkedStudents.map((s: any) => s.stopId).filter((x: string | null): x is string => !!x)));
-
-        const [schoolList, routeList, stopList, busList] = await Promise.all([
+        // Q493: routes, stops and the child's bus through the shared helper
+        // (same four queries as before, in parallel).
+        const [schoolList, { routesById, stopsById, busForChild }] = await Promise.all([
           storage.getSchoolsByIds(schoolIds),
-          storage.getRoutesByIds(routeIds),
-          storage.getRouteStopsByIds(stopIds),
-          storage.getBusesByRouteIds(routeIds),
+          loadChildRoutesStopsBuses(linkedStudents),
         ]);
         const schoolsById = new Map(schoolList.map(s => [s.id, s]));
-        const routesById = new Map(routeList.map(r => [r.id, r]));
-        const stopsById = new Map(stopList.map(s => [s.id, s]));
-        // Q155: only a bus of the route's own company counts for that route.
-        const busesByRouteId = new Map(busList
-          .filter(b => b.currentRouteId && b.companyId && routesById.get(b.currentRouteId)?.companyId === b.companyId)
-          .map(b => [b.currentRouteId as string, b]));
 
         students = linkedStudents.map((student: any) => {
           const school = student.schoolId ? schoolsById.get(student.schoolId) : undefined;
           const route = student.routeId ? routesById.get(student.routeId) : undefined;
           const stop = student.stopId ? stopsById.get(student.stopId) : undefined;
-          const routeBus = student.routeId ? busesByRouteId.get(student.routeId) : undefined;
-          // Q155: and only when the bus is the child's own company's.
-          const bus = routeBus && routeBus.companyId === student.companyId ? routeBus : undefined;
+          const bus = busForChild(student);
 
           return {
             ...parentStudentView(student),
@@ -5167,25 +5186,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Batch-load routes, buses (by route), and stops for all children in one
       // round-trip each instead of 3 queries per child.
-      const routeIds = Array.from(new Set(children.map(c => c.routeId).filter((x: string | null): x is string => !!x)));
-      const stopIds = Array.from(new Set(children.map(c => c.stopId).filter((x: string | null): x is string => !!x)));
-      const [routeList, busList, stopList] = await Promise.all([
-        storage.getRoutesByIds(routeIds),
-        storage.getBusesByRouteIds(routeIds),
-        storage.getRouteStopsByIds(stopIds),
-      ]);
-      const routesById = new Map(routeList.map(r => [r.id, r]));
-      const stopsById = new Map(stopList.map(s => [s.id, s]));
-      // Q155: only a bus of the route's own company counts for that route.
-      const busesByRouteId = new Map(busList
-        .filter(b => b.currentRouteId && b.companyId && routesById.get(b.currentRouteId)?.companyId === b.companyId)
-        .map(b => [b.currentRouteId as string, b]));
-
-      const busForChild = (child: (typeof children)[number]) => {
-        const routeBus = child.routeId ? busesByRouteId.get(child.routeId) : undefined;
-        // Q155: and only when the bus is the child's own company's.
-        return routeBus && routeBus.companyId === child.companyId ? routeBus : undefined;
-      };
+      // Q493: the shared helper (both Q155 rules inside).
+      const { routesById, stopsById, busForChild } = await loadChildRoutesStopsBuses(children);
 
       // Q386s: the first name of each shown bus's driver. One getUsersByIds
       // call for all the drivers (names and role, no email), plus one
