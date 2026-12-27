@@ -183,14 +183,15 @@ export async function sendDriverInvitationEmail(
     const result = await client.emails.send({
       from: fromEmail,
       to: toEmail,
-      subject: `Welcome to ${companyName} - Set Up Your Driver Account`,
+      // Q473: the subject is one line; every name and the link are escaped in the HTML.
+      subject: oneLine(`Welcome to ${companyName} - Set Up Your Driver Account`),
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #f97316;">Welcome to SchoolBus Tracker!</h2>
-          <p>Hello ${driverName},</p>
-          <p>You have been added as a driver for <strong>${companyName}</strong>. To access your driver dashboard, please set up your password by clicking the button below:</p>
+          <p>Hello ${escapeHtml(driverName)},</p>
+          <p>You have been added as a driver for <strong>${escapeHtml(companyName)}</strong>. To access your driver dashboard, please set up your password by clicking the button below:</p>
           <p style="margin: 24px 0;">
-            <a href="${setupUrl}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
+            <a href="${escapeHtml(setupUrl)}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
               Set Up Your Password
             </a>
           </p>
@@ -233,14 +234,15 @@ export async function sendEmployeeInvitationEmail(
     const result = await client.emails.send({
       from: fromEmail,
       to: toEmail,
-      subject: `Welcome to ${companyName} - Set Up Your ${roleLabel} Account`,
+      // Q473: the subject is one line; every name, the role label and the link are escaped in the HTML.
+      subject: oneLine(`Welcome to ${companyName} - Set Up Your ${roleLabel} Account`),
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #f97316;">Welcome to SchoolBus Tracker!</h2>
-          <p>Hello ${employeeName},</p>
-          <p>You have been invited to join <strong>${companyName}</strong> as a <strong>${roleLabel}</strong>. Please set up your password to access your dashboard:</p>
+          <p>Hello ${escapeHtml(employeeName)},</p>
+          <p>You have been invited to join <strong>${escapeHtml(companyName)}</strong> as a <strong>${escapeHtml(roleLabel)}</strong>. Please set up your password to access your dashboard:</p>
           <p style="margin: 24px 0;">
-            <a href="${setupUrl}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
+            <a href="${escapeHtml(setupUrl)}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
               Set Up Your Password
             </a>
           </p>

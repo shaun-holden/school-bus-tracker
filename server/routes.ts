@@ -1,7 +1,7 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage, isPerParentCopy, emailBeforeArchive, type CheckInProfile } from "./storage";
-import { setupCustomAuth, isAuthenticated, authLimiter, registerLimiter } from "./customAuth";
+import { setupCustomAuth, isAuthenticated, authLimiter, registerLimiter, hashPassword } from "./customAuth";
 import { 
   insertStudentSchema,
   insertRouteSchema,
@@ -757,6 +757,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const company = await storage.getCompanyById(companyId);
       if (!company) return res.status(404).json({ message: "Company not found" });
       req.session.impersonatedCompanyId = companyId;
+      // Q471: who switched to which school (ids only, no name or email).
+      console.log("Impersonation started", { masterId: realUser.id, companyId });
       res.json({ success: true, companyId, companyName: company.name });
     } catch (error) {
       console.error("Impersonation error:", errorCode(error));
@@ -772,7 +774,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!realUser || realUser.role !== 'master_admin') {
         return res.status(403).json({ message: "Forbidden" });
       }
+      const stoppedCompanyId = req.session.impersonatedCompanyId;
       delete req.session.impersonatedCompanyId;
+      // Q471: ids only; no line when nobody was being impersonated.
+      if (stoppedCompanyId) {
+        console.log("Impersonation stopped", { masterId: realUser.id, companyId: stoppedCompanyId });
+      }
       res.json({ success: true });
     } catch (error) {
       res.status(500).json({ message: "Failed to stop impersonation" });
@@ -1660,8 +1667,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Hash password and create credentials
-      const bcrypt = await import('bcryptjs');
-      const passwordHash = await bcrypt.hash(password, 10);
+      // Q472: the one hash helper (cost 12), like every other new password.
+      const passwordHash = await hashPassword(password);
       await storage.createPasswordCredentials(invitation.driverId, passwordHash);
 
       // Mark invitation as accepted
@@ -2113,6 +2120,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
+      // Q470: a parent gets [] before any route is read, like GET /api/buses
+      // (Q390). No parent screen reads this list; parents see their child's
+      // route through /api/parent/children-buses. A plain role check:
+      // isParentRole also counts master_admin, who keeps the list.
+      if (user.role === 'parent') {
+        return res.json([]);
+      }
+
       let routes;
       if (user.role === 'driver') {
         routes = await storage.getRoutesByDriverId(userId);
@@ -2174,8 +2189,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const scope = companyScope(user);
       if (scope === null) return res.json([]);
       const buses = await storage.getAllBuses(scope);
-      console.log("Total buses in fleet:", buses.length);
-      console.log("Bus statuses:", buses.map(b => ({id: b.id, number: b.busNumber, status: b.status, driverId: b.driverId})));
       
       // Get all on-duty drivers to check if assigned buses are actively being used
       const onDutyDrivers = await storage.getOnDutyDrivers();
@@ -2189,8 +2202,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         bus.status !== 'inactive' &&
         (!bus.driverId || bus.driverId === userId || !onDutyDriverIds.includes(bus.driverId))
       );
-      console.log("On-duty drivers:", onDutyDriverIds.length);
-      console.log("Available buses for driver check-in:", availableBuses.length, "buses");
       res.json(availableBuses);
     } catch (error) {
       console.error("Error fetching available buses:", errorCode(error));
@@ -7942,8 +7953,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const bcrypt = await import('bcryptjs');
-      // A fixed bcrypt hash (cost 10) of a value nobody uses as a password.
-      const BUSINESS_REGISTER_DUMMY_HASH = '$2b$10$BfyyDzn0VKQiFnNpaagITuws57sfNw9GMfja1Nkjzgs4DGPlr9u0u';
+      // A fixed bcrypt hash (cost 12, the same cost as hashPassword, Q472) of a
+      // random value nobody uses as a password, so the compare takes as long
+      // as one against a real stored hash.
+      const BUSINESS_REGISTER_DUMMY_HASH = '$2b$12$dSdzAJDP4D58JBV0rqn79eY01D.ZK4FyriTfbm2LvX1KWDb.GfyKm';
 
       // Q208: the email is checked before the slug, so a retry of a signup
       // that went through reaches the email branch, not "slug in use".
@@ -7971,7 +7984,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Hash before the transaction, so the transaction stays short.
-      const passwordHash = await bcrypt.hash(password, 10);
+      // Q472: the one hash helper (cost 12).
+      const passwordHash = await hashPassword(password);
 
       // Company (pending; the plan is selected later), admin user and
       // credentials in one transaction (Q208): no half-made school.
