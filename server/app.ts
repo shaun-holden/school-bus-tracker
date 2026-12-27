@@ -9,6 +9,7 @@ import { pool } from "./db";
 import { allowedOrigins } from './origins';
 import { securityHeaders } from './securityHeaders';
 import { errorCode, isDbQueryError, pgError } from './dbErrors';
+import { safeErrorFields } from './billingRules';
 
 // Q281: the reply for an error below 500, chosen by the body-parser error type
 // only. Never err.message: a JSON syntax error quotes the caller's body.
@@ -72,8 +73,11 @@ export async function createApp(
         await WebhookHandlers.processWebhook(req.body as Buffer, sig);
 
         res.status(200).json({ received: true });
-      } catch (error: any) {
-        console.error('Webhook error:', error.message);
+      } catch (error: unknown) {
+        // Q537: name, type and code only, never the message (it can name a
+        // customer or an event id).
+        const { name, type, code } = safeErrorFields(error);
+        console.error('Webhook error', { name, type, code });
         res.status(400).json({ error: 'Webhook processing error' });
       }
     }

@@ -145,6 +145,7 @@ describe('Q350 invoice events before checkout completes are never lost', () => {
     fake.subscriptionsRetrieve.mockResolvedValue(subscriptionWith('incomplete'));
     await post(invoiceEvent('invoice.payment_failed'));
     await post(checkoutCompleted());
+    fake.subscriptionsRetrieve.mockResolvedValue(subscriptionWith('active')); // Q528: Stripe's live status after the retried payment
     await post(invoiceEvent('invoice.paid'));
     expect(billing(await getA())).toEqual(PAID);
   });

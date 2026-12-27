@@ -170,7 +170,7 @@ describe('Q446 every GET reply is free of secrets', () => {
       expect(ok, `${who}: OK replies`).toBeGreaterThanOrEqual(20);
     }
     expect(found, found.join('\n')).toEqual([]);
-  });
+  }, 60_000); // Q537: walks every GET route for each caller; 20 s ran out twice on a busy Mac.
 
   it('the master does get the Stripe ids from the master companies list (by design), so the walk can see them (red if the walk misses nested values)', async () => {
     const res = await master.get('/api/master-admin/companies');

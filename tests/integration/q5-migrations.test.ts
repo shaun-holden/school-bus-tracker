@@ -4,8 +4,9 @@
 // those files (0 rows = match).
 //
 // This file builds its OWN throwaway local database from the files
-// (TEST_DATABASE_URL's name with `_migrations_test` in place of `_test`,
-// guard-checked before every create or drop) and drops it afterwards. The
+// (TEST_DATABASE_URL's name with `_<random>_migrations_test` in place of
+// `_test`, new each run, guard-checked before every create or drop) and
+// drops it afterwards. The
 // normal test database stays on push (global-setup.ts). Catalog only: it
 // never reads the push database's rows. It never prints a database URL.
 // Each title names what turns it red.
@@ -16,7 +17,7 @@ import crypto from 'crypto';
 import { spawnSync } from 'child_process';
 import pg from 'pg';
 import {
-  ROOT, MIGRATIONS_DIR, COMPARE_SQL_PATH,
+  ROOT, MIGRATIONS_DIR, COMPARE_SQL_PATH, MIGRATIONS_TEST_NAME, MAX_DB_NAME,
   migrationsTestUrl, recreateDatabase, dropDatabase, applyMigrations, migrationFiles,
   readCatalog, buildCompareSql, type CatalogRow,
 } from '../../scripts/build-schema-compare';
@@ -172,11 +173,123 @@ describe('Q5 scripts/schema-compare.sql', () => {
       await files.query('ALTER TABLE trips DROP COLUMN q5_extra');
     }
     expect(await compare()).toEqual([]);
+
+    // Q533: a switched-off lock trigger.
+    await files.query('ALTER TABLE trips DISABLE TRIGGER trips_no_delete');
+    try {
+      const rows = await compare();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ kind: 'trigger', table: 'trips', name: 'trips_no_delete' });
+      expect(rows[0].expected).not.toContain('DISABLED');
+      expect(rows[0].actual).toBe(`${rows[0].expected} [DISABLED]`);
+    } finally {
+      await files.query('ALTER TABLE trips ENABLE TRIGGER trips_no_delete');
+    }
+    expect(await compare()).toEqual([]);
+
+    // Q533: an extra view.
+    await files.query('CREATE VIEW q533_extra_view AS SELECT id FROM trips');
+    try {
+      expect(await compare()).toMatchObject([{ kind: 'view', table: '', name: 'q533_extra_view', expected: null }]);
+    } finally {
+      await files.query('DROP VIEW q533_extra_view');
+    }
+    expect(await compare()).toEqual([]);
+
+    // Q533: row security switched on.
+    await files.query('ALTER TABLE trips ENABLE ROW LEVEL SECURITY');
+    try {
+      expect(await compare()).toEqual([{ kind: 'table', table: 'trips', name: '', expected: 'table', actual: 'table ROW SECURITY ON' }]);
+    } finally {
+      await files.query('ALTER TABLE trips DISABLE ROW LEVEL SECURITY');
+    }
+    expect(await compare()).toEqual([]);
+
+    // Q533: an extra sequence.
+    await files.query('CREATE SEQUENCE q533_extra_seq');
+    try {
+      expect(await compare()).toMatchObject([{ kind: 'sequence', table: '', name: 'q533_extra_seq', expected: null }]);
+    } finally {
+      await files.query('DROP SEQUENCE q533_extra_seq');
+    }
+    expect(await compare()).toEqual([]);
   });
 
   it('6. the committed file is what scripts/build-schema-compare.ts makes now, and holds exactly one ";" (red if it is out of date or edited by hand)', async () => {
     const committed = fs.readFileSync(COMPARE_SQL_PATH, 'utf8');
     expect(committed).toBe(buildCompareSql(await readCatalog(files)));
     expect(committed.split(';')).toHaveLength(2);
+    // Q533: small enough to paste, in short lines.
+    const bytes = Buffer.byteLength(committed);
+    expect(bytes, `scripts/schema-compare.sql is ${bytes} bytes, over 50,000: shrink it before it is pasted anywhere`).toBeLessThanOrEqual(50_000);
+    const longest = Math.max(...committed.split('\n').map((l) => l.length));
+    expect(longest, `a line of scripts/schema-compare.sql has ${longest} characters, over 8,000`).toBeLessThanOrEqual(8_000);
+  });
+});
+
+const LOCKS_SQL_PATH = path.join(ROOT, 'scripts', 'trip-locks-after-reset.sql');
+const squash = (s: string) => s.replace(/\s+/g, ' ').trim().replace(/;$/, '');
+
+describe('Q533 scripts/trip-locks-after-reset.sql', () => {
+  it('7. its DO block holds exactly the 5 statements of 0001 and, with the locks dropped, puts all 5 back so the compare gives 0 rows (red if the block and 0001 differ)', async () => {
+    const text = fs.readFileSync(LOCKS_SQL_PATH, 'utf8');
+    const blocks = text.match(/^DO \$\$\n[\s\S]*?^END \$\$;/gm) ?? [];
+    expect(blocks).toHaveLength(1);
+    const doBlock = blocks[0] ?? '';
+    const body = doBlock.replace(/^DO \$\$\nBEGIN\n/, '').replace(/\nEND \$\$;$/, '').replace(/^\s*IF [\s\S]*?END IF;\n/, '');
+    const inner = [
+      ...(body.match(/CREATE OR REPLACE FUNCTION[\s\S]*?\$fn\$[\s\S]*?\$fn\$;/g) ?? []),
+      ...(body.match(/CREATE TRIGGER [^;]*;/g) ?? []),
+    ];
+    const lockFile = migrationFiles().find((f) => f.tag === '0001_trip_record_locks');
+    expect(lockFile).toBeDefined();
+    const fromFile = (lockFile?.statements ?? []).map((st) => squash(st.replace(/^--.*$/gm, '')));
+    expect(fromFile).toHaveLength(5);
+    expect(inner.map(squash)).toEqual(fromFile);
+    // Nothing else in the body.
+    let rest = body;
+    for (const st of inner) rest = rest.replace(st, '');
+    expect(rest.trim()).toBe('');
+
+    const parts = text.split(/^-- PART \d.*$/m);
+    const part1 = parts[1].replace(/^--.*$/gm, '').trim();
+    const part3 = parts[3].replace(/^--.*$/gm, '').trim();
+    const dropLocks = async () => {
+      for (const [table, name] of [['trip_events', 'trip_events_no_change'], ['trip_events', 'trip_events_no_truncate'], ['trips', 'trips_no_delete'], ['trips', 'trips_no_truncate']]) {
+        await files.query(`DROP TRIGGER IF EXISTS "${name}" ON "${table}"`);
+      }
+      await files.query('DROP FUNCTION IF EXISTS trip_record_refuse_change()');
+    };
+    await dropLocks();
+    try {
+      expect((await compare()).map((r) => `${r.kind}|${r.table}|${r.name}`).sort()).toEqual([...LOCKS].sort());
+      expect((await files.query(part1)).rows).toEqual([{ trips_exists: true, trip_events_exists: true, triggers: '0' }]);
+      await files.query(doBlock);
+      expect(await compare()).toEqual([]);
+      const [after] = (await files.query(part3)).rows;
+      expect(after).toMatchObject({ trips_columns: '17', trip_events_columns: '15', constraints: '8', indexes: '7', triggers: '4', triggers_on: '4' });
+    } finally {
+      // Put the locks back from 0001 whatever happened above.
+      await dropLocks();
+      for (const st of lockFile?.statements ?? []) await files.query(st);
+    }
+    expect(await compare()).toEqual([]);
+  });
+});
+
+describe('Q533 the throwaway database name', () => {
+  it('8. two calls give two different names, both passing the guard and ending in _migrations_test, within 63 characters (red if the name is fixed again)', () => {
+    const base = 'postgres://localhost:5433/sbt_example_test';
+    const names = [migrationsTestUrl(base), migrationsTestUrl(base)].map((u) => assertTestDatabaseUrl(u));
+    expect(names[0]).not.toBe(names[1]);
+    for (const n of names) {
+      expect(n).toMatch(MIGRATIONS_TEST_NAME);
+      expect(n.startsWith('sbt_example_')).toBe(true);
+      expect(n.length).toBeLessThanOrEqual(MAX_DB_NAME);
+    }
+    // A test database name too long to fit is refused, never cut.
+    expect(() => migrationsTestUrl(`postgres://localhost:5433/${'a'.repeat(40)}_test`)).toThrow(/over 63/);
+    // The guard still refuses a non-local host.
+    expect(() => migrationsTestUrl('postgres://db.example.test:5432/sbt_example_test')).toThrow(/not local/);
   });
 });
