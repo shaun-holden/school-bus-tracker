@@ -5,7 +5,7 @@
 // Postgres. Each title names the clause whose deletion or move turns it red.
 import { describe, it, expect, beforeAll } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
-import { routeStopCompletions, routeStops, routes, schoolVisits, systemNotifications, users } from '@shared/schema';
+import { routeStopCompletions, routeStops, routes, schoolVisits, schools, systemNotifications, users } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
 import { seedQ8Extras, Q8_EMAILS, SEED_PASSWORD, type Q8Ids } from './seed';
 
@@ -46,6 +46,7 @@ describe('Q137r shift writes: the route\'s company is checked first', () => {
     expect(rb.companyId).toBe(h.ids.companyB);
     const [stop] = await h.db.select().from(routeStops).where(eq(routeStops.id, h.ids.stopA1));
     expect(stop.routeId).toBe(h.ids.routeA);
+    expect((await h.db.select().from(schools).where(eq(schools.id, q8.schoolA3)))[0].companyId).toBe(h.ids.companyA);
     expect(await completionsOf(h.ids.stopA1)).toHaveLength(0);
   });
 
@@ -56,7 +57,7 @@ describe('Q137r shift writes: the route\'s company is checked first', () => {
     expect(await completionsOf(h.ids.stopA1)).toHaveLength(0);
   });
 
-  it('school arrival: driverX at schoolA3 (on no route) → 404 "School not found"; no visit (red if the isOutsideCallerTenant(user, route.companyId) route check or its "School not found" text is dropped)', async () => {
+  it('school arrival: driverX at schoolA3 (on no route) → 404 "School not found"; no visit (red if the "School not found" text of the route check changes)', async () => {
     const res = await driverX.post(ARRIVAL).send({ schoolId: q8.schoolA3 });
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ message: 'School not found' });
