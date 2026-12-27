@@ -138,7 +138,7 @@ describe('Q170 archive and restore', () => {
       expect(ids(res.body)).not.toContain(r.id);
       expect(res.body.every((x: any) => x.isActive !== false)).toBe(true);
     }
-    expect(ids((await parentA.get('/api/routes?archived=1')).body)).toContain(h.ids.routeA);
+    expect((await parentA.get('/api/routes?archived=1')).body).toEqual([]); // Q470: a parent gets []
   });
 
   it('(4a) archive is refused while an active student rides the route: 409 students 1, still active (red if an archive refusal count is removed: students)', async () => {

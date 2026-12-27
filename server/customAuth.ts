@@ -12,6 +12,7 @@ import { storage } from "./storage";
 import { db } from "./db";
 import { User, users, companies } from "@shared/schema";
 import { sessionDecision, isCompanyGateAllowed } from "./authGate";
+import { hashToken } from "./tokenHash";
 import { sendPasswordResetEmail, sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { errorCode, pgError } from "./dbErrors";
 import { appBaseUrl } from "./appUrl";
@@ -74,9 +75,7 @@ function isInvitableStaff(user: User): user is User & { companyId: string } {
   return (user.role === 'driver' || user.role === 'admin' || user.role === 'driver_admin') && !!user.companyId;
 }
 
-function hashToken(token: string): string {
-  return crypto.createHash('sha256').update(token).digest('hex');
-}
+// Q493: hashToken lives in ./tokenHash (one copy for every token hash).
 
 declare global {
   namespace Express {
