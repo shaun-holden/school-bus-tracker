@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { and, eq, inArray } from 'drizzle-orm';
 import {
-  buses, busJourneys, driverShiftReports, parentNotifications, routeStops, schoolVisits,
+  buses, busJourneys, driverShiftReports, parentNotifications, routeStopCompletions, routeStops, schoolVisits,
   studentAttendance, studentCheckIns, systemNotifications, tripEvents, trips, users,
 } from '@shared/schema';
 import { useIntegrationHarness, type Agent } from './harness';
@@ -114,15 +114,20 @@ describe('Q451 stops', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it.todo('POST /api/driver/mark-stop-completed: every tap inserts a new route_stop_completions row (in a row or at once), so a double tap leaves two arrivals of one stop; with equal arrivedAt, two departures at once both answer departed and stamp both rows (Q451 report)');
+  it('mark-stop-completed twice at once on stopA2 → one route_stop_completions row (Q511: red if markStopCompleted inserts on every tap)', async () => {
+    const rows = await h.db.select().from(routeStopCompletions).where(and(
+      eq(routeStopCompletions.routeStopId, h.ids.stopA2),
+      eq(routeStopCompletions.driverId, h.ids.driverA),
+    ));
+    expect(rows).toHaveLength(1);
+  });
 
-  it('stop-departure twice at once on stopA2 → one stop_depart and at least one departed answer, never a 500 (red if addTripEventOnce inserts always)', async () => {
+  it('stop-departure twice at once on stopA2 → one stop_depart and exactly one departed answer (Q511), never a 500 (red if addTripEventOnce inserts always)', async () => {
     const par = await both(() => driverA.post('/api/driver/stop-departure').send({ routeId: h.ids.routeA, routeStopId: h.ids.stopA2 }));
     no5xx(...par);
-    // Known gap above: with two completion rows both answers can be departed.
+    // Q511: one arrival row, so exactly one answer is departed.
     const results = par.map((r) => (r.body as { result?: string }).result);
-    expect(results).toContain('departed');
-    for (const r of results) expect(['departed', 'already']).toContain(r);
+    expect([...results].sort()).toEqual(['already', 'departed']);
     expect((await eventsOf('stop_depart')).filter((e) => e.routeStopId === h.ids.stopA2)).toHaveLength(1);
   });
 

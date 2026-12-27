@@ -169,8 +169,8 @@ describe('Q397a E1-E5 once per (day, run)', () => {
     expect((await tap()).status).toBe(200);
     expect(pushesOfType('stop_arrival')).toBe(2 * am);
     const runs = (await h.db.select().from(routeStopCompletions)).map((c) => c.run);
-    expect(runs.filter((r) => r === 'am')).toHaveLength(2);
-    expect(runs.filter((r) => r === 'pm')).toHaveLength(2);
+    expect(runs.filter((r) => r === 'am')).toHaveLength(1);
+    expect(runs.filter((r) => r === 'pm')).toHaveLength(1);
   });
 });
 
