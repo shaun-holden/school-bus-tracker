@@ -1,3 +1,5 @@
+import { isOfficeRole } from './roles';
+
 // Q214 "Pay first": where a pending school's admin lands at '/'. Pure, no
 // imports, so the unit test can pin the rule without React.
 
@@ -60,7 +62,7 @@ export interface PlansPageUser {
 }
 
 function isSchoolAdminRole(role: string | null | undefined): boolean {
-  return role === 'admin' || role === 'driver_admin';
+  return isOfficeRole(role);
 }
 
 /**

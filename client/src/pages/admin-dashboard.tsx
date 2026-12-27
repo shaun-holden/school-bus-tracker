@@ -28,6 +28,7 @@ import { rowRun, runCounts } from "@/lib/runStops";
 import { offRouteSchools, routeSchoolIdsOf, studentsOffRoute, type CheckStudent } from "@/lib/routeSchoolCheck";
 import { driverRouteLabel } from "@/lib/driverRouteLabel";
 import { isUnauthorizedError } from "@/lib/authUtils";
+import { isOfficeRole, isPlainMaster } from "@/lib/roles";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -2954,7 +2955,7 @@ export default function AdminDashboard() {
 
   const { data: myCompany } = useQuery({
     queryKey: ["/api/my-company"],
-    enabled: !!user && (user?.role === 'admin' || user?.role === 'master_admin' || user?.role === 'driver_admin'),
+    enabled: !!user && (isOfficeRole(user?.role) || user?.role === 'master_admin'),
     retry: false,
   });
 
@@ -3323,7 +3324,7 @@ export default function AdminDashboard() {
             </TabsTrigger>
             <TabsTrigger value="routes">Routes</TabsTrigger>
             <TabsTrigger value="students">Students & Schools</TabsTrigger>
-            {!(user?.role === "master_admin" && !isImpersonating) && <TabsTrigger value="parents">Parents</TabsTrigger>}
+            {!isPlainMaster(user as any) && <TabsTrigger value="parents">Parents</TabsTrigger>}
             <TabsTrigger value="drivers">Drivers</TabsTrigger>
             <TabsTrigger value="active-drivers" className="flex items-center">
               <CheckCircle className="w-4 h-4 mr-1" />
@@ -5791,7 +5792,7 @@ export default function AdminDashboard() {
                             <TableCell>{member.email}</TableCell>
                             <TableCell>
                               <Badge variant={
-                                member.role === 'admin' || member.role === 'driver_admin' ? 'default' :
+                                isOfficeRole(member.role) ? 'default' :
                                 member.role === 'master_admin' ? 'default' :
                                 member.role === 'driver' ? 'secondary' : 'outline'
                               }>
