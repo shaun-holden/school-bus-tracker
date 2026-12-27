@@ -41,7 +41,7 @@ export async function sendPasswordResetEmail(toEmail: string, resetToken: string
           <h2 style="color: #f97316;">SchoolBus Tracker</h2>
           <p>You requested to reset your password. Click the link below to set a new password:</p>
           <p style="margin: 24px 0;">
-            <a href="${resetUrl}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
+            <a href="${escapeHtml(resetUrl)}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
               Reset Password
             </a>
           </p>

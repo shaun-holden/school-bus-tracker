@@ -141,8 +141,7 @@ const ALLOW: Array<{ file: ServerFile; call: string; why: string }> = [
   // Q212: Stripe errors log { name, type, code, message }.
   { file: 'routes.ts', call: 'console.error("Error getting Stripe publishable key", { name: e?.name, type: e?.type, code: e?.code })', why: 'Q212' },
   { file: 'routes.ts', call: 'console.error("Error fetching subscription plans", { name: e?.name, type: e?.type, code: e?.code })', why: 'Q212' },
-  // app.ts webhook signature failure and health check (left alone in Q261).
-  { file: 'app.ts', call: "console.error('Webhook error:', error.message)", why: 'Q261 leave-alone (webhook signature)' },
+  // app.ts health check (left alone in Q261). The webhook line logs name, type and code since Q537.
   { file: 'app.ts', call: "console.error('Health check failed:', error?.message ?? String(error))", why: 'Q261 leave-alone (health check)' },
 ];
 

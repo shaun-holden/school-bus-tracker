@@ -28,6 +28,24 @@ export const MIGRATIONS_DIR = path.join(ROOT, 'migrations');
 export const COMPARE_SQL_PATH = path.join(ROOT, 'scripts', 'schema-compare.sql');
 export const BREAKPOINT = '--> statement-breakpoint';
 
+/**
+ * Q537: the script's own refusals. Their text is printed as is; any other
+ * error (a database connection or query) prints a fixed text and its code
+ * only, since a raw message can hold a host or user name.
+ */
+export class ScriptRefusal extends Error {}
+
+const errorCodeOf = (err: unknown): string => {
+  const code = (err && typeof err === 'object' ? (err as { code?: unknown }).code : undefined);
+  return typeof code === 'string' && code !== '' ? code : 'none';
+};
+
+/** The one line main() prints for a failure. */
+export function scriptErrorText(err: unknown): string {
+  if (err instanceof ScriptRefusal) return err.message;
+  return `schema compare build failed: a database connection or query failed (code ${errorCodeOf(err)})`;
+}
+
 /** Only a throwaway migrations database is ever created or dropped here. */
 export const MIGRATIONS_TEST_NAME = /^[A-Za-z0-9_]+_migrations_test$/;
 /** Postgres cuts a database name at 63 bytes. */
@@ -41,9 +59,9 @@ export function migrationsTestUrl(testUrl: string | undefined): string {
   const dbName = assertTestDatabaseUrl(testUrl);
   const name = `${dbName.replace(/_test$/, '')}_${crypto.randomBytes(4).toString('hex')}_migrations_test`;
   if (name.length > MAX_DB_NAME) {
-    throw new Error(`the throwaway database name would be ${name.length} characters, over ${MAX_DB_NAME}: use a shorter test database name`);
+    throw new ScriptRefusal(`the throwaway database name would be ${name.length} characters, over ${MAX_DB_NAME}: use a shorter test database name`);
   }
-  if (!MIGRATIONS_TEST_NAME.test(name)) throw new Error('the throwaway database name must end in _migrations_test');
+  if (!MIGRATIONS_TEST_NAME.test(name)) throw new ScriptRefusal('the throwaway database name must end in _migrations_test');
   const u = new URL(testUrl as string);
   u.pathname = '/' + name;
   const out = u.toString();
@@ -64,9 +82,9 @@ export async function recreateDatabase(url: string): Promise<void> {
   await client.connect();
   try {
     // Re-check the name right before the DDL (it is interpolated).
-    if (!MIGRATIONS_TEST_NAME.test(dbName)) throw new Error('Refusing DDL on a database not named *_migrations_test');
+    if (!MIGRATIONS_TEST_NAME.test(dbName)) throw new ScriptRefusal('Refusing DDL on a database not named *_migrations_test');
     await client.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
-    if (!MIGRATIONS_TEST_NAME.test(dbName)) throw new Error('Refusing DDL on a database not named *_migrations_test');
+    if (!MIGRATIONS_TEST_NAME.test(dbName)) throw new ScriptRefusal('Refusing DDL on a database not named *_migrations_test');
     await client.query(`CREATE DATABASE "${dbName}"`);
   } finally {
     await client.end();
@@ -78,10 +96,10 @@ export async function dropDatabase(url: string): Promise<void> {
   const { client, dbName } = adminClient(url);
   await client.connect();
   try {
-    if (!MIGRATIONS_TEST_NAME.test(dbName)) throw new Error('Refusing DDL on a database not named *_migrations_test');
+    if (!MIGRATIONS_TEST_NAME.test(dbName)) throw new ScriptRefusal('Refusing DDL on a database not named *_migrations_test');
     await client.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
     const { rowCount } = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName]);
-    if (rowCount) throw new Error('the throwaway migrations database is still there after the drop');
+    if (rowCount) throw new ScriptRefusal('the throwaway migrations database is still there after the drop');
   } finally {
     await client.end();
   }
@@ -104,7 +122,7 @@ export function migrationFiles(dir: string = MIGRATIONS_DIR): { tag: string; sta
 /** Applies the files in order, one transaction per file. */
 export async function applyMigrations(client: pg.Client, dir: string = MIGRATIONS_DIR): Promise<void> {
   const [{ db }] = (await client.query<{ db: string }>('SELECT current_database() AS db')).rows;
-  if (!/_migrations_test$/.test(db)) throw new Error('Refusing to apply migrations outside a _migrations_test database');
+  if (!/_migrations_test$/.test(db)) throw new ScriptRefusal('Refusing to apply migrations outside a _migrations_test database');
   for (const file of migrationFiles(dir)) {
     await client.query('BEGIN');
     try {
@@ -112,7 +130,7 @@ export async function applyMigrations(client: pg.Client, dir: string = MIGRATION
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
-      throw new Error(`migration ${file.tag} failed: ${(err as Error).message}`);
+      throw new ScriptRefusal(`migration ${file.tag} failed (code ${errorCodeOf(err)})`);
     }
   }
 }
@@ -263,13 +281,13 @@ export function buildCompareSql(expectedRows: CatalogRow[]): string {
   const seen = new Set<string>();
   for (const r of rows) {
     if ([r.kind, r.table, r.name, r.definition].some((v) => v.includes(';'))) {
-      throw new Error(`a ";" in the catalog (${r.kind} ${r.table} ${r.name}) would split the statement`);
+      throw new ScriptRefusal(`a ";" in the catalog (${r.kind} ${r.table} ${r.name}) would split the statement`);
     }
     if ([r.kind, r.table, r.name, r.definition].some((v) => v.includes('$'))) {
-      throw new Error(`a "$" in the catalog (${r.kind} ${r.table} ${r.name}) could end the ${JSON_TAG} quote`);
+      throw new ScriptRefusal(`a "$" in the catalog (${r.kind} ${r.table} ${r.name}) could end the ${JSON_TAG} quote`);
     }
     const k = JSON.stringify([r.kind, r.table, r.name]);
-    if (seen.has(k)) throw new Error(`two catalog rows for ${r.kind} ${r.table} ${r.name}`);
+    if (seen.has(k)) throw new ScriptRefusal(`two catalog rows for ${r.kind} ${r.table} ${r.name}`);
     seen.add(k);
   }
   return [
@@ -324,6 +342,12 @@ export async function catalogFromFiles(testUrl: string | undefined): Promise<Cat
 
 async function main(): Promise<void> {
   dotenv.config({ path: path.join(ROOT, '.env'), quiet: true });
+  // The guard's own texts name the host and database only, never the URL.
+  try {
+    assertTestDatabaseUrl(process.env.TEST_DATABASE_URL);
+  } catch (err) {
+    throw new ScriptRefusal((err as Error).message);
+  }
   const rows = await catalogFromFiles(process.env.TEST_DATABASE_URL);
   const sql = buildCompareSql(rows);
   fs.writeFileSync(COMPARE_SQL_PATH, sql);
@@ -333,7 +357,7 @@ async function main(): Promise<void> {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((err: unknown) => {
-    console.error((err as Error).message);
+    console.error(scriptErrorText(err));
     process.exit(1);
   });
 }
