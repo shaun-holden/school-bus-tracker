@@ -29,7 +29,7 @@ Read `docs/perf-security-checklist.md`. For every checklist line the diff touche
 - **Tier gating server-side** — features gated on `plan_type` must check server-side, not just in the React UI.
 - **Async/await mistakes** — missing `await`, unhandled promise rejections, `forEach` with async callbacks.
 - **Error handling** — try/catch around external API calls (Stripe, Firebase, DB). Errors logged with context, not swallowed.
-- **Schema changes** — any `shared/schema.ts` table change follows checklist section **M**. We use `npm run db:push` (no migration files), rehearsed on staging (`Postgres-cKuC`) first, until Q5 moves us to generated migrations. Destructive changes need the call-out, backup and rollback plan.
+- **Schema changes** — any `shared/schema.ts` table change follows checklist section **M**. Since Q5 every change is a SQL file in `migrations/` (`npm run db:generate`, never hand-edited; a `--custom` file for functions and triggers), with `scripts/schema-compare.sql` rebuilt and a `migration-safety` PASS; DeShaun applies a release SQL by hand, staging (`Postgres-cKuC`) first, production in its own release after a backup, never `migrate` or `push` on production. A `schema.ts` change without a new migration file is a FAIL. Destructive changes need the call-out, backup and rollback plan.
 
 ### 3. STACK-SPECIFIC RISKS (warn)
 - **Capacitor**: native API calls without `Capacitor.isNativePlatform()` guard will break the web preview.
