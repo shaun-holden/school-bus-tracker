@@ -96,6 +96,10 @@ describe('Q492: a chat loads its newest 200 messages', () => {
   });
 
   it("a company-B message between the same two people doesn't show (deleting the companyId condition turns this red)", async () => {
+    // Q536 (X-3): the foreign row is really there, so "not shown" means filtered out.
+    const seeded = await h.db.select().from(directMessages).where(eq(directMessages.content, 'Q492 company B'));
+    expect(seeded).toHaveLength(1);
+    expect(seeded[0]).toMatchObject({ senderId: h.ids.parentA, recipientId: h.ids.driverA, companyId: h.ids.companyB });
     const res = await driverA.get(`/api/messages/conversation/${h.ids.parentA}`);
     const body = res.body as Row[];
     expect(body.map((m) => m.content)).not.toContain('Q492 company B');
