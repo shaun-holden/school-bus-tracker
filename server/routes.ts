@@ -6468,8 +6468,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (scope === null) {
         return res.status(400).json({ message: "No company assigned" });
       }
-      const buses = await storage.getAllBuses(scope);
-      const driverBus = buses.find(bus => bus.driverId === userId);
+      // Q479: the driver's own bus, not the whole fleet (as since Q462).
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
 
       if (!driverBus) {
         return res.status(400).json({ message: "No bus assigned to you. Please check in first." });
@@ -6517,8 +6517,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Find the bus assigned to this driver (scoped to their company).
       const scope = companyScope(user);
       if (scope === null) return res.json(null);
-      const buses = await storage.getAllBuses(scope);
-      const driverBus = buses.find(bus => bus.driverId === userId);
+      // Q479: the driver's own bus, not the whole fleet (as since Q462).
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
 
       res.json(driverBus || null);
     } catch (error) {
@@ -6580,8 +6580,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (scope === null) {
         return res.status(400).json({ message: "No company assigned" });
       }
-      const buses = await storage.getAllBuses(scope);
-      const driverBus = buses.find(bus => bus.driverId === userId);
+      // Q479: the driver's own bus, not the whole fleet (as since Q462).
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
 
       if (!driverBus) {
         return res.status(400).json({ message: "No bus assigned. Please check in first." });

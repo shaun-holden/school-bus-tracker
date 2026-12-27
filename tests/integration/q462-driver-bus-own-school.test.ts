@@ -100,7 +100,7 @@ describe('Q462 a driver on another school\'s bus (bad data) never reaches it', (
 });
 
 describe('Q462 which bus the lookup finds', () => {
-  it('driverA on both A\'s and B\'s bus → GET /api/buses gives A\'s bus only (red if the school\'s own bus stops winning, or the companyId filter is dropped)', async () => {
+  it('driverA on both A\'s and B\'s bus → GET /api/buses gives A\'s bus only, never B\'s (red if the companyId filter is dropped from getBusByDriverId; own-bus-wins is in q479)', async () => {
     await h.db.update(buses).set({ driverId: h.ids.driverA }).where(inArray(buses.id, [h.ids.busA, h.ids.busB]));
     const res = await driverA.get('/api/buses');
     expect(res.status).toBe(200);
