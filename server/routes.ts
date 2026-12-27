@@ -2113,6 +2113,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
+      // Q470: a parent gets [] before any route is read, like GET /api/buses
+      // (Q390). No parent screen reads this list; parents see their child's
+      // route through /api/parent/children-buses. A plain role check:
+      // isParentRole also counts master_admin, who keeps the list.
+      if (user.role === 'parent') {
+        return res.json([]);
+      }
+
       let routes;
       if (user.role === 'driver') {
         routes = await storage.getRoutesByDriverId(userId);
