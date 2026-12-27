@@ -5596,9 +5596,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const companyId = user.companyId || '';
 
       if (isAdminRole(user.role)) {
-        notifications = await storage.getSystemNotificationsForAdmin(companyId);
+        notifications = await storage.getSystemNotificationsForAdmin(companyId, PARENT_NOTICE_LIST_CAP);
       } else if (user.role === 'driver') {
-        notifications = await storage.getSystemNotificationsForDriver(userId, companyId);
+        notifications = await storage.getSystemNotificationsForDriver(userId, companyId, PARENT_NOTICE_LIST_CAP);
       } else if (user.role === 'parent') {
         notifications = await storage.getSystemNotificationsForParent(userId, user.companyId ?? null);
       }

@@ -472,8 +472,8 @@ export interface IStorage {
   createSystemNotification(notification: InsertSystemNotification): Promise<SystemNotification>;
   createSystemNotifications(rows: InsertSystemNotification[]): Promise<SystemNotification[]>;
   getParentRecipientsForRouteEvent(companyId: string, routeId: string, opts: { schoolId?: string; stopId?: string; studentIds?: string[] }): Promise<Array<{ parentId: string; studentId: string; firstName: string }>>;
-  getSystemNotificationsForAdmin(companyId: string): Promise<SystemNotification[]>;
-  getSystemNotificationsForDriver(driverId: string, companyId: string): Promise<SystemNotification[]>;
+  getSystemNotificationsForAdmin(companyId: string, limit?: number): Promise<SystemNotification[]>;
+  getSystemNotificationsForDriver(driverId: string, companyId: string, limit?: number): Promise<SystemNotification[]>;
   getSystemNotificationsForParent(parentId: string, companyId: string | null, limit?: number): Promise<SystemNotification[]>;
   isSystemNotificationVisibleToParent(id: string, parentId: string, companyId: string | null): Promise<boolean>;
   markParentOwnSystemNotificationsRead(parentId: string, companyId: string | null): Promise<number>;
@@ -2381,24 +2381,32 @@ export class DatabaseStorage implements IStorage {
       });
   }
 
+  // Q475: one count query. The same visibility rule as getNotificationsForParent
+  // (parentNotificationWhere) and the same read table: a row counts unless THIS
+  // parent has a notification_reads row for it.
   async getUnreadCountForParent(parentId: string): Promise<number> {
-    const notifications = await this.getNotificationsForParent(parentId);
-    const notificationIds = notifications.map(n => n.id);
-    
-    if (notificationIds.length === 0) return 0;
-    
-    const readNotifications = await db
-      .select({ notificationId: notificationReads.notificationId })
-      .from(notificationReads)
+    const where = await this.parentNotificationWhere(parentId);
+    if (!where) return 0;
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(parentNotifications)
       .where(
         and(
-          eq(notificationReads.parentId, parentId),
-          sql`${notificationReads.notificationId} IN (${sql.join(notificationIds.map(id => sql`${id}`), sql`, `)})`
+          where,
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(notificationReads)
+              .where(
+                and(
+                  eq(notificationReads.notificationId, parentNotifications.id),
+                  eq(notificationReads.parentId, parentId)
+                )
+              )
+          )
         )
       );
-    
-    const readIds = new Set(readNotifications.map(r => r.notificationId));
-    return notificationIds.filter(id => !readIds.has(id)).length;
+    return Number(row?.count ?? 0);
   }
 
   async getNotificationById(id: string): Promise<ParentNotification | undefined> {
@@ -3057,31 +3065,54 @@ export class DatabaseStorage implements IStorage {
       conditions.push(eq(directMessages.companyId, companyId));
     }
 
-    const allMessages = await db
-      .select()
+    // Q477 (LEAK-6): the database picks each chat's newest message and counts
+    // the unread ones; the whole history is never loaded. Two queries, plus the
+    // one users query. A chat is the pair of people (every row here has this
+    // person on one side), keyed without a bound parameter so DISTINCT ON and
+    // ORDER BY are the same expressions.
+    const pairLow = sql`LEAST(${directMessages.senderId}, ${directMessages.recipientId})`;
+    const pairHigh = sql`GREATEST(${directMessages.senderId}, ${directMessages.recipientId})`;
+
+    // 1. The newest message of each chat. Ties on the time are broken by id, so
+    //    the pick is fixed (NULL times sort first under DESC, as before).
+    const newestRows = await db
+      .selectDistinctOn([pairLow, pairHigh], {
+        senderId: directMessages.senderId,
+        recipientId: directMessages.recipientId,
+        id: directMessages.id,
+        content: directMessages.content,
+        createdAt: directMessages.createdAt,
+      })
       .from(directMessages)
       .where(and(...conditions))
-      .orderBy(desc(directMessages.createdAt));
+      .orderBy(pairLow, pairHigh, desc(directMessages.createdAt), desc(directMessages.id));
+    const lastMessages = newestRows.map((m) => ({
+      ...m,
+      otherUserId: m.senderId === userId ? m.recipientId : m.senderId,
+    }));
 
-    const conversationsMap = new Map<string, { messages: DirectMessage[]; otherUserId: string }>();
-
-    for (const msg of allMessages) {
-      const otherUserId = msg.senderId === userId ? msg.recipientId : msg.senderId;
-      if (!conversationsMap.has(otherUserId)) {
-        conversationsMap.set(otherUserId, { messages: [], otherUserId });
-      }
-      conversationsMap.get(otherUserId)!.messages.push(msg);
-    }
+    // 2. Unread per chat: messages TO this person not marked read (NULL counts
+    //    as unread, as `!m.isRead` did), with the same filter.
+    const unreadRows = await db
+      .select({ otherUserId: directMessages.senderId, count: sql<number>`count(*)::int` })
+      .from(directMessages)
+      .where(and(...conditions, eq(directMessages.recipientId, userId), sql`${directMessages.isRead} IS NOT TRUE`))
+      .groupBy(directMessages.senderId);
+    const unreadByOther = new Map(unreadRows.map((r) => [r.otherUserId, Number(r.count)]));
 
     const conversations: { recipientId: string; recipientName: string; lastMessage: string; unreadCount: number; lastMessageAt: Date }[] = [];
 
     // Q379 (LEAK-6): every other user in ONE query, not one getUser per chat.
-    const otherUsers = await this.getUsersByIds(Array.from(conversationsMap.keys()));
+    const otherUsers = await this.getUsersByIds(lastMessages.map((m) => m.otherUserId));
     const otherUserById = new Map(otherUsers.map((u) => [u.id, u]));
 
-    for (const [otherUserId, data] of conversationsMap) {
-      const lastMsg = data.messages[0];
-      const unreadCount = data.messages.filter(m => m.recipientId === userId && !m.isRead).length;
+    // Newest chat first; equal times by the last message's id (fixed order).
+    lastMessages.sort((a, b) =>
+      (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+
+    for (const lastMsg of lastMessages) {
+      const otherUserId = lastMsg.otherUserId;
+      const unreadCount = unreadByOther.get(otherUserId) ?? 0;
       
       const otherUser = otherUserById.get(otherUserId);
       // Never expose an email; a master admin always shows as "School staff".
@@ -3692,20 +3723,23 @@ export class DatabaseStorage implements IStorage {
     return out;
   }
 
-  async getSystemNotificationsForAdmin(companyId: string): Promise<SystemNotification[]> {
+  // Q475: an optional limit, newest first (like getSystemNotificationsForParent).
+  // Without it: every row, as before.
+  async getSystemNotificationsForAdmin(companyId: string, limit?: number): Promise<SystemNotification[]> {
     // Q88: admins never see the per-parent bus-event copies.
-    return await db
+    const query = db
       .select()
       .from(systemNotifications)
       .where(and(eq(systemNotifications.companyId, companyId), not(perParentCopySql)))
       .orderBy(desc(systemNotifications.createdAt));
+    return limit ? await query.limit(limit) : await query;
   }
 
-  async getSystemNotificationsForDriver(driverId: string, companyId: string): Promise<SystemNotification[]> {
+  async getSystemNotificationsForDriver(driverId: string, companyId: string, limit?: number): Promise<SystemNotification[]> {
     // Visibility rule: a row addressed to a specific recipient (recipientId set)
     // is visible only to that recipient. Broadcast rows (recipientId IS NULL)
     // match by role ('driver'/'all_drivers').
-    return await db
+    const query = db
       .select()
       .from(systemNotifications)
       .where(
@@ -3721,6 +3755,7 @@ export class DatabaseStorage implements IStorage {
         )
       )
       .orderBy(desc(systemNotifications.createdAt));
+    return limit ? await query.limit(limit) : await query;
   }
 
   // Q88: the ONE where-clause for the system notices a parent may see. The
