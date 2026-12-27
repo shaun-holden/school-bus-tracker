@@ -3056,31 +3056,54 @@ export class DatabaseStorage implements IStorage {
       conditions.push(eq(directMessages.companyId, companyId));
     }
 
-    const allMessages = await db
-      .select()
+    // Q477 (LEAK-6): the database picks each chat's newest message and counts
+    // the unread ones; the whole history is never loaded. Two queries, plus the
+    // one users query. A chat is the pair of people (every row here has this
+    // person on one side), keyed without a bound parameter so DISTINCT ON and
+    // ORDER BY are the same expressions.
+    const pairLow = sql`LEAST(${directMessages.senderId}, ${directMessages.recipientId})`;
+    const pairHigh = sql`GREATEST(${directMessages.senderId}, ${directMessages.recipientId})`;
+
+    // 1. The newest message of each chat. Ties on the time are broken by id, so
+    //    the pick is fixed (NULL times sort first under DESC, as before).
+    const newestRows = await db
+      .selectDistinctOn([pairLow, pairHigh], {
+        senderId: directMessages.senderId,
+        recipientId: directMessages.recipientId,
+        id: directMessages.id,
+        content: directMessages.content,
+        createdAt: directMessages.createdAt,
+      })
       .from(directMessages)
       .where(and(...conditions))
-      .orderBy(desc(directMessages.createdAt));
+      .orderBy(pairLow, pairHigh, desc(directMessages.createdAt), desc(directMessages.id));
+    const lastMessages = newestRows.map((m) => ({
+      ...m,
+      otherUserId: m.senderId === userId ? m.recipientId : m.senderId,
+    }));
 
-    const conversationsMap = new Map<string, { messages: DirectMessage[]; otherUserId: string }>();
-
-    for (const msg of allMessages) {
-      const otherUserId = msg.senderId === userId ? msg.recipientId : msg.senderId;
-      if (!conversationsMap.has(otherUserId)) {
-        conversationsMap.set(otherUserId, { messages: [], otherUserId });
-      }
-      conversationsMap.get(otherUserId)!.messages.push(msg);
-    }
+    // 2. Unread per chat: messages TO this person not marked read (NULL counts
+    //    as unread, as `!m.isRead` did), with the same filter.
+    const unreadRows = await db
+      .select({ otherUserId: directMessages.senderId, count: sql<number>`count(*)::int` })
+      .from(directMessages)
+      .where(and(...conditions, eq(directMessages.recipientId, userId), sql`${directMessages.isRead} IS NOT TRUE`))
+      .groupBy(directMessages.senderId);
+    const unreadByOther = new Map(unreadRows.map((r) => [r.otherUserId, Number(r.count)]));
 
     const conversations: { recipientId: string; recipientName: string; lastMessage: string; unreadCount: number; lastMessageAt: Date }[] = [];
 
     // Q379 (LEAK-6): every other user in ONE query, not one getUser per chat.
-    const otherUsers = await this.getUsersByIds(Array.from(conversationsMap.keys()));
+    const otherUsers = await this.getUsersByIds(lastMessages.map((m) => m.otherUserId));
     const otherUserById = new Map(otherUsers.map((u) => [u.id, u]));
 
-    for (const [otherUserId, data] of conversationsMap) {
-      const lastMsg = data.messages[0];
-      const unreadCount = data.messages.filter(m => m.recipientId === userId && !m.isRead).length;
+    // Newest chat first; equal times by the last message's id (fixed order).
+    lastMessages.sort((a, b) =>
+      (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+
+    for (const lastMsg of lastMessages) {
+      const otherUserId = lastMsg.otherUserId;
+      const unreadCount = unreadByOther.get(otherUserId) ?? 0;
       
       const otherUser = otherUserById.get(otherUserId);
       // Never expose an email; a master admin always shows as "School staff".
