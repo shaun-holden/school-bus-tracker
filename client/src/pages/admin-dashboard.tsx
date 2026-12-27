@@ -47,6 +47,7 @@ import { LinkCodeButton } from "@/components/admin/LinkCodeManager";
 import { ParentAccounts } from "@/components/admin/ParentAccounts";
 import { HelpCenter } from "@/components/shared/HelpCenter";
 import { RouteSkipsPanel } from "@/components/admin/RouteSkipsPanel";
+import { ReportedAbsences } from "@/components/admin/ReportedAbsences";
 import { GettingStarted, useGettingStartedData, requiredStepsDone, markTimezoneChecked, DEFAULT_TIMEZONE } from "@/components/admin/GettingStarted";
 
 // Form schema for adding buses
@@ -6345,6 +6346,7 @@ export default function AdminDashboard() {
           </TabsContent>
 
           <TabsContent value="attendance">
+            <ReportedAbsences />
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
