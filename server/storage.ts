@@ -472,8 +472,8 @@ export interface IStorage {
   createSystemNotification(notification: InsertSystemNotification): Promise<SystemNotification>;
   createSystemNotifications(rows: InsertSystemNotification[]): Promise<SystemNotification[]>;
   getParentRecipientsForRouteEvent(companyId: string, routeId: string, opts: { schoolId?: string; stopId?: string; studentIds?: string[] }): Promise<Array<{ parentId: string; studentId: string; firstName: string }>>;
-  getSystemNotificationsForAdmin(companyId: string): Promise<SystemNotification[]>;
-  getSystemNotificationsForDriver(driverId: string, companyId: string): Promise<SystemNotification[]>;
+  getSystemNotificationsForAdmin(companyId: string, limit?: number): Promise<SystemNotification[]>;
+  getSystemNotificationsForDriver(driverId: string, companyId: string, limit?: number): Promise<SystemNotification[]>;
   getSystemNotificationsForParent(parentId: string, companyId: string | null, limit?: number): Promise<SystemNotification[]>;
   isSystemNotificationVisibleToParent(id: string, parentId: string, companyId: string | null): Promise<boolean>;
   markParentOwnSystemNotificationsRead(parentId: string, companyId: string | null): Promise<number>;
@@ -2372,24 +2372,32 @@ export class DatabaseStorage implements IStorage {
       });
   }
 
+  // Q475: one count query. The same visibility rule as getNotificationsForParent
+  // (parentNotificationWhere) and the same read table: a row counts unless THIS
+  // parent has a notification_reads row for it.
   async getUnreadCountForParent(parentId: string): Promise<number> {
-    const notifications = await this.getNotificationsForParent(parentId);
-    const notificationIds = notifications.map(n => n.id);
-    
-    if (notificationIds.length === 0) return 0;
-    
-    const readNotifications = await db
-      .select({ notificationId: notificationReads.notificationId })
-      .from(notificationReads)
+    const where = await this.parentNotificationWhere(parentId);
+    if (!where) return 0;
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(parentNotifications)
       .where(
         and(
-          eq(notificationReads.parentId, parentId),
-          sql`${notificationReads.notificationId} IN (${sql.join(notificationIds.map(id => sql`${id}`), sql`, `)})`
+          where,
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(notificationReads)
+              .where(
+                and(
+                  eq(notificationReads.notificationId, parentNotifications.id),
+                  eq(notificationReads.parentId, parentId)
+                )
+              )
+          )
         )
       );
-    
-    const readIds = new Set(readNotifications.map(r => r.notificationId));
-    return notificationIds.filter(id => !readIds.has(id)).length;
+    return Number(row?.count ?? 0);
   }
 
   async getNotificationById(id: string): Promise<ParentNotification | undefined> {
@@ -3683,20 +3691,23 @@ export class DatabaseStorage implements IStorage {
     return out;
   }
 
-  async getSystemNotificationsForAdmin(companyId: string): Promise<SystemNotification[]> {
+  // Q475: an optional limit, newest first (like getSystemNotificationsForParent).
+  // Without it: every row, as before.
+  async getSystemNotificationsForAdmin(companyId: string, limit?: number): Promise<SystemNotification[]> {
     // Q88: admins never see the per-parent bus-event copies.
-    return await db
+    const query = db
       .select()
       .from(systemNotifications)
       .where(and(eq(systemNotifications.companyId, companyId), not(perParentCopySql)))
       .orderBy(desc(systemNotifications.createdAt));
+    return limit ? await query.limit(limit) : await query;
   }
 
-  async getSystemNotificationsForDriver(driverId: string, companyId: string): Promise<SystemNotification[]> {
+  async getSystemNotificationsForDriver(driverId: string, companyId: string, limit?: number): Promise<SystemNotification[]> {
     // Visibility rule: a row addressed to a specific recipient (recipientId set)
     // is visible only to that recipient. Broadcast rows (recipientId IS NULL)
     // match by role ('driver'/'all_drivers').
-    return await db
+    const query = db
       .select()
       .from(systemNotifications)
       .where(
@@ -3712,6 +3723,7 @@ export class DatabaseStorage implements IStorage {
         )
       )
       .orderBy(desc(systemNotifications.createdAt));
+    return limit ? await query.limit(limit) : await query;
   }
 
   // Q88: the ONE where-clause for the system notices a parent may see. The
