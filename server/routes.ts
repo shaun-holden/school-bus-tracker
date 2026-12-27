@@ -2013,7 +2013,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Find the driver's current bus
-      const bus = await storage.getBusByDriverId(userId);
+      const bus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
       if (!bus) {
         return res.status(404).json({ message: "No assigned bus found" });
       }
@@ -2953,7 +2953,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // (parent, no role) gets [] (parents use /api/parent/children-buses).
       let buses;
       if (user.role === 'driver') {
-        const bus = await storage.getBusByDriverId(userId);
+        const bus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
         buses = bus ? [bus] : [];
       } else if (isAdminRole(user.role) || isMasterAdminUser(user)) {
         const scope = companyScope(user);
@@ -3108,7 +3108,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Find the bus assigned to this driver
-      const driverBus = await storage.getBusByDriverId(userId);
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
       if (!driverBus) {
         return res.status(404).json({ message: "No bus assigned to driver" });
       }
@@ -3180,7 +3180,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Find the bus assigned to this driver
-      const driverBus = await storage.getBusByDriverId(userId);
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
       if (!driverBus) {
         return res.status(404).json({ message: "No bus assigned to driver" });
       }
@@ -3581,7 +3581,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const shiftStartTime = user.dutyStartTime;
             const totalDurationMinutes = Math.floor((shiftEndTime.getTime() - shiftStartTime.getTime()) / (1000 * 60));
 
-            assignedBus = await storage.getBusByDriverId(userId);
+            assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
             const assignedRoute = user.assignedRouteId ? await storage.getRouteById(user.assignedRouteId) : null;
             // A route from another tenant (or with no company) never names this report.
             const routeOk = !!assignedRoute && !isOutsideCallerTenant(user, assignedRoute.companyId);
@@ -3664,7 +3664,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Reset everything when driver logs off
         try {
           // Get current bus assignment
-          const currentBus = await storage.getBusByDriverId(userId);
+          const currentBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
           
           // Unassign driver from bus
           if (currentBus) {
@@ -4568,7 +4568,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Update bus journey with arrive_school event
       try {
-        const assignedBus = await storage.getBusByDriverId(userId);
+        const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
         if (assignedBus) {
           const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
           if (todayJourney && !todayJourney.arriveSchoolAt) {
@@ -4664,7 +4664,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Update bus journey with depart_school event
       try {
-        const assignedBus = await storage.getBusByDriverId(userId);
+        const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
         if (assignedBus) {
           const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
           if (todayJourney && !todayJourney.departSchoolAt) {
@@ -4719,7 +4719,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - drivers only" });
       }
 
-      const assignedBus = await storage.getBusByDriverId(userId);
+      const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
       if (!assignedBus) return res.json(null);
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
@@ -4751,7 +4751,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
       }
 
-      const assignedBus = await storage.getBusByDriverId(userId);
+      const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
       if (!assignedBus) {
         return res.status(400).json({ message: "No bus assigned to driver" });
       }
@@ -6691,7 +6691,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure('start', 'no_company');
         return res.status(500).json({ message: "Failed to start the trip" });
       }
-      const bus = await storage.getBusByDriverId(user.id);
+      const bus = await storage.getBusByDriverId(user.id, user.companyId ?? undefined);
       const started = await storage.startTrip({
         companyId: route.companyId,
         driverId: user.id,

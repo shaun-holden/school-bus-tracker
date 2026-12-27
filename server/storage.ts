@@ -305,7 +305,7 @@ export interface IStorage {
   
   // Bus operations
   getAllBuses(companyId?: string): Promise<Bus[]>;
-  getBusByDriverId(driverId: string): Promise<Bus | undefined>;
+  getBusByDriverId(driverId: string, companyId?: string): Promise<Bus | undefined>;
   getBusByNumber(busNumber: string): Promise<Bus | undefined>;
   getBusById(id: string): Promise<Bus | undefined>;
   getBusByRouteId(routeId: string): Promise<Bus | undefined>;
@@ -1316,9 +1316,18 @@ export class DatabaseStorage implements IStorage {
       .orderBy(asc(buses.busNumber));
   }
 
-  async getBusByDriverId(driverId: string): Promise<Bus | undefined> {
-    const [bus] = await db.select().from(buses).where(eq(buses.driverId, driverId));
-    return bus;
+  async getBusByDriverId(driverId: string, companyId?: string): Promise<Bus | undefined> {
+    if (!companyId) {
+      const [bus] = await db.select().from(buses).where(eq(buses.driverId, driverId));
+      return bus;
+    }
+    // Q462: the caller's own school only, or a bus with no school (old rows);
+    // the school's own bus wins if both exist.
+    const rows = await db
+      .select()
+      .from(buses)
+      .where(and(eq(buses.driverId, driverId), or(eq(buses.companyId, companyId), isNull(buses.companyId))));
+    return rows.find((b) => b.companyId === companyId) ?? rows[0];
   }
 
   async getBusByNumber(busNumber: string): Promise<Bus | undefined> {
