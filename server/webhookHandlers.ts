@@ -268,16 +268,7 @@ export class WebhookHandlers {
     // the subscription's status now and store that. If the retrieve fails,
     // write nothing and rethrow, so Stripe sends the notice again (Q212).
     const subscriptionId = company.stripeSubscriptionId as string;
-    let liveStatus: string | null;
-    try {
-      const stripe = await getUncachableStripeClient();
-      const live: any = await stripe.subscriptions.retrieve(subscriptionId);
-      liveStatus = typeof live?.status === 'string' ? live.status : null;
-    } catch (err) {
-      const { type, code } = safeErrorFields(err);
-      console.error('[billing] subscription retrieve failed', { type, code, subscriptionId });
-      throw err;
-    }
+    const liveStatus = await WebhookHandlers.liveSubscriptionStatus(subscriptionId);
 
     // past_due or incomplete → past_due; unpaid → unpaid. Anything else
     // (active, trialing, canceled, unknown) writes nothing: a cancelled one is
@@ -296,14 +287,32 @@ export class WebhookHandlers {
 
     // Guarded: only while the row still has this subscription and is still
     // active or trialing, so a newer notice that landed meanwhile wins.
-    await db.update(companies).set({
+    const written = await db.update(companies).set({
       billingStatus: next,
       updatedAt: new Date(),
     }).where(and(
       eq(companies.id, company.id),
       eq(companies.stripeSubscriptionId, subscriptionId),
       inArray(companies.billingStatus, ['active', 'trialing']),
-    ));
+    )).returning({ id: companies.id });
+    if (written.length === 0) {
+      console.log('[billing] payment failed, row changed meanwhile, nothing written', { companyId: company.id });
+    }
+  }
+
+  // Q487/Q528: the subscription's status at Stripe now. If the retrieve
+  // fails, log the safe fields only and rethrow, so Stripe sends the notice
+  // again (Q212) and nothing is written.
+  private static async liveSubscriptionStatus(subscriptionId: string): Promise<string | null> {
+    try {
+      const stripe = await getUncachableStripeClient();
+      const live: any = await stripe.subscriptions.retrieve(subscriptionId);
+      return typeof live?.status === 'string' ? live.status : null;
+    } catch (err) {
+      const { type, code } = safeErrorFields(err);
+      console.error('[billing] subscription retrieve failed', { type, code, subscriptionId });
+      throw err;
+    }
   }
 
   private static async handleInvoicePaid(invoice: any) {
@@ -326,9 +335,38 @@ export class WebhookHandlers {
       return;
     }
 
-    await db.update(companies).set({
-      billingStatus: 'active',
+    // Q528: the notice may arrive after a newer payment has failed. Ask
+    // Stripe for the subscription's status now and store that.
+    const subscriptionId = company.stripeSubscriptionId as string;
+    const liveStatus = await WebhookHandlers.liveSubscriptionStatus(subscriptionId);
+
+    // active → active; trialing → trialing. Anything else (past_due, unpaid,
+    // incomplete, canceled, paused, unknown) writes nothing: the school still
+    // owes, or a cancel is left to its own notice, which also resets the plan.
+    const next = liveStatus === 'active' ? 'active'
+      : liveStatus === 'trialing' ? 'trialing'
+      : null;
+    if (next === null) {
+      console.log('[billing] invoice paid, live status kept', {
+        companyId: company.id,
+        invoiceId: invoice?.id ?? null,
+        liveStatus,
+      });
+      return;
+    }
+
+    // Guarded: only while the row still has this subscription and is still
+    // past_due or unpaid, so a newer notice that landed meanwhile wins.
+    const written = await db.update(companies).set({
+      billingStatus: next,
       updatedAt: new Date(),
-    }).where(eq(companies.id, company.id));
+    }).where(and(
+      eq(companies.id, company.id),
+      eq(companies.stripeSubscriptionId, subscriptionId),
+      inArray(companies.billingStatus, ['past_due', 'unpaid']),
+    )).returning({ id: companies.id });
+    if (written.length === 0) {
+      console.log('[billing] invoice paid, row changed meanwhile, nothing written', { companyId: company.id });
+    }
   }
 }

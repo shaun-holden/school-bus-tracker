@@ -285,6 +285,7 @@ describe('Q208 Stripe webhook keeps the stored subscription (log only)', () => {
   it('invoice.paid naming sub_X only in invoice.parent.subscription_details.subscription → active (red if only invoice.subscription is read)', async () => {
     await setA({ stripeCustomerId: 'cus_A', stripeSubscriptionId: 'sub_X', billingStatus: 'past_due' });
     expect((await getA()).billingStatus).toBe('past_due');
+    fake.subscriptionsRetrieve.mockResolvedValueOnce({ status: 'active', items: { data: [] } }); // Q528: Stripe's live status
     await WebhookHandlers.handleCustomLogic({
       type: 'invoice.paid',
       data: { object: { id: 'in_3', customer: 'cus_A', subscription: null, parent: { subscription_details: { subscription: 'sub_X' } } } },
