@@ -103,7 +103,7 @@ railway run --environment staging --service Postgres-cKuC sh -c 'DATABASE_URL="p
 
 The single quotes stop your terminal from expanding `$PGUSER`, `$PGPASSWORD` and `$PGDATABASE`. They reach `sh` unchanged and `railway run` fills them in with `Postgres-cKuC`'s own values, so the password stays out of your command line and shell history. The tunnel itself does print it, which is why step 2 sends the tunnel's output to `/dev/null`.
 
-**3b. After a reset only: put the trip-record locks back, before the seed.** Push can't make them (Q5). In the Railway Query tab for `Postgres-cKuC`, run the 5 statements of `migrations/0001_trip_record_locks.sql` as ONE all-or-nothing statement (inside a `DO` block, as the Q400 release did), with a read-only check before and after (4 triggers on `trips` and `trip_events`). Never on production, which has its locks.
+**3b. After a reset only: put the trip-record locks back, before the seed.** Push can't make them (Q5). In the Railway Query tab for `Postgres-cKuC`, run `scripts/trip-locks-after-reset.sql` one PART at a time, in order: PART 1 is a read-only check (0 triggers), PART 2 is ONE all-or-nothing `DO` statement (paste it whole, from `DO` to the final `END $;`) that holds the 5 statements of `migrations/0001_trip_record_locks.sql`, and PART 3 is a read-only check (4 triggers on `trips` and `trip_events`, all 4 switched on). Each PART says what to expect. Never on production, which has its locks.
 
 **If the database was empty,** restart the staging app service in the Railway dashboard now, so it creates the master admin from its `MASTER_ADMIN_EMAIL` / `MASTER_ADMIN_PASSWORD` on boot. Log in at https://school-bus-tracker-staging.up.railway.app as that master admin before you seed.
 
@@ -149,7 +149,7 @@ It exits 1 and writes nothing if any of these fail:
 
 The seed never reads `.env`. It prints only the DB host and name, never the URL or the password. All writes happen in one transaction that locks `companies` and re-checks first.
 
-**If the seed refuses because of a non-seed company on staging** (e.g. someone tested business signup), reset the staging DB (drop and recreate the schema in Railway, then `npm run db:push`, then the trip-record locks from step 3b) and reseed. **Never relax the guard.** If it refuses and you are not sure you're on staging, stop: you may be pointed at production.
+**If the seed refuses because of a non-seed company on staging** (e.g. someone tested business signup), reset the staging DB (drop and recreate the schema in Railway, then `npm run db:push`, then `scripts/trip-locks-after-reset.sql` as in step 3b) and reseed. **Never relax the guard.** If it refuses and you are not sure you're on staging, stop: you may be pointed at production.
 
 ## Seeded logins
 
