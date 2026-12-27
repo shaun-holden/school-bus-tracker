@@ -79,6 +79,10 @@ const REFUSED: Case[] = [
   { route: 'GET /api/route-skips', path: () => '/api/route-skips', guard: ADM, control: 'admin' },
   { route: 'GET /api/attendance', path: () => '/api/attendance', guard: ADM, control: 'admin' },
   { route: 'GET /api/buses', path: () => '/api/buses', refusal: 'empty', guard: 'the Q390 allow-list (a parent gets [])', control: 'admin' },
+  { route: 'GET /api/routes', path: () => '/api/routes', refusal: 'empty', guard: "Q470 user.role === 'parent' (a parent gets [])", control: 'admin' },
+  { route: 'GET /api/schools', path: () => '/api/schools', refusal: 'empty', guard: "Q503 user.role === 'parent' (a parent gets [])", control: 'admin' },
+  { route: 'GET /api/driver-names', path: () => '/api/driver-names', guard: "Q503 user?.role === 'parent'", control: 'driver' },
+  { route: 'GET /api/routes/:routeId/completed-stops', path: () => `/api/routes/${h.ids.routeA}/completed-stops`, guard: "Q503 user.role === 'parent'", control: 'driver' },
   { route: 'GET /api/gps-simulator', path: () => '/api/gps-simulator', guard: ADM, control: 'admin' },
   { route: 'GET /api/driver-tasks', path: () => '/api/driver-tasks', guard: ADM, control: 'admin' },
   { route: 'GET /api/driver-shift-reports', path: () => '/api/driver-shift-reports', guard: ADM, control: 'admin' },
@@ -155,6 +159,8 @@ const REFUSAL_TEXT: Record<string, string> = {
   'GET /api/check-in/waiting/:routeId': 'Only drivers can view waiting check-ins',
   'GET /api/company-users': 'Unauthorized',
   'GET /api/driver-profiles-checkin': 'Unauthorized - driver access required',
+  'GET /api/driver-names': 'Unauthorized - staff only',
+  'GET /api/routes/:routeId/completed-stops': 'Unauthorized - staff only',
   'GET /api/driver-route-schools': 'Unauthorized - drivers only',
   'GET /api/driver-route-stops': 'Unauthorized - drivers only',
   'GET /api/driver-route-students': 'Unauthorized - drivers only',
@@ -307,12 +313,9 @@ const COVERED: Record<string, string> = {
 };
 
 /** Open to a parent with no reason found in the code: see "Gaps found" in dev2-q452-report.md. */
-const GAPS: Record<string, string> = {
-  'GET /api/driver-names': "no role check: a parent gets every active driver's id and full name (only the driver dashboard uses it)",
-  'GET /api/routes': "a parent falls into the non-driver branch and gets the school's whole active route list (no parent screen uses it)",
-  'GET /api/schools': "companyScope only: a parent gets the school's whole school list (no parent screen uses it)",
-  'GET /api/routes/:routeId/completed-stops': "no role check: a parent reads today's completed stops of any route of the school (only the driver screens use it)",
-};
+// Q503: the four gaps found here (driver-names, routes, schools, completed-stops)
+// are closed (Q470, Q503) and moved to REFUSED; none is left.
+const GAPS: Record<string, string> = {};
 
 let agents: Record<Who | 'parent', Agent>;
 
@@ -400,6 +403,9 @@ describe('Q452 controls: a caller of the same school gets through each refused r
 
 describe('Q452 gaps (open to a parent with no reason found)', () => {
   for (const [route, why] of Object.entries(GAPS)) it.todo(`${route}: ${why} (Q452 report)`);
+  it('the gap count is 0 (Q503 closed the last four)', () => {
+    expect(Object.keys(GAPS)).toHaveLength(0);
+  });
 });
 
 describe('Q452 every route in server/routes.ts is sorted exactly once', () => {
