@@ -1386,6 +1386,25 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
   );
 }
 
+// Q482-choices-start
+// Q482 (DUP-15): the role choices the Team Members card offers, matching what
+// PATCH /api/users/:id/role accepts from the caller. An admin or a master may
+// pick any of the four. A Driver + Admin may only move a Parent or Driver
+// between Parent and Driver; for an Administrator or a Driver + Admin member
+// there is no dropdown (null), because the server refuses that change.
+const ROLE_CHOICES: { value: string; label: string }[] = [
+  { value: "parent", label: "Parent" },
+  { value: "driver", label: "Driver" },
+  { value: "admin", label: "Administrator" },
+  { value: "driver_admin", label: "Driver + Admin" },
+];
+function teamRoleChoices(callerRole: string | null | undefined, memberRole: string | null | undefined): { value: string; label: string }[] | null {
+  if (callerRole !== "driver_admin") return ROLE_CHOICES;
+  if (memberRole === "admin" || memberRole === "driver_admin") return null;
+  return ROLE_CHOICES.filter((c) => c.value === "parent" || c.value === "driver");
+}
+// Q482-choices-end
+
 export default function AdminDashboard() {
   const { toast } = useToast();
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -2960,7 +2979,8 @@ export default function AdminDashboard() {
 
   const { data: companyUsers } = useQuery({
     queryKey: ["/api/company-users"],
-    enabled: !!user && (user?.role === 'admin' || user?.role === 'master_admin'),
+    // Q482: a Driver + Admin reads the list too (the server allows it).
+    enabled: !!user && (user?.role === 'admin' || user?.role === 'master_admin' || user?.role === 'driver_admin'),
     retry: false,
   });
 
@@ -5819,6 +5839,9 @@ export default function AdminDashboard() {
                               ) : member.id === user?.id ? (
                                 // Q330: no dropdown on the caller's own row.
                                 <span className="text-sm text-gray-500" data-testid="text-own-role">You can't change your own role</span>
+                              ) : teamRoleChoices(user?.role, member.role) === null ? (
+                                // Q482: a Driver + Admin can't change an administrator's role.
+                                <span className="text-sm text-gray-500" data-testid="text-admin-only-role">Only an administrator can change this</span>
                               ) : (
                                 <Select
                                   value={member.role}
@@ -5832,10 +5855,9 @@ export default function AdminDashboard() {
                                     <SelectValue />
                                   </SelectTrigger>
                                   <SelectContent>
-                                    <SelectItem value="parent">Parent</SelectItem>
-                                    <SelectItem value="driver">Driver</SelectItem>
-                                    <SelectItem value="admin">Administrator</SelectItem>
-                                    <SelectItem value="driver_admin">Driver + Admin</SelectItem>
+                                    {(teamRoleChoices(user?.role, member.role) ?? []).map((choice) => (
+                                      <SelectItem key={choice.value} value={choice.value}>{choice.label}</SelectItem>
+                                    ))}
                                   </SelectContent>
                                 </Select>
                               )}
