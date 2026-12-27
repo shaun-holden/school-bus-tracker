@@ -93,7 +93,7 @@ describe('Fastfile staging guard: structure', () => {
   it('Q412: CI runs the Ruby guard tests — red if the step is removed', () => {
     const ci = fs.readFileSync(CI_PATH, 'utf8');
     expect(ci).toMatch(/^\s*run: ruby fastlane\/test\/guards_test\.rb\s*$/m);
-    expect(ci).toContain('uses: ruby/setup-ruby@v1');
+    expect(ci).toMatch(/uses: ruby\/setup-ruby@[0-9a-f]{40} # v1\./);
   });
 
   it('ensure_not_staging! calls ensure_no_staging_env! and both fail via guard_ui.user_error! — red if the env check or the hard failure is dropped', () => {
