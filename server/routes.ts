@@ -1290,6 +1290,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const user = await getCaller(req);
+      // Q503: a staff list; a parent is refused before any list is read. A
+      // plain role check: isParentRole also counts master_admin.
+      if (user?.role === 'parent') {
+        return res.status(403).json({ message: "Unauthorized - staff only" });
+      }
       if (!user || !user.companyId) {
         return res.status(400).json({ message: "No company associated with user" });
       }
@@ -2824,6 +2829,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user) {
         return res.status(404).json({ message: "User not found" });
       }
+      // Q503: a parent gets [] before any school is read, like GET /api/buses
+      // (Q390) and GET /api/routes (Q470). No parent screen reads this list.
+      if (user.role === 'parent') {
+        return res.json([]);
+      }
       const scope = companyScope(user);
       if (scope === null) return res.json([]);
       const schools = await storage.getAllSchools(scope);
@@ -3539,6 +3549,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updatedUser = await storage.updateDriverProfile(userId, processedData);
       res.json(updatedUser);
     } catch (error) {
+      // Q502: a body that fails updateDriverProfileSchema is the caller's
+      // mistake: 400 with the safe issues, as the other handlers here do.
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid profile data", details: safeIssues(error.issues) });
+      }
       console.error("Error updating driver profile:", errorCode(error));
       res.status(500).json({ message: "Failed to update driver profile" });
     }
@@ -7257,6 +7272,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await getCaller(req);
       if (!user) {
         return res.status(401).json({ message: "Unauthorized" });
+      }
+      // Q503: a staff list; a parent is refused before the route is read
+      // (parents use /api/parent/stop-progress).
+      if (user.role === 'parent') {
+        return res.status(403).json({ message: "Unauthorized - staff only" });
       }
       const { routeId } = req.params;
 
