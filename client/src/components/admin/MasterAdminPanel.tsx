@@ -609,12 +609,17 @@ export function MasterAdminPanel() {
         <AlertDialogContent data-testid="dialog-no-plan-warning">
           <AlertDialogHeader>
             <AlertDialogTitle>This school has no plan</AlertDialogTitle>
-            <AlertDialogDescription>
-              {noPlanTarget?.company.name} hasn't picked a plan or set up payment. If you continue, it can use the app without paying, and the app won't send it to the plans page.
+            {/* Q464: both paragraphs inside the one description, so screen readers read both. */}
+            <AlertDialogDescription asChild>
+              <div className="space-y-2">
+                <p>
+                  {noPlanTarget?.company.name} hasn't picked a plan or set up payment. If you continue, it can use the app without paying, and the app won't send it to the plans page.
+                </p>
+                <p>
+                  If it paid in the last few minutes, cancel, refresh this page and check Billing again.
+                </p>
+              </div>
             </AlertDialogDescription>
-            <p className="text-sm text-muted-foreground">
-              If it paid in the last few minutes, cancel, refresh this page and check Billing again.
-            </p>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel data-testid="button-no-plan-cancel">Cancel</AlertDialogCancel>

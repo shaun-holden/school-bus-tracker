@@ -45,7 +45,7 @@ describe("Q440b Calculate applies only to its own route", () => {
   });
 
   it("the finally still clears isCalculatingDuration", () => {
-    expect(calcFn()).toMatch(/\} finally \{\s*setIsCalculatingDuration\(false\);/);
+    expect(calcFn()).toMatch(/\} finally \{\s*if \(calcRunRef\.current === run\) setIsCalculatingDuration\(false\);/);
   });
 });
 
