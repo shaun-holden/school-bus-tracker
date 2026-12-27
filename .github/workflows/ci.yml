@@ -10,6 +10,10 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Q476: the job only reads the repo.
+permissions:
+  contents: read
+
 jobs:
   ci:
     runs-on: ubuntu-latest
