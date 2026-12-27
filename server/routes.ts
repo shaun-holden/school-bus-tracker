@@ -4507,7 +4507,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
       const tz = companyZone(company?.timezone);
-      const visits = await storage.getTodaysSchoolVisits(userId, tz);
+      // Q480: only the caller's own school's visits.
+      const visits = await storage.getTodaysSchoolVisits(userId, tz, user.companyId ?? undefined);
       res.json(visits);
     } catch (error) {
       console.error("Error fetching school visits:", errorCode(error));
@@ -6468,8 +6469,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (scope === null) {
         return res.status(400).json({ message: "No company assigned" });
       }
-      const buses = await storage.getAllBuses(scope);
-      const driverBus = buses.find(bus => bus.driverId === userId);
+      // Q479: the driver's own bus, not the whole fleet (as since Q462).
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
 
       if (!driverBus) {
         return res.status(400).json({ message: "No bus assigned to you. Please check in first." });
@@ -6517,8 +6518,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Find the bus assigned to this driver (scoped to their company).
       const scope = companyScope(user);
       if (scope === null) return res.json(null);
-      const buses = await storage.getAllBuses(scope);
-      const driverBus = buses.find(bus => bus.driverId === userId);
+      // Q479: the driver's own bus, not the whole fleet (as since Q462).
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
 
       res.json(driverBus || null);
     } catch (error) {
@@ -6580,8 +6581,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (scope === null) {
         return res.status(400).json({ message: "No company assigned" });
       }
-      const buses = await storage.getAllBuses(scope);
-      const driverBus = buses.find(bus => bus.driverId === userId);
+      // Q479: the driver's own bus, not the whole fleet (as since Q462).
+      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
 
       if (!driverBus) {
         return res.status(400).json({ message: "No bus assigned. Please check in first." });
@@ -7777,7 +7778,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (!userId) {
       return res.status(401).json({ message: "Unauthorized - no user ID" });
     }
-    const user = await storage.getUser(userId);
+    // Q480: a failed lookup answers 500 (never a hanging request) and never
+    // reaches next().
+    let user;
+    try {
+      user = await storage.getUser(userId);
+    } catch (error) {
+      console.error("Master admin check failed:", errorCode(error));
+      return res.status(500).json({ message: "Failed to check access" });
+    }
     if (!user || user.role !== 'master_admin') {
       return res.status(403).json({ message: "Forbidden - master admin access required" });
     }

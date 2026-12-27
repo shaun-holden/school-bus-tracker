@@ -344,7 +344,7 @@ export interface IStorage {
   recordSchoolArrival(driverId: string, schoolId: string, routeId: string, timezone: string, companyId: string | null, run: RunName): Promise<{ visit: SchoolVisit; created: boolean }>;
   getSchoolVisitById(id: string): Promise<SchoolVisit | undefined>;
   recordSchoolDeparture(visitId: string, timezone?: string): Promise<{ visit?: SchoolVisit; today: boolean; departed: boolean }>;
-  getTodaysSchoolVisits(driverId: string, timezone?: string): Promise<SchoolVisit[]>;
+  getTodaysSchoolVisits(driverId: string, timezone?: string, companyId?: string): Promise<SchoolVisit[]>;
 
   // Student attendance operations
   getTodaysStudentAttendance(driverId: string, routeId: string, timezone?: string): Promise<StudentAttendance[]>;
@@ -1896,7 +1896,7 @@ export class DatabaseStorage implements IStorage {
     return { visit, today: true, departed: false };
   }
 
-  async getTodaysSchoolVisits(driverId: string, timezone: string = 'UTC'): Promise<SchoolVisit[]> {
+  async getTodaysSchoolVisits(driverId: string, timezone: string = 'UTC', companyId?: string): Promise<SchoolVisit[]> {
     // "Today" is the calendar day in the caller's tenant zone — see
     // getAttendanceByDate for the same onLocalDay pattern. Plain
     // DATE(visit_date) compares in server-local (UTC on Railway), which
@@ -1907,7 +1907,9 @@ export class DatabaseStorage implements IStorage {
       .from(schoolVisits)
       .where(and(
         eq(schoolVisits.driverId, driverId),
-        onLocalDay(schoolVisits.visitDate, timezone, dateString)
+        onLocalDay(schoolVisits.visitDate, timezone, dateString),
+        // Q480: with a companyId, only that school's visits; without, as before.
+        companyId ? eq(schoolVisits.companyId, companyId) : undefined,
       ))
       .orderBy(asc(schoolVisits.visitDate));
     return visits;
