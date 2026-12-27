@@ -60,8 +60,10 @@ export default async function globalSetup() {
   await lockClient.query('CREATE SCHEMA public');
 
   // 3. Push shared/schema.ts. --force is safe only because the schema was just
-  //    emptied and the guard passed. Switch to `drizzle-kit migrate` once
-  //    migrations/ is generated.
+  //    emptied and the guard passed. Push stays here (Q5): resetDb truncates
+  //    every table and several test files delete trips, which the trip-record
+  //    locks in migrations/0001 would refuse. q5-migrations.test.ts builds its
+  //    own database from migrations/ instead.
   assertTestDatabaseUrl(testUrl);
   const push = spawnSync('npx', ['drizzle-kit', 'push', '--force'], {
     cwd: ROOT,

@@ -31,7 +31,7 @@ You are the backend builder for SchoolBusTracker. You execute approved plans fro
 
 - **Never hardcode secrets.** Stripe keys, webhook secrets, Firebase service account JSON — all from env vars. If a value is missing, fail loudly with a clear error message at startup.
 - **Stripe webhook handlers must verify the signature.** Use `stripe.webhooks.constructEvent` with the raw body. Never skip verification.
-- **Database migrations**: if the plan requires a schema change, generate the migration with `npm run db:generate` (or the project's equivalent — check `package.json`). Do not edit migration files by hand.
+- **Database migrations**: if the plan requires a schema change, generate the migration with `npm run db:generate`, then rebuild `scripts/schema-compare.sql` (`npx tsx scripts/build-schema-compare.ts`). Never edit a generated migration file by hand; only a `drizzle-kit generate --custom` file (functions, triggers) is written by hand.
 - **Idempotency for webhook handlers.** Stripe retries. Use the event ID to prevent double-processing.
 - **No raw SQL string interpolation.** Use Drizzle's query builder or parameterized queries. Always.
 - **Tier gating**: any new feature with subscription requirements must check `plan_type` server-side, not just client-side.
@@ -46,7 +46,7 @@ You are the backend builder for SchoolBusTracker. You execute approved plans fro
 ## After implementing
 
 1. Run `npm run build` and report the result.
-2. If a migration was generated, list the migration file path and remind the user to run it on Railway before deploy.
+2. If a migration was generated, list the migration file path. The next step is the `migration-safety` agent, then a release SQL that DeShaun applies by hand (staging first, production in its own release after a backup). Never run `migrate` or `push` on staging or production yourself.
 3. If new env vars are needed, list them explicitly.
 4. List the exact files you changed.
 5. End with:

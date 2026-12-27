@@ -13,7 +13,10 @@ Run from the repo root.
 - `npm run check:tests` — type-checks the test files with `tsconfig.tests.json`.
 - `npm test` — run the full vitest suite. CI (`.github/workflows/ci.yml`, workflow `CI`, job `ci`) runs on every push and pull request to `main`, `staging` and `production`: `npm ci`, the fastlane guard tests (Ruby), `npm run check`, `npm run check:tests`, `npm run build`, then `npm test` against a `postgres:17` service (`TEST_DATABASE_URL` → `sbt_ci_test`). A newer push to the same ref cancels the running job. Locally `npm test` needs Postgres 17 on port 5433 and `TEST_DATABASE_URL` (a local `*_test` DB) in `.env`; `npm run test:unit` runs without a DB.
 - `npm run test:watch`, `npm run test:coverage` — same runner, different modes.
-- `npm run db:push` — apply `shared/schema.ts` to Postgres via Drizzle Kit (requires `DATABASE_URL`).
+- `npm run db:generate` — write the next SQL file in `migrations/` from `shared/schema.ts` (offline, no `DATABASE_URL` needed).
+- `npm run db:push` — apply `shared/schema.ts` to Postgres via Drizzle Kit (requires `DATABASE_URL`). For local databases and a staging reset only, never production.
+
+**Database changes (Q5).** Change `shared/schema.ts` → `npm run db:generate` (a generated file is never hand-edited; functions and triggers go in a `drizzle-kit generate --custom` file) → rebuild `scripts/schema-compare.sql` with `npx tsx scripts/build-schema-compare.ts` → the `migration-safety` agent gives PASS → DeShaun applies a release SQL by hand in the Railway Query tab (read-only check, one all-or-nothing statement, read-only check): staging first, production in its own release after a backup. Never `migrate` or `push` on production. `schema-compare.sql` (one read-only statement) gives 0 rows when a database matches the files. The test database stays on push; `tests/integration/q5-migrations.test.ts` checks the files.
 
 Run a single test file: `npx vitest run tests/tenant.test.ts`
 Filter by name: `npx vitest run -t "pattern"`
