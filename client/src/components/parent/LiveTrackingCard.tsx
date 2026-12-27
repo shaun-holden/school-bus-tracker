@@ -76,7 +76,7 @@ export default function LiveTrackingCard() {
 
   const { data: checkInStatuses = [] } = useQuery<CheckInStatus[]>({
     queryKey: ['/api/check-in/status'],
-    // Owner of this key's interval; BluetoothCheckIn and StudentStatusCard only read it.
+    // Owner of this key's interval; StudentStatusCard only reads it.
     refetchInterval: 15000,
   });
 

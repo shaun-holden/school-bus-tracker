@@ -10,7 +10,6 @@ import { LinkCodeEntry } from "@/components/parent/LinkCodeEntry";
 import { MessagingPortal } from "@/components/shared/MessagingPortal";
 import { HelpCenter } from "@/components/shared/HelpCenter";
 import { RouteSkipBanner } from "@/components/parent/RouteSkipBanner";
-import { BluetoothCheckIn } from "@/components/parent/BluetoothCheckIn";
 import { NotificationCenter } from "@/components/parent/NotificationCenter";
 import { PushPermissionCard } from "@/components/shared/PushPermissionCard";
 import { useQuery } from "@tanstack/react-query";
@@ -172,11 +171,7 @@ export default function ParentDashboard() {
         <RouteSkipBanner />
 
         <LiveTrackingCard />
-        
-        {Array.isArray(students) && students.length > 0 && (
-          <BluetoothCheckIn students={students as any[]} />
-        )}
-        
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
           {Array.isArray(students) && (students as any[]).map((student) => (
             <StudentStatusCard key={student.id} student={student} />
