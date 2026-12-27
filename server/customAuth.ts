@@ -123,6 +123,13 @@ export async function comparePasswords(supplied: string, stored: string): Promis
   return bcrypt.compare(supplied, stored);
 }
 
+// Q469/Q500: an unknown email and an account with no password row still run one
+// comparison, against this dummy hash of the same cost as real ones, so every
+// failed sign-in takes about as long. Made at start-up from a random value: no
+// real hash and no secret in the source.
+const DUMMY_PASSWORD_HASH: Promise<string> = hashPassword(crypto.randomBytes(32).toString("hex"));
+DUMMY_PASSWORD_HASH.catch(() => {});
+
 export function getSession() {
   const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
   const PgStore = connectPg(session);
@@ -185,13 +192,12 @@ export async function setupCustomAuth(app: Express) {
       async (email, password, done) => {
         try {
           const user = await storage.getUserByEmail(email);
-          if (!user) {
+          const credentials = user ? await storage.getPasswordCredentials(user.id) : undefined;
+          // Q469/Q500: an unknown email and an account with no password row get
+          // the same answer as a wrong password, after the same one comparison.
+          if (!user || !credentials) {
+            await comparePasswords(password, await DUMMY_PASSWORD_HASH);
             return done(null, false, { message: 'Invalid email or password' });
-          }
-
-          const credentials = await storage.getPasswordCredentials(user.id);
-          if (!credentials) {
-            return done(null, false, { message: 'Password login not enabled for this account' });
           }
 
           const isValid = await comparePasswords(password, credentials.passwordHash);

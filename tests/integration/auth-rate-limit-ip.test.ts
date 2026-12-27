@@ -6,7 +6,8 @@
 // `ipFailures` counts every login response >= 400 in this file, because
 // loginIpLimiter (skipSuccessfulRequests) counts exactly those, including a
 // 429 that loginLimiter answers after loginIpLimiter has run.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import bcrypt from 'bcryptjs';
 import { useIntegrationHarness } from './harness';
 import { EMAILS, SEED_PASSWORD } from './seed';
 
@@ -38,16 +39,25 @@ describe('login and forgot-password do not share a counter (Q25)', () => {
 describe('IP-wide backstop on failed logins (Q25)', () => {
   it('failed logins across many different emails from one IP: the 101st is 429 (red if loginIpLimiter is removed from the login route)', async () => {
     // Distinct emails, so the per-email loginLimiter never fires here.
-    let n = 0;
-    while (ipFailures < IP_BACKSTOP) {
-      n += 1;
-      const res = await login(`spray-${n}@sbt.test`, 'wrong-password');
-      expect(res.status, `failed login #${ipFailures} from this IP`).toBe(401);
-    }
-    expect(ipFailures).toBe(IP_BACKSTOP);
+    // Q500: each unknown email now runs one password comparison at the real
+    // cost (one answer for every failed try). This case tests the limit, not
+    // the hashing, so the comparison answers false at once here, and is put
+    // back afterwards.
+    const compare = vi.spyOn(bcrypt, 'compare').mockImplementation((async () => false) as any);
+    try {
+      let n = 0;
+      while (ipFailures < IP_BACKSTOP) {
+        n += 1;
+        const res = await login(`spray-${n}@sbt.test`, 'wrong-password');
+        expect(res.status, `failed login #${ipFailures} from this IP`).toBe(401);
+      }
+      expect(ipFailures).toBe(IP_BACKSTOP);
 
-    const last = await login(`spray-${n + 1}@sbt.test`, 'wrong-password');
-    expect(last.status).toBe(429);
-    expect(last.body).toEqual(TOO_MANY);
+      const last = await login(`spray-${n + 1}@sbt.test`, 'wrong-password');
+      expect(last.status).toBe(429);
+      expect(last.body).toEqual(TOO_MANY);
+    } finally {
+      compare.mockRestore();
+    }
   }, 60000);
 });
