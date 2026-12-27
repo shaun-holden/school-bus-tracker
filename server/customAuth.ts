@@ -13,7 +13,7 @@ import { db } from "./db";
 import { User, users, companies } from "@shared/schema";
 import { sessionDecision, isCompanyGateAllowed } from "./authGate";
 import { hashToken } from "./tokenHash";
-import { sendPasswordResetEmail } from "./emailService";
+import { sendPasswordResetEmail, sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { errorCode, pgError } from "./dbErrors";
 import { appBaseUrl } from "./appUrl";
 import { safeIssues } from "./zodIssues";
@@ -68,6 +68,12 @@ export const registerLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
 });
+
+// Q484: staff a forgot-password request answers with a fresh invite (while
+// they have no password row yet): driver, admin or driver_admin with a company.
+function isInvitableStaff(user: User): user is User & { companyId: string } {
+  return (user.role === 'driver' || user.role === 'admin' || user.role === 'driver_admin') && !!user.companyId;
+}
 
 // Q493: hashToken lives in ./tokenHash (one copy for every token hash).
 
@@ -486,30 +492,52 @@ export async function setupCustomAuth(app: Express) {
         let tokenSet = false;
         try {
           let credentials = await storage.getPasswordCredentials(user.id);
-          if (!credentials) {
-            const tempHash = await hashPassword(crypto.randomBytes(32).toString('hex'));
-            await storage.createPasswordCredentials(user.id, tempHash);
-            credentials = await storage.getPasswordCredentials(user.id);
+          // Q484 (SC-9): invited staff (driver, admin, driver_admin) with a
+          // company and no password yet get a fresh 24-hour invite, the same as
+          // the office's invite handlers in routes.ts send, instead of a throwaway
+          // password. No password row and no reset token are made, so the invite
+          // stays usable and the office can still resend it. A failed send goes
+          // through the one mail-failure log line below (Q254 { name, message });
+          // there is no reset token to clear.
+          let result: { success: boolean; error?: unknown };
+          if (!credentials && isInvitableStaff(user)) {
+            const company = await storage.getCompanyById(user.companyId);
+            const companyName = company?.name || "School Bus Service";
+            const inviteToken = crypto.randomBytes(32).toString('hex');
+            const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+            const toEmail = user.email || email;
+            await storage.createDriverInvitation(user.id, toEmail, user.companyId, hashToken(inviteToken), expiresAt);
+            const setupUrl = `${appBaseUrl()}/driver/password-setup?token=${inviteToken}`;
+            const name = `${user.firstName || ''} ${user.lastName || ''}`.trim();
+            result = user.role === 'driver'
+              ? await sendDriverInvitationEmail(toEmail, name || 'Driver', companyName, setupUrl)
+              : await sendEmployeeInvitationEmail(toEmail, name, user.role, companyName, setupUrl);
+          } else {
+            if (!credentials) {
+              const tempHash = await hashPassword(crypto.randomBytes(32).toString('hex'));
+              await storage.createPasswordCredentials(user.id, tempHash);
+              credentials = await storage.getPasswordCredentials(user.id);
+            }
+            if (!credentials) return;
+
+            const resetToken = crypto.randomBytes(32).toString('hex');
+            const hashedToken = hashToken(resetToken);
+            const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+            await storage.setPasswordResetToken(user.id, hashedToken, expiresAt);
+            tokenSet = true;
+
+            const baseUrl = appBaseUrl();
+            const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
+
+            result = await sendPasswordResetEmail(email, resetToken, resetUrl);
           }
-          if (!credentials) return;
-
-          const resetToken = crypto.randomBytes(32).toString('hex');
-          const hashedToken = hashToken(resetToken);
-          const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
-          await storage.setPasswordResetToken(user.id, hashedToken, expiresAt);
-          tokenSet = true;
-
-          const baseUrl = appBaseUrl();
-          const resetUrl = `${baseUrl}/reset-password?token=${resetToken}`;
-
-          const result = await sendPasswordResetEmail(email, resetToken, resetUrl);
 
           if (!result.success) {
             // Name and message only: never the whole error (it can carry the address) or the email.
             const err = result.error as { name?: unknown; message?: unknown } | undefined;
             console.error("Failed to send reset email", { name: err?.name, message: err?.message });
-            await storage.clearPasswordResetToken(user.id);
+            if (tokenSet) await storage.clearPasswordResetToken(user.id);
           }
         } catch (e) {
           console.error("Forgot-password background work failed", pgError(e)?.code ?? (e instanceof Error ? e.name : typeof e));
