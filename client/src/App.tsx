@@ -38,6 +38,7 @@ import PrivacyPolicy from "@/pages/privacy";
 import Support from "@/pages/support";
 import DeleteAccount from "@/pages/delete-account";
 import AccountPage from "@/pages/account";
+import { isOfficeRole } from "@/lib/roles";
 
 // Q92: attach the native push-tap listener before React mounts (native only).
 initPushTap();
@@ -236,8 +237,8 @@ function Router() {
           {user?.role === 'parent' && <Route path="/parent" component={ParentDashboard} />}
           {user?.role === 'parent' && <Route path="/parent/notifications" component={ParentNotifications} />}
           {user?.role === 'driver' && <Route path="/" component={DriverDashboard} />}
-          {(user?.role === 'admin' || user?.role === 'driver_admin') && !isCompanyActive && <Route path="/" component={PendingCompanyGate} />}
-          {(user?.role === 'master_admin' || ((user?.role === 'admin' || user?.role === 'driver_admin') && isCompanyActive)) && <Route path="/" component={AdminDashboard} />}
+          {isOfficeRole(user?.role) && !isCompanyActive && <Route path="/" component={PendingCompanyGate} />}
+          {(user?.role === 'master_admin' || (isOfficeRole(user?.role) && isCompanyActive)) && <Route path="/" component={AdminDashboard} />}
           {/* Master admin can view any dashboard */}
           {user?.role === 'master_admin' && <Route path="/driver" component={DriverDashboard} />}
           {/* Q294: a Driver + Admin of an active school also has the driver view */}

@@ -50,7 +50,7 @@ describe('H3 sessionDecision at login (LocalStrategy `if (sessionDecision(user, 
   it("H3 admin of a suspended company gets 401 at POST /api/auth/login (red if the LocalStrategy `sessionDecision(user, company) === 'reject'` check is removed)", async () => {
     const res = await h.loginAttempt(EMAILS.adminD);
     expect(res.status).toBe(401);
-    expect(res.body).toEqual({ message: DEACTIVATED });
+    expect(res.body).toEqual({ message: "Your school's account isn't active. Please contact support@schoolbustracker.org." });
   });
 
   it("H3 an archived driver (isActive false) gets 401 at POST /api/auth/login (red if the LocalStrategy `sessionDecision(user, company) === 'reject'` check is removed)", async () => {

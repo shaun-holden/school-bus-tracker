@@ -1,3 +1,5 @@
+import { isStaffDriverRole } from "./roles";
+
 // Pure helpers for native push (T2). No imports from Capacitor or React, so
 // they run in plain unit tests.
 
@@ -71,7 +73,7 @@ type PushUser = { role?: string | null; _masterAdminImpersonating?: boolean } | 
 function isPushRole(user: PushUser): boolean {
   if (!user) return false;
   if (user._masterAdminImpersonating === true) return false;
-  return user.role === "parent" || user.role === "driver" || user.role === "driver_admin";
+  return user.role === "parent" || isStaffDriverRole(user.role);
 }
 
 /** Only a parent, driver or Driver + Admin (never an impersonating master) on a native app gets push. */
@@ -90,6 +92,6 @@ export function backButtonAction(canGoBack: boolean, path?: string, role?: strin
   // Q384: on the driver screen, back never leaves it (that would stop location
   // sending); it minimises instead. Exact match: /driver/password-setup keeps back.
   // Q384b (decision D): only for a driver or a Driver + Admin; anyone else follows the normal rule.
-  if (path === "/driver" && (role === "driver" || role === "driver_admin")) return "minimize";
+  if (path === "/driver" && isStaffDriverRole(role)) return "minimize";
   return canGoBack ? "back" : "minimize";
 }
