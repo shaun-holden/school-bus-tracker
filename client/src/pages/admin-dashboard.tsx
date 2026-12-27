@@ -1428,7 +1428,7 @@ export default function AdminDashboard() {
   const [activeTab, setActiveTab] = useState("fleet");
   const [calculatedDuration, setCalculatedDuration] = useState<number>(0);
   const [isCalculatingDuration, setIsCalculatingDuration] = useState(false);
-  // Q440: the edit-route dialog's calculated duration, not saved until Save
+  // Q440: the edit-route dialog's calculated duration, not saved until Update Route
   // (calculatedDuration belongs to the create-route dialog).
   const [editDuration, setEditDuration] = useState<number | null>(null);
   useEffect(() => {
@@ -1439,6 +1439,15 @@ export default function AdminDashboard() {
   const editingRouteIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isEditRouteDialogOpen) editingRouteIdRef.current = null;
+  }, [isEditRouteDialogOpen]);
+  // Q465: each Calculate run gets a number; only the newest one may turn the
+  // spinner off. Closing the dialog ends the spinner and retires any run.
+  const calcRunRef = useRef(0);
+  useEffect(() => {
+    if (!isEditRouteDialogOpen) {
+      calcRunRef.current += 1;
+      setIsCalculatingDuration(false);
+    }
   }, [isEditRouteDialogOpen]);
   const [selectedSchoolForRoute, setSelectedSchoolForRoute] = useState<string>("");
   const [addSchoolToCurrentRoute, setAddSchoolToCurrentRoute] = useState(false);
@@ -1514,6 +1523,7 @@ export default function AdminDashboard() {
 
   // Calculate route duration from actual addresses
   const calculateRouteDurationFromStops = async (routeId: string) => {
+    const run = ++calcRunRef.current;
     try {
       setIsCalculatingDuration(true);
 
@@ -1541,15 +1551,18 @@ export default function AdminDashboard() {
       }
 
       if (routeData.length < 2) {
-        toast({
-          title: "Info",
-          description: `Route needs at least 2 stops/schools to calculate duration. Found ${Math.max(stops?.length || 0, routeSchoolsList?.length || 0)}.`,
-        });
+        // Q465: only while the dialog is still open for this route.
+        if (editingRouteIdRef.current === routeId) {
+          toast({
+            title: "Info",
+            description: `Route needs at least 2 stops/schools to calculate duration. Found ${Math.max(stops?.length || 0, routeSchoolsList?.length || 0)}.`,
+          });
+        }
         return;
       }
 
       // Calculate duration from addresses. Q440: only fills the dialog's
-      // duration; Save stores it (closing without saving keeps the old value).
+      // duration; Update Route stores it (closing without saving keeps the old value).
       const duration = await calculateRouteFromStops(routeData);
       // Q440b: the admin closed this route's dialog (or opened another) meanwhile: drop it.
       if (editingRouteIdRef.current !== routeId) return;
@@ -1569,13 +1582,17 @@ export default function AdminDashboard() {
 
     } catch (error) {
       console.error("Error calculating route duration");
-      toast({
-        title: "Error",
-        description: "Failed to calculate route duration",
-        variant: "destructive",
-      });
+      // Q465: only while the dialog is still open for this route.
+      if (editingRouteIdRef.current === routeId) {
+        toast({
+          title: "Error",
+          description: "Failed to calculate route duration",
+          variant: "destructive",
+        });
+      }
     } finally {
-      setIsCalculatingDuration(false);
+      // Q465: an older run that ends late must not stop a newer run's spinner.
+      if (calcRunRef.current === run) setIsCalculatingDuration(false);
     }
   };
 
