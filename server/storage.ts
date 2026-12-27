@@ -212,6 +212,8 @@ export type TripEventFields = TripPlace & {
 export type TripWithEvents = { trip: Trip; events: TripEvent[] };
 // Q393n1: at most this many late_driver, and this many admin_fix, rows per trip.
 export const TRIP_SOURCE_CAP = 100;
+// Q492 (LEAK-14): an open chat loads at most its newest this-many messages.
+export const CHAT_MESSAGE_CAP = 200;
 export type GuardedTripEventResult =
   | { result: 'added'; event: TripEvent }
   | { result: 'duplicate'; event: TripEvent }
@@ -3038,11 +3040,16 @@ export class DatabaseStorage implements IStorage {
       conditions.push(eq(directMessages.companyId, companyId));
     }
 
-    return await db
+    // Q492 (LEAK-14): only the newest CHAT_MESSAGE_CAP messages, picked newest
+    // first by time then id (a fixed order on equal times), and handed back
+    // oldest first as before. Older messages stay stored.
+    const newest = await db
       .select()
       .from(directMessages)
       .where(and(...conditions))
-      .orderBy(asc(directMessages.createdAt));
+      .orderBy(desc(directMessages.createdAt), desc(directMessages.id))
+      .limit(CHAT_MESSAGE_CAP);
+    return newest.reverse();
   }
 
   // Q379: id, names and role only (never the email) for a set of ids, in

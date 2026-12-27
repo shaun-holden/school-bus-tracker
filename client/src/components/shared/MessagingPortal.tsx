@@ -36,6 +36,10 @@ interface Message {
   createdAt: string;
 }
 
+// Q492: the server sends at most the newest 200 messages of a chat
+// (CHAT_MESSAGE_CAP in server/storage.ts); from 200 on, say so.
+const CHAT_SHOWN_LIMIT = 200;
+
 interface MessagingPortalProps {
   currentUserId: string;
   userRole: "parent" | "driver";
@@ -176,7 +180,13 @@ export function MessagingPortal({ currentUserId, userRole }: MessagingPortalProp
                 No messages yet. Start the conversation!
               </p>
             ) : (
-              messages.map((message) => {
+              <>
+              {messages.length >= CHAT_SHOWN_LIMIT && (
+                <p className="text-center text-xs text-muted-foreground" data-testid="text-latest-messages-only">
+                  Showing the latest 200 messages
+                </p>
+              )}
+              {messages.map((message) => {
                 const isOwnMessage = message.senderId === currentUserId;
                 return (
                   <div
@@ -206,7 +216,8 @@ export function MessagingPortal({ currentUserId, userRole }: MessagingPortalProp
                     </div>
                   </div>
                 );
-              })
+              })}
+              </>
             )}
             <div ref={messagesEndRef} />
           </div>
