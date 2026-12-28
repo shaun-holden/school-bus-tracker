@@ -101,10 +101,6 @@ export default function OnboardingSuccess() {
               View Application Status
             </Button>
           )}
-
-          <p className="text-xs text-gray-500">
-            A confirmation email has been sent to your registered email address.
-          </p>
         </CardContent>
       </Card>
     </div>

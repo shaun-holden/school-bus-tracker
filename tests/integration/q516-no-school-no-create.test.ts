@@ -8,7 +8,9 @@
 //    school's bus that names them as driver, but still finds a no-school bus.
 //  - The duplicate-driver 400 names no bus number when the bus is in another
 //    school; inside the school the text (with the number) stays.
-// Real HTTP + real Postgres. Logins: 4 (cap 8). Every row made here is removed.
+//  - Q557: a master still creates: unscoped (the row has no school) and acting
+//    as company A (the row lands in company A).
+// Real HTTP + real Postgres. Logins: 6 (cap 8). Every row made here is removed.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq, inArray } from 'drizzle-orm';
 import {
@@ -26,6 +28,8 @@ let movedAdmin: Agent;
 let noSchoolDriver: Agent;
 let adminA: Agent;
 let driverA: Agent;
+let master: Agent;
+let masterAsA: Agent;
 let movedAdminId: string;
 let noSchoolDriverId: string;
 let twoSchoolDriverId: string;
@@ -64,6 +68,9 @@ beforeAll(async () => {
   }
   adminA = await h.loginAs('adminA');
   driverA = await h.loginAs('driverA');
+  master = await h.loginAs('master');
+  masterAsA = await h.loginAs('master');
+  expect((await masterAsA.post(`/api/master-admin/impersonate/${h.ids.companyA}`).send({})).status).toBe(200);
 
   // Both move out of their school after signing in (the Q450 case).
   await h.db.update(users).set({ companyId: null }).where(inArray(users.id, [movedAdminId, noSchoolDriverId]));
@@ -115,6 +122,33 @@ describe('Q516 a caller with no school creates nothing', () => {
     expect((await counts())[c.table]).toBe(before[c.table] + 1);
     const [row] = await h.db.select().from(TABLES[c.table] as any).where(eq((TABLES[c.table] as any).id, res.body.id));
     expect((row as { companyId: string | null }).companyId).toBe(h.ids.companyA);
+  });
+});
+
+describe('Q557 a master still creates', () => {
+  const ADMIN_CREATES = CREATES.filter((c) => !c.driver);
+  const MASTERS = [
+    { who: 'an unscoped master', tag: 'M', agent: () => master, companyId: () => null },
+    { who: 'a master acting as company A', tag: 'MA', agent: () => masterAsA, companyId: () => h.ids.companyA },
+  ];
+  // An unscoped master's task has no school, so no driver is in it (404
+  // "Driver not found", the Q40 rule): that one is left out on purpose.
+  const CASES = MASTERS.flatMap((m) => ADMIN_CREATES
+    .filter((c) => !(m.tag === 'M' && c.table === 'driverTasks'))
+    .map((c) => [`${m.who}: ${c.label}`, m, c] as const));
+
+  it.each(CASES)('%s → created, in the right school (red if the no-school check also stops masters)', async (_l, m, c) => {
+    const before = await counts();
+    // Bus numbers are unique: each master makes its own.
+    const body = c.table === 'buses' ? { ...c.body(), busNumber: `Q516-OK-${m.tag}` } : c.body();
+    const res = await m.agent().post(c.path).send(body);
+    expect(res.status, res.text.slice(0, 160)).toBeGreaterThanOrEqual(200);
+    expect(res.status).toBeLessThan(300);
+    expect(res.body).not.toEqual(NO_COMPANY);
+    if (c.table === 'buses') madeBuses.push(res.body.id);
+    expect((await counts())[c.table]).toBe(before[c.table] + 1);
+    const [row] = await h.db.select().from(TABLES[c.table] as any).where(eq((TABLES[c.table] as any).id, res.body.id));
+    expect((row as { companyId: string | null }).companyId).toBe(m.companyId());
   });
 });
 

@@ -125,6 +125,8 @@ describe('Q511 a double tap on a stop saves one arrival', () => {
     expect((res.body.completion as Completion).id).toBe(mine[0].id);
     expect(mine[0].id).not.toBe(firstRow.id);
     expect(await rowsOf(h.ids.driverA, 'am')).toHaveLength(1);
+    // Q557: not the first arrival of this stop in this day and run, so no second notice.
+    expect(await stopNoticesToParentA()).toBe(1);
   });
 
   it('two departures at the same moment → exactly one says departed', async () => {
@@ -154,5 +156,22 @@ describe('Q511 a double tap on a stop saves one arrival', () => {
     expect(pm).toHaveLength(1);
     expect((res.body.completion as Completion).id).toBe(pm[0].id);
     expect(await rowsOf(h.ids.driverA, 'am')).toHaveLength(2);
+  });
+
+  it('Q557: an open arrival from another day does not count: a tap today adds a row (red if the same-day rule is dropped from the repeat-tap check)', async () => {
+    const [pmRow] = await rowsOf(h.ids.driverA, 'pm');
+    expect(pmRow.departedAt).toBeNull();
+    const yesterday = new Date(pmRow.completionDate.getTime() - 24 * 3_600_000);
+    await h.db.update(routeStopCompletions).set({ completionDate: yesterday, arrivedAt: yesterday }).where(eq(routeStopCompletions.id, pmRow.id));
+    const notices = await stopNoticesToParentA();
+    const res = await tap(driverA);
+    expect(res.status).toBe(200);
+    const pm = await rowsOf(h.ids.driverA, 'pm');
+    expect(pm).toHaveLength(2);
+    const fresh = pm.find((r) => r.id !== pmRow.id)!;
+    expect((res.body.completion as Completion).id).toBe(fresh.id);
+    expect(fresh.departedAt).toBeNull();
+    // The first arrival of today's run: its notice goes out.
+    expect(await stopNoticesToParentA()).toBe(notices + 1);
   });
 });
