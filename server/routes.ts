@@ -32,7 +32,7 @@ import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
 import { hashToken } from "./tokenHash";
-import { appBaseUrl } from "./appUrl";
+import { buildPasswordSetupUrl } from "./appUrl";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { pushToRecipients, logParentSkip, staleBusView, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
@@ -705,12 +705,8 @@ const parentStudentUpdateSchema = insertStudentSchema
   .strict()
   .refine((data) => Object.keys(data).length > 0, { message: "Nothing to update" });
 
-// Password-setup link for invite emails. Uses a trusted base URL, never a
-// request header such as x-forwarded-host.
-function buildPasswordSetupUrl(token: string): string {
-  // Q493: the one app base URL (server/appUrl.ts).
-  return `${appBaseUrl()}/driver/password-setup?token=${token}`;
-}
+// Q540: buildPasswordSetupUrl (the invite emails' password-setup link) lives
+// in server/appUrl.ts, shared with forgot-password.
 
 // Q493: the one copy of a parent's child lookup (GET /api/students for a
 // parent and GET /api/parent/children-buses). One query each for the

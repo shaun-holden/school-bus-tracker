@@ -15,7 +15,7 @@ import { sessionDecision, isCompanyGateAllowed } from "./authGate";
 import { hashToken } from "./tokenHash";
 import { sendPasswordResetEmail, sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { errorCode, pgError } from "./dbErrors";
-import { appBaseUrl } from "./appUrl";
+import { appBaseUrl, buildPasswordSetupUrl } from "./appUrl";
 import { safeIssues } from "./zodIssues";
 
 // Rate limiters for auth endpoints
@@ -76,6 +76,18 @@ function isInvitableStaff(user: User): user is User & { companyId: string } {
 }
 
 // Q493: hashToken lives in ./tokenHash (one copy for every token hash).
+
+// Q540: forgot-password sends at most one email per account every 2 minutes,
+// read from what is stored: a reset token or a pending invite made less than
+// 2 minutes ago (its expiry is still more than its lifetime minus 2 minutes
+// away) means one was just sent, so nothing is sent and it stays valid.
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour
+const FORGOT_INVITE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const FORGOT_RESEND_GAP_MS = 2 * 60 * 1000; // 2 minutes
+function sentInLastGap(expiresAt: Date | null | undefined, ttlMs: number): boolean {
+  if (!expiresAt) return false;
+  return expiresAt.getTime() - Date.now() > ttlMs - FORGOT_RESEND_GAP_MS;
+}
 
 declare global {
   namespace Express {
@@ -511,7 +523,11 @@ export async function setupCustomAuth(app: Express) {
 
       void (async () => {
         let tokenSet = false;
+        let inviteId: string | null = null;
         try {
+          // Q540: an archived person gets nothing: no email, invite, token or
+          // password row (sign-in refuses them anyway).
+          if (user.isActive === false) return;
           let credentials = await storage.getPasswordCredentials(user.id);
           // Q484 (SC-9): invited staff (driver, admin, driver_admin) with a
           // company and no password yet get a fresh 24-hour invite, the same as
@@ -522,18 +538,22 @@ export async function setupCustomAuth(app: Express) {
           // there is no reset token to clear.
           let result: { success: boolean; error?: unknown };
           if (!credentials && isInvitableStaff(user)) {
+            const pending = await storage.getPendingInvitationByDriverId(user.id);
+            if (pending && sentInLastGap(pending.expiresAt, FORGOT_INVITE_TTL_MS)) return;
             const company = await storage.getCompanyById(user.companyId);
             const companyName = company?.name || "School Bus Service";
             const inviteToken = crypto.randomBytes(32).toString('hex');
-            const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+            const expiresAt = new Date(Date.now() + FORGOT_INVITE_TTL_MS);
             const toEmail = user.email || email;
-            await storage.createDriverInvitation(user.id, toEmail, user.companyId, hashToken(inviteToken), expiresAt);
-            const setupUrl = `${appBaseUrl()}/driver/password-setup?token=${inviteToken}`;
+            const invite = await storage.createDriverInvitation(user.id, toEmail, user.companyId, hashToken(inviteToken), expiresAt);
+            inviteId = invite.id;
+            const setupUrl = buildPasswordSetupUrl(inviteToken);
             const name = `${user.firstName || ''} ${user.lastName || ''}`.trim();
             result = user.role === 'driver'
               ? await sendDriverInvitationEmail(toEmail, name || 'Driver', companyName, setupUrl)
               : await sendEmployeeInvitationEmail(toEmail, name, user.role, companyName, setupUrl);
           } else {
+            if (credentials && sentInLastGap(credentials.passwordResetExpires, RESET_TOKEN_TTL_MS)) return;
             if (!credentials) {
               const tempHash = await hashPassword(crypto.randomBytes(32).toString('hex'));
               await storage.createPasswordCredentials(user.id, tempHash);
@@ -543,7 +563,7 @@ export async function setupCustomAuth(app: Express) {
 
             const resetToken = crypto.randomBytes(32).toString('hex');
             const hashedToken = hashToken(resetToken);
-            const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+            const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS);
 
             await storage.setPasswordResetToken(user.id, hashedToken, expiresAt);
             tokenSet = true;
@@ -559,12 +579,15 @@ export async function setupCustomAuth(app: Express) {
             const err = result.error as { name?: unknown; message?: unknown } | undefined;
             console.error("Failed to send reset email", { name: err?.name, message: err?.message });
             if (tokenSet) await storage.clearPasswordResetToken(user.id);
+            // Q540: a failed invite email is expired too, so the next ask sends again.
+            if (inviteId) await storage.expireDriverInvitation(inviteId);
           }
         } catch (e) {
           console.error("Forgot-password background work failed", pgError(e)?.code ?? (e instanceof Error ? e.name : typeof e));
-          if (tokenSet) {
+          if (tokenSet || inviteId) {
             try {
-              await storage.clearPasswordResetToken(user.id);
+              if (tokenSet) await storage.clearPasswordResetToken(user.id);
+              if (inviteId) await storage.expireDriverInvitation(inviteId);
             } catch (clearError) {
               console.error("Forgot-password token clear failed", pgError(clearError)?.code ?? (clearError instanceof Error ? clearError.name : typeof clearError));
             }

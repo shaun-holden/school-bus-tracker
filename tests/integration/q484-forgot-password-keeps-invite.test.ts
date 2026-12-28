@@ -101,6 +101,7 @@ describe('Q484 forgot-password from invited staff sends a fresh invite', () => {
   });
 
   it('the newest forgot-password link sets a password that signs in', async () => {
+    await h.db.update(driverInvitations).set({ expiresAt: new Date(Date.now() + 24 * 3_600_000 - 3 * 60_000) }).where(and(eq(driverInvitations.driverId, driverId), eq(driverInvitations.status, 'pending')));
     const res = await forgot(DRIVER_EMAIL);
     expect({ status: res.status, body: res.body }).toEqual(unknownReply);
     await waitForCall(driverMail);
@@ -135,6 +136,7 @@ describe('Q484 forgot-password from invited staff sends a fresh invite', () => {
     });
     try {
       staffMail.mockResolvedValueOnce({ success: false, error: { name: 'ResendError', message: 'q484-fail', to: ADMIN_EMAIL } } as never);
+      await h.db.update(driverInvitations).set({ expiresAt: new Date(Date.now() + 24 * 3_600_000 - 3 * 60_000) }).where(and(eq(driverInvitations.driverId, adminId), eq(driverInvitations.status, 'pending')));
       const res = await forgot(ADMIN_EMAIL);
       expect({ status: res.status, body: res.body }).toEqual(unknownReply);
       await waitForCall(staffMail);

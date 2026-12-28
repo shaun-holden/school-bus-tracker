@@ -474,6 +474,7 @@ export interface IStorage {
   getDriverInvitationByTokenHash(tokenHash: string): Promise<DriverInvitation | undefined>;
   getPendingInvitationByDriverId(driverId: string): Promise<DriverInvitation | undefined>;
   acceptDriverInvitation(invitationId: string): Promise<DriverInvitation | undefined>;
+  expireDriverInvitation(invitationId: string): Promise<void>;
   hasDriverSetupPassword(driverId: string): Promise<boolean>;
 
   // System notification operations
@@ -3628,6 +3629,15 @@ export class DatabaseStorage implements IStorage {
         )
       );
     return invitation;
+  }
+
+  // Q540: a forgot-password invite whose email failed is expired, so the next
+  // ask sends a fresh one instead of waiting out the 2-minute gap.
+  async expireDriverInvitation(invitationId: string): Promise<void> {
+    await db
+      .update(driverInvitations)
+      .set({ status: 'expired' })
+      .where(and(eq(driverInvitations.id, invitationId), eq(driverInvitations.status, 'pending')));
   }
 
   async acceptDriverInvitation(invitationId: string): Promise<DriverInvitation | undefined> {
