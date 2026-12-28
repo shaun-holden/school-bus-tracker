@@ -130,8 +130,9 @@ describe('Q450 a user moved to no school', () => {
     expect(after.status).toBe(200);
     expect(after.body).toEqual([]);
     expect(after.body).toHaveLength(0);
-    // Known gap (it.todo above): the create is not refused. Pin the safe part:
-    // it never lands in company B, and company B's admin list doesn't show it.
+    // Since Q516 this create is refused (400 No company assigned, the case
+    // above checks that). Here: whatever the answer, no school lands in
+    // company B, and the list still shows none.
     await adminB.post('/api/schools').send({ name: 'Q450-NoSchool', address: '1 Test Way' });
     expect((await schoolsNamed('Q450-NoSchool')).filter((r) => r.companyId === h.ids.companyB)).toHaveLength(0);
     expect((await adminB.get('/api/schools')).body).toEqual([]);

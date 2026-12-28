@@ -9,6 +9,7 @@
 //    unknown priority → 400.
 //  - POST /api/employees/invite: a bad email or a non-text name → its own 400.
 //  - GET /api/master-admin/companies/status/:status: an unknown one → 400.
+//  - Q557: no 400 repeats the value that was typed.
 // Real HTTP + real Postgres. Logins: 3 (cap 8). Changed rows are put back.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { eq } from 'drizzle-orm';
@@ -167,5 +168,27 @@ describe('Q515 companies by status (master)', () => {
     const good = await master.get('/api/master-admin/companies/status/suspended');
     expect(good.status).toBe(200);
     expect((good.body as { id: string }[]).map((c) => c.id)).toContain(h.ids.companyD);
+  });
+});
+
+describe('Q557 no 400 repeats what was typed', () => {
+  // Each bad value carries a marker; the 400's whole text must not hold it.
+  const MARK = 'q557echo';
+  const CASES: [string, () => Promise<{ status: number; text: string }>][] = [
+    ['POST /api/routes/:routeId/stops (a text order)', () => admin.post(`/api/routes/${h.ids.routeA}/stops`).send({ name: 515, address: `${MARK}-addr`, order: `${MARK}-order` })],
+    ['POST /api/schools (an object for the name, no address)', () => admin.post('/api/schools').send({ name: { x: `${MARK}-school` } })],
+    ['POST /api/drivers (a bad date)', () => admin.post('/api/drivers').send({ firstName: 'A-Q557', lastName: 'Driver', email: 'q557-echo-driver@sbt.test', licenseExpiryDate: `${MARK}-date` })],
+    ['PATCH /api/drivers/:id (a bad date)', () => admin.patch(`/api/drivers/${h.ids.driverA2}`).send({ hireDate: `${MARK}-date` })],
+    ['PUT /api/driver/profile (a bad date)', () => driver.put('/api/driver/profile').send({ dateOfBirth: `${MARK}-date` })],
+    ['POST /api/admin-requests (an unknown priority)', () => admin.post('/api/admin-requests').send({ title: 'Q557 request', description: 'Q557 check', priority: `${MARK}-priority`, driverId: h.ids.driverA })],
+    ['POST /api/admin-requests (an overlong title)', () => admin.post('/api/admin-requests').send({ title: `${MARK}-`.repeat(30), description: 'Q557 check', driverId: h.ids.driverA })],
+    ['POST /api/employees/invite (a bad email)', () => admin.post('/api/employees/invite').send({ firstName: 'A-Q557', lastName: 'Invite', email: `${MARK}-email`, role: 'driver' })],
+    ['GET /api/master-admin/companies/status/:status (unknown)', () => master.get(`/api/master-admin/companies/status/${MARK}-status`)],
+  ];
+
+  it.each(CASES)('%s → 400 without the typed value', async (_label, send) => {
+    const res = await send();
+    expect(res.status).toBe(400);
+    expect(res.text.toLowerCase()).not.toContain(MARK);
   });
 });
