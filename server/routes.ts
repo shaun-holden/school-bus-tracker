@@ -19,6 +19,7 @@ import {
   createRouteSkipBodySchema,
   type RouteSkip,
   type User,
+  type Bus,
   type Company,
   type Trip,
   type TripEvent,
@@ -178,6 +179,30 @@ const ROUTE_HAS_HISTORY = "This route has past trips or records. Archive it inst
 // Q172: the 409 for a write that attaches something to the caller's own
 // archived route (isActive === false; NULL counts as active).
 const ROUTE_ARCHIVED_MESSAGE = "This route is archived. Restore it first.";
+
+// Q516: a caller with no school (an admin moved out while signed in) can't
+// create rows; an unscoped master creates as before.
+const NO_COMPANY_MESSAGE = "No company assigned";
+function hasNoCompany(user: { role?: string | null; companyId?: string | null }): boolean {
+  return !isUnscopedMaster(user) && !user.companyId;
+}
+
+// Q516: the school to look up the CALLER's own bus in: an unscoped master
+// anywhere (as before); anyone else their school, or null = only a bus with
+// no school (never another school's bus).
+function ownBusScope(user: { role?: string | null; companyId?: string | null }): string | null | undefined {
+  return isUnscopedMaster(user) ? undefined : (user.companyId ?? null);
+}
+
+// Q516: the duplicate-driver 400 names the bus only inside the caller's school.
+const DRIVER_ON_OTHER_BUS = "Driver is already assigned to another bus. Please unassign from that bus first.";
+function driverOnBusReply(user: unknown, bus: Bus) {
+  if (isOutsideCallerTenant(user, bus.companyId)) return { message: DRIVER_ON_OTHER_BUS };
+  return {
+    message: `Driver is already assigned to Bus #${bus.busNumber}. Please unassign from that bus first.`,
+    conflictingBus: { id: bus.id, busNumber: bus.busNumber },
+  };
+}
 
 // Q515: the driver date fields. A value that is given but isn't a date would
 // become an Invalid Date and fail at the database (a 500); the caller gets a
@@ -1905,6 +1930,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           return res.status(404).json({ message: "Driver not found" });
         }
       }
+      // Q516: after the driver check, so a no-school caller naming a driver
+      // still gets the tenant 404 (Q40); before the write either way.
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
+      }
 
       const newRequest = await storage.createAdminRequest({
         title,
@@ -1971,13 +2001,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Check if the driver is already assigned to another bus
         const driverExistingBus = await storage.getBusByDriverId(updateData.driverId);
         if (driverExistingBus && driverExistingBus.id !== id) {
-          return res.status(400).json({ 
-            message: `Driver is already assigned to Bus #${driverExistingBus.busNumber}. Please unassign from that bus first.`,
-            conflictingBus: {
-              id: driverExistingBus.id,
-              busNumber: driverExistingBus.busNumber
-            }
-          });
+          return res.status(400).json(driverOnBusReply(user, driverExistingBus));
         }
       }
       
@@ -2097,7 +2121,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Find the driver's current bus
-      const bus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const bus = await storage.getBusByDriverId(userId, ownBusScope(user));
       if (!bus) {
         return res.status(404).json({ message: "No assigned bus found" });
       }
@@ -2371,6 +2395,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized" });
+      }
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
       }
 
       try {
@@ -2898,6 +2925,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized" });
       }
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
+      }
 
       const validatedData = insertSchoolSchema.parse(req.body);
       // Force tenant scope from session; never trust client-supplied companyId.
@@ -3043,7 +3073,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // (parent, no role) gets [] (parents use /api/parent/children-buses).
       let buses;
       if (user.role === 'driver') {
-        const bus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+        const bus = await storage.getBusByDriverId(userId, ownBusScope(user));
         buses = bus ? [bus] : [];
       } else if (isAdminRole(user.role) || isMasterAdminUser(user)) {
         const scope = companyScope(user);
@@ -3077,6 +3107,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!isAdminRole(user.role)) {
         console.error('User is not admin:', user.role);
         return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
       }
 
       console.log('=== BUS CREATION REQUEST ===');
@@ -3113,13 +3146,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         const driverExistingBus = await storage.getBusByDriverId(validatedData.driverId);
         if (driverExistingBus) {
-          return res.status(400).json({
-            message: `Driver is already assigned to Bus #${driverExistingBus.busNumber}. Please unassign from that bus first.`,
-            conflictingBus: {
-              id: driverExistingBus.id,
-              busNumber: driverExistingBus.busNumber
-            }
-          });
+          return res.status(400).json(driverOnBusReply(user, driverExistingBus));
         }
       }
       
@@ -3198,7 +3225,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Find the bus assigned to this driver
-      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const driverBus = await storage.getBusByDriverId(userId, ownBusScope(user));
       if (!driverBus) {
         return res.status(404).json({ message: "No bus assigned to driver" });
       }
@@ -3270,7 +3297,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Find the bus assigned to this driver
-      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const driverBus = await storage.getBusByDriverId(userId, ownBusScope(user));
       if (!driverBus) {
         return res.status(404).json({ message: "No bus assigned to driver" });
       }
@@ -3388,6 +3415,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (isUnscopedMaster(user)) {
         return res.status(403).json({ message: "Unauthorized" });
       }
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
+      }
 
       const validatedData = insertVehicleIssueSchema.parse({ ...req.body, driverId: userId });
       if (!hasId(validatedData.busId)) {
@@ -3449,6 +3479,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized" });
+      }
+
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
       }
 
       const body = { ...req.body, assignedById: userId };
@@ -3679,7 +3713,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             const shiftStartTime = user.dutyStartTime;
             const totalDurationMinutes = Math.floor((shiftEndTime.getTime() - shiftStartTime.getTime()) / (1000 * 60));
 
-            assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+            assignedBus = await storage.getBusByDriverId(userId, ownBusScope(user));
             const assignedRoute = user.assignedRouteId ? await storage.getRouteById(user.assignedRouteId) : null;
             // A route from another tenant (or with no company) never names this report.
             const routeOk = !!assignedRoute && !isOutsideCallerTenant(user, assignedRoute.companyId);
@@ -3762,7 +3796,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Reset everything when driver logs off
         try {
           // Get current bus assignment
-          const currentBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+          const currentBus = await storage.getBusByDriverId(userId, ownBusScope(user));
           
           // Unassign driver from bus
           if (currentBus) {
@@ -4042,6 +4076,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized - admin access required" });
+      }
+      if (hasNoCompany(user)) {
+        return res.status(400).json({ message: NO_COMPANY_MESSAGE });
       }
 
       // Q196: parentId is always the caller's own id; a body parentId is ignored.
@@ -4667,7 +4704,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Update bus journey with arrive_school event
       try {
-        const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+        const assignedBus = await storage.getBusByDriverId(userId, ownBusScope(user));
         if (assignedBus) {
           const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
           if (todayJourney && !todayJourney.arriveSchoolAt) {
@@ -4763,7 +4800,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Update bus journey with depart_school event
       try {
-        const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+        const assignedBus = await storage.getBusByDriverId(userId, ownBusScope(user));
         if (assignedBus) {
           const todayJourney = await storage.getTodayBusJourney(assignedBus.id, tz);
           if (todayJourney && !todayJourney.departSchoolAt) {
@@ -4818,7 +4855,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - drivers only" });
       }
 
-      const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const assignedBus = await storage.getBusByDriverId(userId, ownBusScope(user));
       if (!assignedBus) return res.json(null);
 
       const company = user.companyId ? await storage.getCompanyById(user.companyId) : null;
@@ -4850,7 +4887,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ code: 'CHILD_CHECK_REQUIRED', message: 'Check the bus for children first' });
       }
 
-      const assignedBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const assignedBus = await storage.getBusByDriverId(userId, ownBusScope(user));
       if (!assignedBus) {
         return res.status(400).json({ message: "No bus assigned to driver" });
       }
@@ -6540,7 +6577,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No company assigned" });
       }
       // Q479: the driver's own bus, not the whole fleet (as since Q462).
-      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const driverBus = await storage.getBusByDriverId(userId, ownBusScope(user));
 
       if (!driverBus) {
         return res.status(400).json({ message: "No bus assigned to you. Please check in first." });
@@ -6589,7 +6626,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const scope = companyScope(user);
       if (scope === null) return res.json(null);
       // Q479: the driver's own bus, not the whole fleet (as since Q462).
-      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const driverBus = await storage.getBusByDriverId(userId, ownBusScope(user));
 
       res.json(driverBus || null);
     } catch (error) {
@@ -6652,7 +6689,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No company assigned" });
       }
       // Q479: the driver's own bus, not the whole fleet (as since Q462).
-      const driverBus = await storage.getBusByDriverId(userId, user.companyId ?? undefined);
+      const driverBus = await storage.getBusByDriverId(userId, ownBusScope(user));
 
       if (!driverBus) {
         return res.status(400).json({ message: "No bus assigned. Please check in first." });
@@ -6773,7 +6810,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         logTripFailure('start', 'no_company');
         return res.status(500).json({ message: "Failed to start the trip" });
       }
-      const bus = await storage.getBusByDriverId(user.id, user.companyId ?? undefined);
+      const bus = await storage.getBusByDriverId(user.id, ownBusScope(user));
       const started = await storage.startTrip({
         companyId: route.companyId,
         driverId: user.id,

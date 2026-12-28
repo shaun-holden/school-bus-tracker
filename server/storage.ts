@@ -307,7 +307,7 @@ export interface IStorage {
   
   // Bus operations
   getAllBuses(companyId?: string): Promise<Bus[]>;
-  getBusByDriverId(driverId: string, companyId?: string): Promise<Bus | undefined>;
+  getBusByDriverId(driverId: string, companyId?: string | null): Promise<Bus | undefined>;
   getBusByNumber(busNumber: string): Promise<Bus | undefined>;
   getBusById(id: string): Promise<Bus | undefined>;
   getBusByRouteId(routeId: string): Promise<Bus | undefined>;
@@ -1318,9 +1318,15 @@ export class DatabaseStorage implements IStorage {
       .orderBy(asc(buses.busNumber));
   }
 
-  async getBusByDriverId(driverId: string, companyId?: string): Promise<Bus | undefined> {
-    if (!companyId) {
+  async getBusByDriverId(driverId: string, companyId?: string | null): Promise<Bus | undefined> {
+    // No school given: look everywhere (the duplicate-driver checks, a master).
+    if (companyId === undefined) {
       const [bus] = await db.select().from(buses).where(eq(buses.driverId, driverId));
+      return bus;
+    }
+    // Q516: null means a caller with no school: only a bus with no school.
+    if (!companyId) {
+      const [bus] = await db.select().from(buses).where(and(eq(buses.driverId, driverId), isNull(buses.companyId)));
       return bus;
     }
     // Q462: the caller's own school only, or a bus with no school (old rows);
