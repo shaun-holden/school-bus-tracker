@@ -2,6 +2,16 @@ import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -64,14 +74,6 @@ export default function ParentQuickActions() {
 
   const onSubmitAbsence = (data: z.infer<typeof absenceSchema>) => {
     reportAbsenceMutation.mutate(data);
-  };
-
-  const handleEmergencyContact = () => {
-    toast({
-      title: "Emergency Contact",
-      description: "Emergency services have been notified. Please call 911 if immediate assistance is needed.",
-      variant: "destructive",
-    });
   };
 
   const studentsList = Array.isArray(students) ? students : [];
@@ -234,14 +236,28 @@ export default function ParentQuickActions() {
             </DialogContent>
           </Dialog>
 
-          <Button 
-            className="bg-destructive hover:bg-destructive/90 text-white p-4 h-auto"
-            onClick={handleEmergencyContact}
-            data-testid="button-emergency-contact"
-          >
-            <i className="fas fa-phone-alt mr-2"></i>
-            Emergency Contact
-          </Button>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button
+                className="bg-destructive hover:bg-destructive/90 text-white p-4 h-auto"
+                data-testid="button-emergency-contact"
+              >
+                <i className="fas fa-phone-alt mr-2"></i>
+                In an emergency
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent data-testid="dialog-emergency">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Call 911 in an emergency</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This app doesn't contact emergency services or your school. If someone is in danger, call 911 now. For anything else, call your school or send your driver a message.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel data-testid="button-emergency-close">Close</AlertDialogCancel>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       </CardContent>
     </Card>
