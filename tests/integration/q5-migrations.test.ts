@@ -73,7 +73,7 @@ describe('Q5 migrations/ and shared/schema.ts', () => {
       fs.cpSync(MIGRATIONS_DIR, out, { recursive: true });
       const sqlFiles = () => fs.readdirSync(out).filter((f) => f.endsWith('.sql')).sort();
       const before = sqlFiles();
-      expect(before).toEqual(['0000_baseline.sql', '0001_trip_record_locks.sql']);
+      expect(before).toEqual(['0000_baseline.sql', '0001_trip_record_locks.sql', '0002_bus_numbers_per_school.sql']);
       // CLI options only, never with --config: no database address is read.
       // --out must be relative: drizzle-kit puts "./" in front of it, fails to
       // read an absolute path's snapshot, and still exits 0.
@@ -272,6 +272,47 @@ describe('Q533 scripts/trip-locks-after-reset.sql', () => {
       // Put the locks back from 0001 whatever happened above.
       await dropLocks();
       for (const st of lockFile?.statements ?? []) await files.query(st);
+    }
+    expect(await compare()).toEqual([]);
+  });
+});
+
+describe('Q573 scripts/q573-bus-numbers-per-school.sql', () => {
+  const RULE_SQL_PATH = path.join(ROOT, 'scripts', 'q573-bus-numbers-per-school.sql');
+  const rules = async () => (await files.query<{ conname: string }>(
+    "SELECT conname FROM pg_constraint WHERE conrelid = 'public.buses'::regclass AND conname IN ('buses_bus_number_unique', 'buses_company_id_bus_number_unique') ORDER BY conname",
+  )).rows.map((r) => r.conname);
+  const putNewRuleBack = async () => {
+    await files.query('ALTER TABLE "buses" DROP CONSTRAINT IF EXISTS "buses_bus_number_unique"');
+    await files.query('ALTER TABLE "buses" DROP CONSTRAINT IF EXISTS "buses_company_id_bus_number_unique"');
+    await files.query('ALTER TABLE "buses" ADD CONSTRAINT "buses_company_id_bus_number_unique" UNIQUE NULLS NOT DISTINCT ("company_id", "bus_number")');
+  };
+
+  it('9. with the old rule put back, PART 1, PART 2 and PART 3 move it to the per-school rule so the compare gives 0 rows; PART 2 a second time is refused and changes nothing (red if PART 2 skips the DROP or the ADD)', async () => {
+    const text = fs.readFileSync(RULE_SQL_PATH, 'utf8');
+    const blocks = text.match(/^DO \$\$\n[\s\S]*?^END \$\$;/gm) ?? [];
+    expect(blocks).toHaveLength(1);
+    const doBlock = blocks[0] ?? '';
+    const parts = text.split(/^-- PART \d.*$/m);
+    expect(parts).toHaveLength(4);
+    const part1 = parts[1].replace(/^--.*$/gm, '').trim();
+    const part3 = parts[3].replace(/^--.*$/gm, '').trim();
+    // The files' database has the new rule (0002); put the old one back.
+    expect(await rules()).toEqual(['buses_company_id_bus_number_unique']);
+    await files.query('ALTER TABLE "buses" DROP CONSTRAINT "buses_company_id_bus_number_unique"');
+    await files.query('ALTER TABLE "buses" ADD CONSTRAINT "buses_bus_number_unique" UNIQUE ("bus_number")');
+    try {
+      expect((await compare()).length).toBeGreaterThan(0);
+      expect((await files.query(part1)).rows).toEqual([{ old_rule: true, new_rule: false, same_number_pairs: '0' }]);
+      await files.query(doBlock);
+      expect((await files.query(part3)).rows).toEqual([{ old_rule: false, new_rule: true, same_number_pairs: '0' }]);
+      expect(await compare()).toEqual([]);
+      // A second run is refused and changes nothing.
+      await expect(files.query(doBlock)).rejects.toThrow(/Q573: the old rule buses_bus_number_unique is missing/);
+      expect(await rules()).toEqual(['buses_company_id_bus_number_unique']);
+      expect(await compare()).toEqual([]);
+    } finally {
+      await putNewRuleBack();
     }
     expect(await compare()).toEqual([]);
   });

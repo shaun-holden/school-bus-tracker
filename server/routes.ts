@@ -1999,6 +1999,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         .partial()
         .parse(req.body);
 
+      // Q573: a changed number another bus of this bus's own school already
+      // has is refused before any write. Exact text; the same number is fine.
+      if (updateData.busNumber !== undefined && updateData.busNumber !== existingBus.busNumber) {
+        const taken = await storage.getBusByNumber(updateData.busNumber, existingBus.companyId ?? null);
+        if (taken && taken.id !== id) {
+          return res.status(409).json({ message: "Bus number already exists" });
+        }
+      }
+
       // A bus must never point at another tenant's driver (master admin included).
       let newDriver: Awaited<ReturnType<typeof storage.getUser>> = undefined;
       if (updateData.driverId != null) {
@@ -2070,6 +2079,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // Log only the issue paths, never the submitted values
         console.error("Invalid bus update, fields:", error.issues.map(issue => issue.path.join('.')));
         return res.status(400).json({ message: "Invalid bus data", details: safeIssues(error.issues) });
+      }
+      // Q573: two edits racing to one number: the database refuses the second
+      // (either bus-number rule, old or new); same answer as the check above.
+      const dup = pgError(error);
+      if (dup?.code === '23505' && (dup.constraint === 'buses_bus_number_unique' || dup.constraint === 'buses_company_id_bus_number_unique')) {
+        return res.status(409).json({ message: "Bus number already exists" });
       }
       console.error("Error updating bus:", errorCode(error));
       res.status(500).json({ message: "Failed to update bus" });
@@ -3171,7 +3186,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log('Created bus:', createdBus.id);
         
         // Immediately verify the bus exists in database
-        const verifyBus = await storage.getBusByNumber(validatedData.busNumber);
+        const verifyBus = await storage.getBusByNumber(validatedData.busNumber, validatedData.companyId ?? null);
         if (!verifyBus) {
           console.error('CRITICAL: Bus not found in database immediately after creation');
           throw new Error('Database verification failed - bus not found after creation');
