@@ -1,0 +1,2 @@
+ALTER TABLE "buses" DROP CONSTRAINT "buses_bus_number_unique";--> statement-breakpoint
+ALTER TABLE "buses" ADD CONSTRAINT "buses_company_id_bus_number_unique" UNIQUE NULLS NOT DISTINCT("company_id","bus_number");

@@ -527,7 +527,7 @@ WITH doc (j) AS (SELECT $expected${
 "bus_journeys_school_id_schools_id_fk":"FOREIGN KEY (school_id) REFERENCES schools(id)"
 },
 "buses":{
-"buses_bus_number_unique":"UNIQUE (bus_number)",
+"buses_company_id_bus_number_unique":"UNIQUE NULLS NOT DISTINCT (company_id, bus_number)",
 "buses_company_id_companies_id_fk":"FOREIGN KEY (company_id) REFERENCES companies(id)",
 "buses_current_route_id_routes_id_fk":"FOREIGN KEY (current_route_id) REFERENCES routes(id)",
 "buses_driver_id_users_id_fk":"FOREIGN KEY (driver_id) REFERENCES users(id)",
@@ -757,7 +757,7 @@ WITH doc (j) AS (SELECT $expected${
 "bus_journeys_pkey":"CREATE UNIQUE INDEX bus_journeys_pkey ON public.bus_journeys USING btree (id)"
 },
 "buses":{
-"buses_bus_number_unique":"CREATE UNIQUE INDEX buses_bus_number_unique ON public.buses USING btree (bus_number)",
+"buses_company_id_bus_number_unique":"CREATE UNIQUE INDEX buses_company_id_bus_number_unique ON public.buses USING btree (company_id, bus_number) NULLS NOT DISTINCT",
 "buses_pkey":"CREATE UNIQUE INDEX buses_pkey ON public.buses USING btree (id)"
 },
 "companies":{

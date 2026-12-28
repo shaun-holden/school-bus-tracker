@@ -314,7 +314,7 @@ export interface IStorage {
   // Bus operations
   getAllBuses(companyId?: string): Promise<Bus[]>;
   getBusByDriverId(driverId: string, companyId?: string | null): Promise<Bus | undefined>;
-  getBusByNumber(busNumber: string): Promise<Bus | undefined>;
+  getBusByNumber(busNumber: string, companyId: string | null): Promise<Bus | undefined>;
   getBusById(id: string): Promise<Bus | undefined>;
   getBusByRouteId(routeId: string): Promise<Bus | undefined>;
   getBusesByRouteIds(routeIds: string[]): Promise<Bus[]>;
@@ -1348,8 +1348,13 @@ export class DatabaseStorage implements IStorage {
     return rows.find((b) => b.companyId === companyId) ?? rows[0];
   }
 
-  async getBusByNumber(busNumber: string): Promise<Bus | undefined> {
-    const [bus] = await db.select().from(buses).where(eq(buses.busNumber, busNumber));
+  // Q573: bus numbers are unique per school. companyId null matches only
+  // buses without a school (the NULLS NOT DISTINCT rule).
+  async getBusByNumber(busNumber: string, companyId: string | null): Promise<Bus | undefined> {
+    const [bus] = await db.select().from(buses).where(and(
+      eq(buses.busNumber, busNumber),
+      companyId === null ? isNull(buses.companyId) : eq(buses.companyId, companyId),
+    ));
     return bus;
   }
 
@@ -1378,7 +1383,7 @@ export class DatabaseStorage implements IStorage {
       }
       
       // Check for duplicate bus number before insertion
-      const existing = await this.getBusByNumber(bus.busNumber);
+      const existing = await this.getBusByNumber(bus.busNumber, bus.companyId ?? null);
       if (existing) {
         console.error('Duplicate bus number found:', existing.id);
         throw new Error(`Bus number ${bus.busNumber} already exists`);
@@ -1405,6 +1410,13 @@ export class DatabaseStorage implements IStorage {
         
         return newBus;
       } catch (dbError: any) {
+        // Q573: two adds racing past the pre-check. The database refuses the
+        // second (either bus-number rule, old or new), and it gets the same
+        // "already exists" answer, before the wrap below drops the code.
+        const dup = pgError(dbError);
+        if (dup?.code === '23505' && (dup.constraint === 'buses_bus_number_unique' || dup.constraint === 'buses_company_id_bus_number_unique')) {
+          throw new Error(`Bus number ${bus.busNumber} already exists`);
+        }
         if (isDbQueryError(dbError)) {
           // The wrapped message carries SQL + params, and pg detail can carry
           // values: log only the code and constraint name.
@@ -1453,7 +1465,9 @@ export class DatabaseStorage implements IStorage {
       .from(routes)
       .where(and(
         eq(routes.busNumber, bus.busNumber),
-        eq(routes.isActive, true)
+        eq(routes.isActive, true),
+        // Q572: only routes of the bus's own school (no school: no school).
+        bus.companyId === null ? isNull(routes.companyId) : eq(routes.companyId, bus.companyId),
       ));
 
     if (activeRoutes.length > 0) {

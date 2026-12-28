@@ -354,7 +354,7 @@ export const busStatusEnum = pgEnum('bus_status', ['idle', 'on_route', 'maintena
 export const buses = pgTable("buses", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   companyId: varchar("company_id").references(() => companies.id),
-  busNumber: varchar("bus_number").notNull().unique(),
+  busNumber: varchar("bus_number").notNull(),
   make: varchar("make"),
   model: varchar("model"),
   year: integer("year"),
@@ -374,7 +374,11 @@ export const buses = pgTable("buses", {
   registrationExpiry: timestamp("registration_expiry"),
   lastUpdated: timestamp("last_updated").defaultNow(),
   createdAt: timestamp("created_at").defaultNow(),
-});
+}, (table) => ({
+  // Q573: a bus number is unique per school; buses without a school stay
+  // unique among themselves (NULLS NOT DISTINCT). Exact text, as before.
+  busCompanyNumberUnique: unique("buses_company_id_bus_number_unique").on(table.companyId, table.busNumber).nullsNotDistinct(),
+}));
 
 // Vehicle issues table
 export const vehicleIssues = pgTable("vehicle_issues", {
