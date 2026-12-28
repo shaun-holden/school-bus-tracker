@@ -316,7 +316,7 @@ export default function LiveTrackingCard() {
                     </div>
                     <div className="flex items-center">
                       <AlertTriangle className="w-4 h-4 mr-2" />
-                      <span>You will be notified when the bus returns to service</span>
+                      <span>Ask your school when the bus is back in service</span>
                     </div>
                   </div>
 
