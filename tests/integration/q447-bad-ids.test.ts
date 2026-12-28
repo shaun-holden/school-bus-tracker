@@ -28,9 +28,9 @@ const EMPTY_OK: Record<string, string> = {
 };
 
 /** Real gaps this sweep found, left for COACH (each is an it.todo below); kept out of the sweep. */
-const KNOWN_GAPS: Record<string, string> = {
-  'GET /api/master-admin/companies/status/:status': 'any text goes to the database as a company status; an unknown one throws (500)',
-};
+// Q515: the one gap (companies/status/:status) answers 400 "Unknown status" now,
+// so it is back in the sweep. None is left.
+const KNOWN_GAPS: Record<string, string> = {};
 
 function paramRoutes(): Route[] {
   const src = readFileSync(resolve(__dirname, '..', '..', 'server/routes.ts'), 'utf8');
@@ -136,5 +136,13 @@ describe('Q447 gaps found (Q447 report)', () => {
     }
   });
 
-  it.todo('GET /api/master-admin/companies/status/:status: an unknown status (e.g. not-an-id) reaches the database and gives 500 "Failed to fetch companies" instead of a 400 (Q447 report)');
+  it('GET /api/master-admin/companies/status/:status: an unknown status gets 400 Unknown status, a real one 200 (Q515: red if the status check is removed)', async () => {
+    const master = callers[4][1];
+    const bad = await master.get(`/api/master-admin/companies/status/${encodeURIComponent(NOT_AN_ID)}`);
+    expect(bad.status).toBe(400);
+    expect(bad.body).toEqual({ message: 'Unknown status' });
+    const good = await master.get('/api/master-admin/companies/status/approved');
+    expect(good.status).toBe(200);
+    expect(Array.isArray(good.body)).toBe(true);
+  });
 });

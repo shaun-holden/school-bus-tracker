@@ -24,6 +24,7 @@ import {
   type TripEvent,
   type TripEventType,
   TRIP_EVENT_TYPES,
+  companyStatusEnum,
 } from "@shared/schema";
 import { tripLocalDate, companyZone, runForTime } from "./tripDay";
 import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
@@ -177,6 +178,36 @@ const ROUTE_HAS_HISTORY = "This route has past trips or records. Archive it inst
 // Q172: the 409 for a write that attaches something to the caller's own
 // archived route (isActive === false; NULL counts as active).
 const ROUTE_ARCHIVED_MESSAGE = "This route is archived. Restore it first.";
+
+// Q515: the driver date fields. A value that is given but isn't a date would
+// become an Invalid Date and fail at the database (a 500); the caller gets a
+// 400 instead, before anything is written. Empty and missing work as before.
+const DRIVER_DATE_FIELDS = ['licenseExpiryDate', 'dateOfBirth', 'hireDate'] as const;
+const INVALID_DATE_MESSAGE = "Enter a valid date";
+function hasInvalidDriverDate(data: Record<string, unknown>): boolean {
+  return DRIVER_DATE_FIELDS.some((f) => {
+    const v = data[f];
+    return typeof v === 'string' && v !== '' && Number.isNaN(new Date(v).getTime());
+  });
+}
+
+// Q515: POST /api/admin-requests. Title and description are text that isn't
+// blank (stored as sent), priority one of the three when given; driverId is
+// checked by the handler as before.
+const notBlank = (s: string) => s.trim().length > 0;
+const adminRequestBodySchema = z.object({
+  title: z.string().max(200).refine(notBlank),
+  description: z.string().max(5000).refine(notBlank),
+  priority: z.union([z.enum(['low', 'medium', 'high']), z.literal(''), z.null()]).optional(),
+});
+
+// Q515: POST /api/employees/invite. Names are text that isn't blank, the email
+// a valid address (the handler's own 400 otherwise).
+const inviteFieldsSchema = z.object({
+  firstName: z.string().refine(notBlank),
+  lastName: z.string().refine(notBlank),
+  email: z.string().email(),
+});
 
 // The route when it exists and is in companyId, else null. One read.
 async function getRouteInCompany(routeId: string, companyId: string | null | undefined) {
@@ -1384,6 +1415,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const validatedData = updateDriverProfileSchema.parse(req.body);
+      if (hasInvalidDriverDate(validatedData)) {
+        return res.status(400).json({ message: INVALID_DATE_MESSAGE });
+      }
       
       // Convert date strings to Date objects for database storage
       const processedData = {
@@ -1449,7 +1483,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const { firstName, lastName, email, role } = req.body;
-      if (!firstName || !lastName || !email || !['driver', 'admin'].includes(role)) {
+      if (!inviteFieldsSchema.safeParse(req.body).success || !['driver', 'admin'].includes(role)) {
         return res.status(400).json({ message: "firstName, lastName, email, and role (driver or admin) are required" });
       }
 
@@ -1530,6 +1564,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Allow-listed fields only (see updateDriverProfileSchema .pick())
       const validatedData = updateDriverProfileSchema.partial().parse(req.body);
+      if (hasInvalidDriverDate(validatedData)) {
+        return res.status(400).json({ message: INVALID_DATE_MESSAGE });
+      }
 
       // The schema turns email "" into null. Never clear an existing email (it
       // would lock the driver out); a null for a driver without one is a no-op.
@@ -1850,7 +1887,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Unauthorized - admin required" });
       }
 
-      const { title, description, priority, driverId } = req.body;
+      const parsedRequest = adminRequestBodySchema.safeParse(req.body);
+      if (!parsedRequest.success) {
+        return res.status(400).json({ message: "Invalid request data", details: safeIssues(parsedRequest.error.issues) });
+      }
+      const { title, description, priority } = parsedRequest.data;
+      const { driverId } = req.body;
 
       // If a driver is specified, verify they belong to this admin's company
       // before creating a request against them.
@@ -2816,6 +2858,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const stop = await storage.createRouteStop(validatedData);
       res.json(stop);
     } catch (error) {
+      // Q515: a body the schema refuses is the caller's mistake.
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid stop data", details: safeIssues(error.issues) });
+      }
       console.error("Error creating route stop:", errorCode(error));
       res.status(500).json({ message: "Failed to create route stop" });
     }
@@ -2859,6 +2905,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const school = await storage.createSchool(validatedData);
       res.json(school);
     } catch (error) {
+      // Q515: a body the schema refuses is the caller's mistake.
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Invalid school data", details: safeIssues(error.issues) });
+      }
       console.error("Error creating school:", errorCode(error));
       res.status(500).json({ message: "Failed to create school" });
     }
@@ -3526,6 +3576,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const validatedData = updateDriverProfileSchema.parse(req.body);
+      if (hasInvalidDriverDate(validatedData)) {
+        return res.status(400).json({ message: INVALID_DATE_MESSAGE });
+      }
 
       // The schema turns email "" into null. Never clear an existing email (it
       // would lock the driver out); a null for a driver without one is a no-op.
@@ -7831,6 +7884,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/master-admin/companies/status/:status', isAuthenticated, isMasterAdmin, async (req: any, res) => {
     try {
       const { status } = req.params;
+      // Q515: only the schema's own statuses reach the database.
+      if (!(companyStatusEnum.enumValues as readonly string[]).includes(status)) {
+        return res.status(400).json({ message: "Unknown status" });
+      }
       const companies = await storage.getCompaniesByStatus(status);
       res.json(companies);
     } catch (error) {
