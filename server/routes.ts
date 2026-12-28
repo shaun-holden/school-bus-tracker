@@ -946,7 +946,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json([]);
       }
       const companyUsers = await storage.getUsersByCompanyId(user.companyId);
-      res.json(companyUsers);
+      // Q525: only what the team card reads, never address, birth date,
+      // licence or emergency contacts.
+      res.json(companyUsers.map((u) => ({
+        id: u.id,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        email: u.email,
+        role: u.role,
+        isActive: u.isActive,
+      })));
     } catch (error) {
       console.error("Error fetching company users:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company users" });
@@ -1425,6 +1434,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await getCaller(req);
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
+
+      // Q518: a driver needs a first and last name that aren't blank, before
+      // the plan check, any write and any invite.
+      const isName = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+      if (!isName(req.body?.firstName) || !isName(req.body?.lastName)) {
+        return res.status(400).json({ message: "First and last name are required" });
       }
 
       // Check plan limits before creating driver

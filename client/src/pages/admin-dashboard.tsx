@@ -1429,7 +1429,11 @@ export default function AdminDashboard() {
   const [showAddSchoolInRoute, setShowAddSchoolInRoute] = useState(false);
   const [activeTab, setActiveTab] = useState("fleet");
   const [calculatedDuration, setCalculatedDuration] = useState<number>(0);
+  // Q519: the edit-route box's Calculate spinner (Q465 runs, reset on close).
   const [isCalculatingDuration, setIsCalculatingDuration] = useState(false);
+  // Q519: the create-route box's own "Calculating..." state, so closing one box
+  // never stops or changes the other's.
+  const [isCalculatingCreateDuration, setIsCalculatingCreateDuration] = useState(false);
   // Q440: the edit-route dialog's calculated duration, not saved until Update Route
   // (calculatedDuration belongs to the create-route dialog).
   const [editDuration, setEditDuration] = useState<number | null>(null);
@@ -1910,7 +1914,7 @@ export default function AdminDashboard() {
       return;
     }
 
-    setIsCalculatingDuration(true);
+    setIsCalculatingCreateDuration(true);
     try {
       // Get coordinates for each stop
       const coordinates: Coordinates[] = [];
@@ -1930,7 +1934,7 @@ export default function AdminDashboard() {
     } catch (error) {
       console.error("Error calculating duration");
     } finally {
-      setIsCalculatingDuration(false);
+      setIsCalculatingCreateDuration(false);
     }
   };
 
@@ -4518,7 +4522,7 @@ export default function AdminDashboard() {
                                 <div className="flex items-center space-x-2">
                                   <Calculator className="w-4 h-4 text-blue-600" />
                                   <span className="text-sm text-gray-600">
-                                    {isCalculatingDuration ? "Calculating..." : 
+                                    {isCalculatingCreateDuration ? "Calculating..." :
                                      calculatedDuration > 0 ? `Est. Duration: ${formatDuration(calculatedDuration)}` : "Add addresses to calculate"}
                                   </span>
                                 </div>

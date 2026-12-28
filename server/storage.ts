@@ -1327,13 +1327,15 @@ export class DatabaseStorage implements IStorage {
 
   async getBusByDriverId(driverId: string, companyId?: string | null): Promise<Bus | undefined> {
     // No school given: look everywhere (the duplicate-driver checks, a master).
+    // Q523: a fixed order (bus number, then id) in every branch, so a driver
+    // wrongly on two buses always gets the same one.
     if (companyId === undefined) {
-      const [bus] = await db.select().from(buses).where(eq(buses.driverId, driverId));
+      const [bus] = await db.select().from(buses).where(eq(buses.driverId, driverId)).orderBy(asc(buses.busNumber), asc(buses.id)).limit(1);
       return bus;
     }
     // Q516: null means a caller with no school: only a bus with no school.
     if (!companyId) {
-      const [bus] = await db.select().from(buses).where(and(eq(buses.driverId, driverId), isNull(buses.companyId)));
+      const [bus] = await db.select().from(buses).where(and(eq(buses.driverId, driverId), isNull(buses.companyId))).orderBy(asc(buses.busNumber), asc(buses.id)).limit(1);
       return bus;
     }
     // Q462: the caller's own school only, or a bus with no school (old rows);
@@ -1341,7 +1343,8 @@ export class DatabaseStorage implements IStorage {
     const rows = await db
       .select()
       .from(buses)
-      .where(and(eq(buses.driverId, driverId), or(eq(buses.companyId, companyId), isNull(buses.companyId))));
+      .where(and(eq(buses.driverId, driverId), or(eq(buses.companyId, companyId), isNull(buses.companyId))))
+      .orderBy(asc(buses.busNumber), asc(buses.id));
     return rows.find((b) => b.companyId === companyId) ?? rows[0];
   }
 

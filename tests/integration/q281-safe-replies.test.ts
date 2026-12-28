@@ -51,7 +51,7 @@ describe('Q281 the 5 guard-only Zod 400 replies send safeIssues only', () => {
     // Company A is at its staff cap in the seed; the cap is not what this tests.
     const allowed: Awaited<ReturnType<typeof storage.canCreateUser>> = { allowed: true };
     const capSpy = vi.spyOn(storage, 'canCreateUser').mockResolvedValueOnce(allowed);
-    const res = await adminA.post('/api/drivers').send({ email: SECRET });
+    const res = await adminA.post('/api/drivers').send({ firstName: 'Qtwoeightone', lastName: 'Driver', email: SECRET });
     capSpy.mockRestore();
     const details = expectSafe400(res, 'Invalid driver data');
     expect(at(details, 'email')).toBe('Wrong format');
