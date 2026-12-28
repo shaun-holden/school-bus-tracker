@@ -231,6 +231,12 @@ export type RoleChangeResult =
   | { status: 'last_admin' }
   | { status: 'not_found' };
 
+// Q526: GET /api/system-notifications/unread-count for the office and a driver.
+// `count` is the old number (is_read = false, every sender). fromDrivers and
+// fromOffice count the same list's unread rows (is_read not true, so NULL
+// counts, as the cards' labels do) sent by a driver and by the office.
+export type UnreadNoticeCounts = { count: number; fromDrivers: number; fromOffice: number };
+
 export interface IStorage {
   // User operations (required for Replit Auth)
   getUser(id: string): Promise<User | undefined>;
@@ -483,8 +489,8 @@ export interface IStorage {
   getSystemNotificationById(id: string): Promise<SystemNotification | undefined>;
   markSystemNotificationAsRead(notificationId: string): Promise<SystemNotification | undefined>;
   deleteSystemNotification(id: string): Promise<boolean>;
-  getUnreadNotificationCountForAdmin(companyId: string): Promise<number>;
-  getUnreadNotificationCountForDriver(driverId: string, companyId: string): Promise<number>;
+  getUnreadNotificationCountForAdmin(companyId: string): Promise<UnreadNoticeCounts>;
+  getUnreadNotificationCountForDriver(driverId: string, companyId: string): Promise<UnreadNoticeCounts>;
   getUnreadNotificationCountForParent(parentId: string, companyId: string | null): Promise<number>;
 
   // Bus journey tracking operations
@@ -3872,31 +3878,41 @@ export class DatabaseStorage implements IStorage {
     return result.rowCount !== null && result.rowCount > 0;
   }
 
-  async getUnreadNotificationCountForAdmin(companyId: string): Promise<number> {
+  async getUnreadNotificationCountForAdmin(companyId: string): Promise<UnreadNoticeCounts> {
+    // Q526: one query, the list's own rule (getSystemNotificationsForAdmin),
+    // no 200 limit; the unread rule is in each count's filter.
     const result = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({
+        count: sql<number>`(count(*) filter (where ${systemNotifications.isRead} = false))::int`,
+        fromDrivers: sql<number>`(count(*) filter (where ${systemNotifications.isRead} is not true and ${systemNotifications.senderRole} = 'driver'))::int`,
+        fromOffice: sql<number>`(count(*) filter (where ${systemNotifications.isRead} is not true and ${systemNotifications.senderRole} = 'admin'))::int`,
+      })
       .from(systemNotifications)
       .where(
         and(
           eq(systemNotifications.companyId, companyId),
-          eq(systemNotifications.isRead, false),
           not(perParentCopySql)
         )
       );
-    return result[0]?.count ?? 0;
+    const row = result[0];
+    return { count: row?.count ?? 0, fromDrivers: row?.fromDrivers ?? 0, fromOffice: row?.fromOffice ?? 0 };
   }
 
-  async getUnreadNotificationCountForDriver(driverId: string, companyId: string): Promise<number> {
+  async getUnreadNotificationCountForDriver(driverId: string, companyId: string): Promise<UnreadNoticeCounts> {
     // Visibility rule: a row addressed to a specific recipient (recipientId set)
     // is visible only to that recipient. Broadcast rows (recipientId IS NULL)
-    // match by role ('driver'/'all_drivers').
+    // match by role ('driver'/'all_drivers'). Q526: one query, no 200 limit;
+    // the unread rule is in each count's filter.
     const result = await db
-      .select({ count: sql<number>`count(*)::int` })
+      .select({
+        count: sql<number>`(count(*) filter (where ${systemNotifications.isRead} = false))::int`,
+        fromDrivers: sql<number>`(count(*) filter (where ${systemNotifications.isRead} is not true and ${systemNotifications.senderRole} = 'driver'))::int`,
+        fromOffice: sql<number>`(count(*) filter (where ${systemNotifications.isRead} is not true and ${systemNotifications.senderRole} = 'admin'))::int`,
+      })
       .from(systemNotifications)
       .where(
         and(
           eq(systemNotifications.companyId, companyId),
-          eq(systemNotifications.isRead, false),
           or(
             eq(systemNotifications.recipientId, driverId),
             and(
@@ -3906,7 +3922,8 @@ export class DatabaseStorage implements IStorage {
           )
         )
       );
-    return result[0]?.count ?? 0;
+    const row = result[0];
+    return { count: row?.count ?? 0, fromDrivers: row?.fromDrivers ?? 0, fromOffice: row?.fromOffice ?? 0 };
   }
 
   async getUnreadNotificationCountForParent(parentId: string, companyId: string | null): Promise<number> {

@@ -5813,14 +5813,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "User not found" });
       }
 
-      let count = 0;
       const companyId = user.companyId || '';
 
+      // Q526: the office and a driver also get fromDrivers and fromOffice (the
+      // whole list, not the 200 shown), for the cards' "new" labels; count is
+      // as before. A parent's reply is unchanged.
       if (isAdminRole(user.role)) {
-        count = await storage.getUnreadNotificationCountForAdmin(companyId);
-      } else if (user.role === 'driver') {
-        count = await storage.getUnreadNotificationCountForDriver(userId, companyId);
-      } else if (user.role === 'parent') {
+        return res.json(await storage.getUnreadNotificationCountForAdmin(companyId));
+      }
+      if (user.role === 'driver') {
+        return res.json(await storage.getUnreadNotificationCountForDriver(userId, companyId));
+      }
+      let count = 0;
+      if (user.role === 'parent') {
         count = await storage.getUnreadNotificationCountForParent(userId, user.companyId ?? null);
       }
 

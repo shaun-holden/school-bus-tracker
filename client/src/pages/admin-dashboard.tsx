@@ -20,6 +20,7 @@ import { useQuery, useQueries, useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient, API_TIMEOUT_MESSAGE } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/apiBase";
 import { friendlyErrorText } from "@/lib/errorText";
+import { newNoticeCount, type UnreadNoticeCounts } from "@/lib/noticeBadge";
 import { Link } from "wouter";
 import { showRebuyNotice, type PendingStatus } from "@/lib/onboardingRoute";
 import { showViewSwitch } from "@/lib/driverView";
@@ -612,6 +613,13 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     refetchInterval: 30000,
   });
 
+  // Q526: the Driver Messages label uses the server's count (the list holds 200).
+  const { data: unreadNoticeCounts, isError: unreadNoticeCountsFailed } = useQuery<UnreadNoticeCounts>({
+    queryKey: ["/api/system-notifications/unread-count"],
+    retry: false,
+    refetchInterval: 30000,
+  });
+
   const { data: drivers } = useQuery({
     queryKey: ["/api/drivers"],
     retry: false,
@@ -665,6 +673,7 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/system-notifications"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/system-notifications/unread-count"] });
       setIsCreateDialogOpen(false);
       form.reset();
       toast({
@@ -707,6 +716,7 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/system-notifications"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/system-notifications/unread-count"] });
       toast({
         title: "Success",
         description: "Notification deleted",
@@ -788,7 +798,10 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
     ? systemNotifications.filter((n: any) => n.senderRole === 'driver')
     : [];
 
-  const unreadDriverNotifications = driverNotifications.filter((n: any) => !n.isRead);
+  const newDriverNotices = newNoticeCount(
+    unreadNoticeCountsFailed ? undefined : unreadNoticeCounts?.fromDrivers,
+    driverNotifications,
+  );
 
   const adminToDriverAlerts = Array.isArray(systemNotifications)
     ? systemNotifications.filter((n: any) => n.senderRole === 'admin' && n.recipientRole === 'all_drivers')
@@ -824,9 +837,9 @@ function NotificationsTab({ routes, buses }: { routes: any; buses: any }) {
               className="relative"
             >
               Driver Messages
-              {unreadDriverNotifications.length > 0 && (
-                <Badge className="ml-1 h-5 min-w-[20px] p-0 text-xs bg-red-500">
-                  {unreadDriverNotifications.length}
+              {newDriverNotices > 0 && (
+                <Badge className="ml-1 h-5 min-w-[20px] p-0 text-xs bg-red-500" data-testid="badge-new-driver-notices">
+                  {newDriverNotices}
                 </Badge>
               )}
             </Button>

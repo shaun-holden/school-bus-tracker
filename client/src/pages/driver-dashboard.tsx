@@ -25,6 +25,7 @@ import { useQuery, useMutation, type QueryFunctionContext } from "@tanstack/reac
 import { apiRequest, queryClient, getQueryFn } from "@/lib/queryClient";
 import { isUnauthorizedError } from "@/lib/authUtils";
 import { friendlyErrorText } from "@/lib/errorText";
+import { newNoticeCount, type UnreadNoticeCounts } from "@/lib/noticeBadge";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -256,6 +257,18 @@ function DriverAdminAlerts() {
     ? notifications.filter((n: any) => n.senderRole === 'admin')
     : [];
 
+  // Q526: the label uses the server's count (the list holds 200); also for a
+  // Driver + Admin, whose reply counts the office's list.
+  const { data: unreadNoticeCounts, isError: unreadNoticeCountsFailed } = useQuery<UnreadNoticeCounts>({
+    queryKey: ["/api/system-notifications/unread-count"],
+    retry: false,
+    refetchInterval: 30000,
+  });
+  const newOfficeAlerts = newNoticeCount(
+    unreadNoticeCountsFailed ? undefined : unreadNoticeCounts?.fromOffice,
+    adminAlerts,
+  );
+
   const getTypeIcon = (type: string) => {
     switch (type) {
       case "emergency": return <AlertTriangle className="w-4 h-4 text-red-600" />;
@@ -290,9 +303,9 @@ function DriverAdminAlerts() {
         <CardTitle className="flex items-center gap-2">
           <Bell className="w-5 h-5 text-purple-600" />
           Admin Alerts
-          {adminAlerts.filter((n: any) => !n.isRead).length > 0 && (
-            <Badge className="bg-red-500 text-white">
-              {adminAlerts.filter((n: any) => !n.isRead).length} new
+          {newOfficeAlerts > 0 && (
+            <Badge className="bg-red-500 text-white" data-testid="badge-new-office-alerts">
+              {newOfficeAlerts} new
             </Badge>
           )}
         </CardTitle>
