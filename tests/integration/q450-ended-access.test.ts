@@ -105,7 +105,18 @@ describe('Q450 an admin changed to driver', () => {
 });
 
 describe('Q450 a user moved to no school', () => {
-  it.todo('POST /api/schools: an admin moved to no school can still create a school, which is saved with no company (companyId null) instead of being refused (Q450 report)');
+  it('POST /api/schools: an admin moved to no school gets 400 No company assigned and no school is saved (Q516: red if the no-school check is taken out of the create)', async () => {
+    // adminA's beforeAll session (the file is at its login cap); put back in finally.
+    await h.db.update(users).set({ companyId: null }).where(eq(users.id, h.ids.adminA));
+    try {
+      const res = await adminA.post('/api/schools').send({ name: 'Q516-NoSchool', address: '1 Test Way' });
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ message: 'No company assigned' });
+      expect(await schoolsNamed('Q516-NoSchool')).toHaveLength(0);
+    } finally {
+      await h.db.update(users).set({ companyId: h.ids.companyA }).where(eq(users.id, h.ids.adminA));
+    }
+  });
 
   it('adminB with no company: GET /api/schools no longer lists company B\'s schools, and a school it creates never lands in company B (red if the list read falls back to all schools)', async () => {
     const adminB = await h.loginAs('adminB');

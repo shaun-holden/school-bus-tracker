@@ -307,7 +307,7 @@ export interface IStorage {
   
   // Bus operations
   getAllBuses(companyId?: string): Promise<Bus[]>;
-  getBusByDriverId(driverId: string, companyId?: string): Promise<Bus | undefined>;
+  getBusByDriverId(driverId: string, companyId?: string | null): Promise<Bus | undefined>;
   getBusByNumber(busNumber: string): Promise<Bus | undefined>;
   getBusById(id: string): Promise<Bus | undefined>;
   getBusByRouteId(routeId: string): Promise<Bus | undefined>;
@@ -1318,9 +1318,15 @@ export class DatabaseStorage implements IStorage {
       .orderBy(asc(buses.busNumber));
   }
 
-  async getBusByDriverId(driverId: string, companyId?: string): Promise<Bus | undefined> {
-    if (!companyId) {
+  async getBusByDriverId(driverId: string, companyId?: string | null): Promise<Bus | undefined> {
+    // No school given: look everywhere (the duplicate-driver checks, a master).
+    if (companyId === undefined) {
       const [bus] = await db.select().from(buses).where(eq(buses.driverId, driverId));
+      return bus;
+    }
+    // Q516: null means a caller with no school: only a bus with no school.
+    if (!companyId) {
+      const [bus] = await db.select().from(buses).where(and(eq(buses.driverId, driverId), isNull(buses.companyId)));
       return bus;
     }
     // Q462: the caller's own school only, or a bus with no school (old rows);
@@ -4040,9 +4046,13 @@ export class DatabaseStorage implements IStorage {
 
   // Route stop completion tracking
   // One transaction, serialized per stop by an advisory lock (key built in JS,
-  // bound). Always inserts a completion (unchanged behaviour); first = no
-  // completion for this stop existed yet on the tenant's day (onLocalDay), so
-  // only the first arrival of the day pushes. Every read/write uses tx.
+  // bound). first = no completion for this stop existed yet on the tenant's day
+  // (onLocalDay) and run, so only the first arrival of the day pushes. Q511: a
+  // repeat tap (this driver already has an arrival of this stop on this route,
+  // this day and run, with no departure yet) adds nothing and returns that row
+  // with first: false, so the first arrival time stays. Any other case (first
+  // arrival, another driver, another run or day, a new arrival after the bus
+  // departed) inserts a row as before. Every read/write uses tx.
   async markStopCompleted(data: {
     routeStopId: string;
     routeId: string;
@@ -4062,6 +4072,22 @@ export class DatabaseStorage implements IStorage {
 
     return await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+
+      // Q511: a double tap returns the open arrival instead of adding a second.
+      const [open] = await tx
+        .select()
+        .from(routeStopCompletions)
+        .where(and(
+          eq(routeStopCompletions.routeStopId, data.routeStopId),
+          eq(routeStopCompletions.routeId, data.routeId),
+          eq(routeStopCompletions.driverId, data.driverId),
+          isNull(routeStopCompletions.departedAt),
+          onLocalDay(routeStopCompletions.completionDate, timezone, todayString),
+          runMatches(routeStopCompletions.run, run)
+        ))
+        .orderBy(desc(routeStopCompletions.arrivedAt), desc(routeStopCompletions.id))
+        .limit(1);
+      if (open) return { completion: open, first: false };
 
       const existing = await tx
         .select({ id: routeStopCompletions.id })
