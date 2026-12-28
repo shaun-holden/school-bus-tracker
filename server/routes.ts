@@ -32,7 +32,7 @@ import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
 import { hashToken } from "./tokenHash";
-import { appBaseUrl } from "./appUrl";
+import { buildPasswordSetupUrl } from "./appUrl";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
 import { pushToRecipients, logParentSkip, staleBusView, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
@@ -705,12 +705,8 @@ const parentStudentUpdateSchema = insertStudentSchema
   .strict()
   .refine((data) => Object.keys(data).length > 0, { message: "Nothing to update" });
 
-// Password-setup link for invite emails. Uses a trusted base URL, never a
-// request header such as x-forwarded-host.
-function buildPasswordSetupUrl(token: string): string {
-  // Q493: the one app base URL (server/appUrl.ts).
-  return `${appBaseUrl()}/driver/password-setup?token=${token}`;
-}
+// Q540: buildPasswordSetupUrl (the invite emails' password-setup link) lives
+// in server/appUrl.ts, shared with forgot-password.
 
 // Q493: the one copy of a parent's child lookup (GET /api/students for a
 // parent and GET /api/parent/children-buses). One query each for the
@@ -950,7 +946,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json([]);
       }
       const companyUsers = await storage.getUsersByCompanyId(user.companyId);
-      res.json(companyUsers);
+      // Q525: only what the team card reads, never address, birth date,
+      // licence or emergency contacts.
+      res.json(companyUsers.map((u) => ({
+        id: u.id,
+        firstName: u.firstName,
+        lastName: u.lastName,
+        email: u.email,
+        role: u.role,
+        isActive: u.isActive,
+      })));
     } catch (error) {
       console.error("Error fetching company users:", errorCode(error));
       res.status(500).json({ message: "Failed to fetch company users" });
@@ -1429,6 +1434,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await getCaller(req);
       if (!user || !isAdminRole(user.role)) {
         return res.status(403).json({ message: "Unauthorized - admin required" });
+      }
+
+      // Q518: a driver needs a first and last name that aren't blank, before
+      // the plan check, any write and any invite.
+      const isName = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+      if (!isName(req.body?.firstName) || !isName(req.body?.lastName)) {
+        return res.status(400).json({ message: "First and last name are required" });
       }
 
       // Check plan limits before creating driver

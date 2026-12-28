@@ -44,7 +44,7 @@ describe('Q482 a Driver + Admin and the team members list', () => {
     expect(ids).toContain(h.ids.adminA);
     expect(ids).toContain(target);
     for (const b of [h.ids.adminB, h.ids.driverB, h.ids.parentB]) expect(ids).not.toContain(b);
-    expect(rows.every((r) => r.companyId === h.ids.companyA)).toBe(true);
+    for (const id of ids) expect((await h.db.select({ c: users.companyId }).from(users).where(eq(users.id, id)))[0]?.c).toBe(h.ids.companyA);
   });
 
   it.each(['admin', 'driver_admin'])('making someone %s → 403, and the role stays', async (role) => {
