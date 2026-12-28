@@ -416,7 +416,7 @@ export interface IStorage {
   setCompanySubscriptionIfUnchanged(companyId: string, expectedSubscriptionId: string | null, updates: Partial<InsertCompany>): Promise<Company | undefined>;
   getAllCompanies(): Promise<Company[]>;
   getCompaniesByStatus(status: string): Promise<Company[]>;
-  approveCompany(id: string, approvedBy: string): Promise<Company | undefined>;
+  approveCompany(id: string, approvedBy: string): Promise<{ company: Company; firstApproval: boolean } | undefined>;
   suspendCompany(id: string, suspendedBy: string, reason?: string): Promise<Company | undefined>;
   rejectCompany(id: string): Promise<Company | undefined>;
   
@@ -2606,19 +2606,32 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(companies).where(eq(companies.status, status as any)).orderBy(desc(companies.createdAt));
   }
 
-  async approveCompany(id: string, approvedBy: string): Promise<Company | undefined> {
-    const [updated] = await db
-      .update(companies)
-      .set({ 
-        status: 'approved',
-        isActive: true,
-        approvedAt: new Date(),
-        approvedBy,
-        updatedAt: new Date()
-      })
-      .where(eq(companies.id, id))
-      .returning();
-    return updated;
+  // Q584: the row is read FOR UPDATE and updated in one transaction, so two
+  // approvals at the same moment see one first approval between them.
+  // firstApproval = the school was not approved and had never been (approvedAt null).
+  async approveCompany(id: string, approvedBy: string): Promise<{ company: Company; firstApproval: boolean } | undefined> {
+    return await db.transaction(async (tx) => {
+      const [before] = await tx
+        .select({ status: companies.status, approvedAt: companies.approvedAt })
+        .from(companies)
+        .where(eq(companies.id, id))
+        .for('update');
+      if (!before) return undefined;
+      const firstApproval = before.status !== 'approved' && before.approvedAt === null;
+      const [updated] = await tx
+        .update(companies)
+        .set({
+          status: 'approved',
+          isActive: true,
+          approvedAt: new Date(),
+          approvedBy,
+          updatedAt: new Date()
+        })
+        .where(eq(companies.id, id))
+        .returning();
+      if (!updated) return undefined;
+      return { company: updated, firstApproval };
+    });
   }
 
   async suspendCompany(id: string, suspendedBy: string, reason?: string): Promise<Company | undefined> {

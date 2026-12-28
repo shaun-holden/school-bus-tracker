@@ -34,6 +34,7 @@ vi.mock('../../server/emailService', () => ({
   sendNewBusinessSignupNotification: vi.fn(async () => ({ success: true })),
   sendDriverInvitationEmail: vi.fn(async () => ({ success: true })),
   sendEmployeeInvitationEmail: vi.fn(async () => ({ success: true })),
+  sendSchoolApprovedEmail: vi.fn(async () => ({ success: true })),
 }));
 
 // Every export of server/pushService.ts is listed here, and

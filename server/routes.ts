@@ -32,9 +32,9 @@ import { buildTripCsv, effectiveTripTimes } from "./tripCsv";
 import { z } from "zod";
 import crypto from "crypto";
 import { hashToken } from "./tokenHash";
-import { buildPasswordSetupUrl } from "./appUrl";
+import { appBaseUrl, buildPasswordSetupUrl } from "./appUrl";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { sendDriverInvitationEmail, sendEmployeeInvitationEmail } from "./emailService";
+import { sendDriverInvitationEmail, sendEmployeeInvitationEmail, sendSchoolApprovedEmail } from "./emailService";
 import { pushToRecipients, logParentSkip, staleBusView, targetsPerParent, stopArrivalPayload, schoolArrivalPayload, schoolDeparturePayload, boardedPayload, droppedOffPayload, messagePayload, alertPayload, routeSkipNoticeText, routeSkipCancelNoticeText, routeSkipPayload, routeSkipCancelPayload } from "./pushEvents";
 import { isMasterAdminUser, isUnscopedMaster, companyScope, isOutsideCallerTenant, hasId, isAdminRole, isDriverRole, isParentRole, canAccessMessaging, isMessagingDriverRole } from "./tenant";
 import { errorCode, isDbQueryError, pgError } from "./dbErrors";
@@ -7971,9 +7971,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { id } = req.params;
       const masterAdmin = req.masterAdmin;
 
-      const company = await storage.approveCompany(id, masterAdmin.id);
-      if (!company) {
+      const approved = await storage.approveCompany(id, masterAdmin.id);
+      if (!approved) {
         return res.status(404).json({ message: "Company not found" });
+      }
+      const { company, firstApproval } = approved;
+
+      // Q584: only the first approval sends the email (Reactivate uses this
+      // route too). The approval is already saved and stands if the email fails.
+      // The link comes from appBaseUrl(), never from the request's host.
+      if (firstApproval) {
+        let approvalEmailSent = false;
+        if (company.contactEmail) {
+          const sent = await sendSchoolApprovedEmail(company.contactEmail, company.name, `${appBaseUrl()}/`);
+          approvalEmailSent = sent?.success === true;
+        }
+        return res.json({ success: true, company, approvalEmailSent });
       }
 
       res.json({ success: true, company });
