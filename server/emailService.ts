@@ -220,6 +220,52 @@ export async function sendDriverInvitationEmail(
   }
 }
 
+// Q584: sent once, on a school's first approval, to the sign-up address.
+export async function sendSchoolApprovedEmail(
+  toEmail: string,
+  companyName: string,
+  signInUrl: string
+) {
+  try {
+    console.log('Attempting to send school approved email to:', maskEmail(toEmail));
+    const { client, fromEmail } = getResendClient();
+
+    const result = await client.emails.send({
+      from: fromEmail,
+      to: toEmail,
+      // The subject is one line; the name and the link are escaped in the HTML.
+      subject: oneLine(`${companyName} is approved - SchoolBus Tracker`),
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2 style="color: #f97316;">Your account is approved</h2>
+          <p>Good news: <strong>${escapeHtml(companyName)}</strong> has been approved. You can now sign in and set up your buses, routes and drivers.</p>
+          <p style="margin: 24px 0;">
+            <a href="${escapeHtml(signInUrl)}" style="background-color: #f97316; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block;">
+              Sign In
+            </a>
+          </p>
+          <hr style="border: none; border-top: 1px solid #eee; margin: 24px 0;" />
+          <p style="color: #999; font-size: 12px;">
+            SchoolBus Tracker - Safe transportation for your children
+          </p>
+        </div>
+      `
+    });
+
+    // Only the error's name and message on failure.
+    if (result.error) {
+      console.error('Resend API error', errorParts(result.error));
+      return { success: false, error: result.error };
+    }
+    console.log('School approved email sent', { id: result.data?.id });
+
+    return { success: true, data: result };
+  } catch (error) {
+    console.error('Failed to send school approved email', errorParts(error));
+    return { success: false, error };
+  }
+}
+
 export async function sendEmployeeInvitationEmail(
   toEmail: string,
   employeeName: string,

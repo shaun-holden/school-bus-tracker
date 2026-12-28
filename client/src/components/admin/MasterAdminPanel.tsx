@@ -181,6 +181,19 @@ function CompanyCard({
   );
 }
 
+// Q584: the approve toast. Only an explicit approvalEmailSent === false (the
+// first approval's email failed) changes it; any other reply, also an old
+// server's without the field, gets the toast as before.
+export function approveToastFor(reply: unknown): { title: string; description: string } {
+  if ((reply as { approvalEmailSent?: unknown } | null)?.approvalEmailSent === false) {
+    return {
+      title: "Approved, but the email failed",
+      description: "The school wasn't told by email. Let them know they can sign in.",
+    };
+  }
+  return { title: "Company Approved", description: "The company account has been activated." };
+}
+
 export function MasterAdminPanel() {
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState("");
@@ -276,11 +289,11 @@ export function MasterAdminPanel() {
 
   const approveMutation = useMutation({
     mutationFn: async (companyId: string) => {
-      await apiRequest(`/api/master-admin/companies/${companyId}/approve`, "POST");
+      return await apiRequest(`/api/master-admin/companies/${companyId}/approve`, "POST");
     },
-    onSuccess: () => {
+    onSuccess: (reply: unknown) => {
       invalidateAll();
-      toast({ title: "Company Approved", description: "The company account has been activated." });
+      toast(approveToastFor(reply));
     },
     onError: () => {
       toast({ title: "Error", description: "Failed to approve company.", variant: "destructive" });
